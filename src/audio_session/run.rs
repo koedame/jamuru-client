@@ -81,6 +81,7 @@ pub(super) async fn run(
         delay_adjustments,
         adjusted_delay_us,
         recorder,
+        alignment,
         input_limited_frames,
         output_limited_frames,
         ..
@@ -151,7 +152,13 @@ pub(super) async fn run(
     // several, so its depth lasts packets long, not frames long.
     let packet_duration_ms = audio_packet_duration_ms(buffer_size, WIRE_CHANNELS, sample_rate);
     // Everyone the session has a link to is mixed here for the output callback
-    let mix = PeerMix::new(MAX_LINKS, sample_rate, buffer_size, underrun_count.clone());
+    let mix = PeerMix::with_alignment(
+        MAX_LINKS,
+        sample_rate,
+        buffer_size,
+        underrun_count.clone(),
+        alignment.clone(),
+    );
     let stereo_frame_size = mix.frame_samples();
 
     let bandwidth_required_bps = required_bps(&preset, sample_rate, 2);

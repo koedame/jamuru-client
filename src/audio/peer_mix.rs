@@ -155,13 +155,25 @@ impl PeerMix {
         frame_size: u32,
         underruns: Arc<AtomicU64>,
     ) -> Self {
+        Self::with_alignment(capacity, sample_rate, frame_size, underruns, Alignment::new())
+    }
+
+    /// Like [`PeerMix::new`], with the switch of the recording and streaming path that someone
+    /// outside the session holds
+    pub fn with_alignment(
+        capacity: usize,
+        sample_rate: u32,
+        frame_size: u32,
+        underruns: Arc<AtomicU64>,
+        alignment: Arc<Alignment>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 voices: (0..capacity).map(|_| Mutex::new(None)).collect(),
                 frame_samples: frame_size as usize * WIRE_CHANNELS,
                 sample_rate,
                 underruns,
-                alignment: Alignment::new(),
+                alignment,
             }),
         }
     }

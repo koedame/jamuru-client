@@ -7,6 +7,7 @@ pub mod buffer_request;
 mod clock;
 mod connection;
 pub mod device_delay_notice;
+pub mod link_delay;
 mod device_identity;
 mod discovery;
 pub mod dropout;
