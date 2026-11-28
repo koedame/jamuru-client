@@ -23,6 +23,7 @@ use crate::device_identity::DeviceIdentityState;
 use crate::logging::strip_userinfo;
 use crate::streaming::StreamingState;
 use crate::usage::UsageState;
+pub mod alignment;
 pub mod buffer_asks;
 mod dropouts;
 pub(crate) use dropouts::tick_while_unconnected;
@@ -168,6 +169,8 @@ pub struct SignalingState {
     dropout_sent: std::sync::Mutex<VecDeque<Instant>>,
     /// What the system last said of the machine's network, and when
     network: std::sync::Mutex<Option<(Instant, Network)>>,
+    /// How the voices of what is recorded and streamed are lined up. Never held across an await.
+    alignment: std::sync::Mutex<alignment::Book>,
 }
 
 impl SignalingState {
@@ -192,6 +195,7 @@ impl SignalingState {
             dropouts_logged: std::sync::Mutex::new(HashMap::new()),
             dropout_sent: std::sync::Mutex::new(VecDeque::new()),
             network: std::sync::Mutex::new(None),
+            alignment: std::sync::Mutex::new(alignment::Book::default()),
         }
     }
 
@@ -658,6 +662,7 @@ pub async fn signaling_leave_room(
         .map_err(|e| e.to_string())?;
     state.forget_recording_peers();
     state.forget_peer_delays();
+    alignment::left_room(&state);
     // The others hear that this app left; any help with them is over.
     let ended = help_events(lock_help(&state).reset());
     queue_events(&state, ended);
@@ -943,6 +948,9 @@ pub async fn signaling_poll_events(
     sync_delay_notice(conn, &state, conn_id).await;
     let in_room = state.room_state.lock().await.is_some();
     dropouts::tick(Some(conn), &state, &streaming, in_room).await;
+    if in_room {
+        alignment::tick(conn, &state, &streaming).await;
+    }
 
     // Poll with 50ms timeout to avoid blocking too long
     loop {
@@ -1020,6 +1028,7 @@ pub async fn signaling_poll_events(
                         tracing::info!("Peer {} left the room", peer_id);
                         state.set_peer_recording(&peer_id.to_string(), false);
                         state.set_peer_delay(&peer_id.to_string(), None);
+                        alignment::peer_left(&state, &peer_id);
                         events.push(SignalingEvent::PeerLeft {
                             peer_id: peer_id.to_string(),
                         });
@@ -1133,6 +1142,17 @@ pub async fn signaling_poll_events(
                                     state.set_peer_delay(&from.to_string(), notice.stated());
                                 }
                             }
+                            PeerBody::LinkDelay(notice) => {
+                                let own = state
+                                    .room_state
+                                    .lock()
+                                    .await
+                                    .as_ref()
+                                    .is_some_and(|room| room.peer_id == from.to_string());
+                                if !own {
+                                    alignment::notice_received(&state, from, &notice);
+                                }
+                            }
                             PeerBody::LinkView(view) => {
                                 // The room hands a participant's own broadcast back to them
                                 let own = state
@@ -1185,6 +1205,8 @@ pub async fn signaling_poll_events(
                     drop(room_state);
                     state.forget_recording_peers();
                     state.forget_peer_delays();
+                    alignment::left_room(&state);
+    alignment::left_room(&state);
                     // Before the loss: the window stops reading the batch there.
                     events.extend(help_events(lock_help(&state).reset()));
                     events.extend(buffer_asks::end_all(&state, &streaming));

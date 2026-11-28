@@ -177,6 +177,9 @@ app_commands! {
     [Access::SCREEN_ONLY] "ルームの音の録音を止める" crate::recording::recording_stop;
     [Access::SCREEN_ONLY] "録音の状態（経過時間・保存したファイル名）を読む" crate::recording::recording_status;
     [Access::SCREEN_ONLY] "録音を保存したフォルダを開く" crate::recording::recording_open_folder;
+    // What a recording or a stream carries is the person's own to decide; the figures it rests on are open to the debug portal.
+    [Access::NO_HELP] "録音・配信の音を人ごとの遅れで揃えるかと、基準・補正を決める" crate::signaling::alignment::alignment_set;
+    [Access::NO_HELP] "録音・配信の音を揃える設定と、人ごとの遅れの見積もりを読む" crate::signaling::alignment::alignment_status;
     [Access::ALL] "自分の音のモニターを切り替える" crate::streaming::streaming_set_monitoring;
     [Access::ALL] "入力のレベルを読む" crate::streaming::streaming_get_input_level;
     // Where the faders stand is the mixer's: a helper's screen draws the same
