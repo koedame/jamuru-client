@@ -20,7 +20,13 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ConnectionPanel, type ConnectionState, type ConnectionErrorKind } from "../components/ConnectionPanel";
 import { MixerPanel, MasterSection, type Channel } from "../components/MixerPanel";
-import { RecordingMark, RecordingPanel, useRoomRecording } from "../components/RecordingPanel";
+import {
+  AlignmentPanel,
+  RecordingMark,
+  RecordingPanel,
+  useRoomAlignment,
+  useRoomRecording,
+} from "../components/RecordingPanel";
 import { ChatPanelAdapter } from "../components/ChatPanel";
 import { DropoutNotice } from "../components/DropoutNotice";
 import { ConnectionIndicator, type ConnectionStatus } from "../components/ConnectionIndicator";
@@ -532,6 +538,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   const bufferRequests = useBufferRequests(helping ? null : connectionId, participants);
   // A helper's window shows the helped app's room: it does not record it
   const recording = useRoomRecording(phase === "connected" && !helping);
+  const alignment = useRoomAlignment(phase === "connected" && !helping);
   const settingsHelpEventRef = useRef(settingsHelp.onEvent);
   settingsHelpEventRef.current = settingsHelp.onEvent;
   const handleSettingsHelpEvent = useCallback(
@@ -1182,6 +1189,16 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
                 onStart={recording.start}
                 onStop={recording.stop}
                 onOpenFolder={recording.openFolder}
+              />
+            )}
+
+            {!helping && (
+              <AlignmentPanel
+                status={alignment.status}
+                participants={participants}
+                ownId={room?.peer_id ?? null}
+                error={alignment.error}
+                onChange={alignment.change}
               />
             )}
 
