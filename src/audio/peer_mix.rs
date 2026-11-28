@@ -11,6 +11,7 @@
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::time_align::{ms_to_us, AlignDelay, Alignment};
 use super::{pan_received, rms_level, GainRamp, PlayoutResult, ReceivePath, WIRE_CHANNELS};
 
 /// Where one participant's fader and pan stand. Shared with whoever moves
@@ -21,6 +22,8 @@ pub struct PeerGain {
     volume: AtomicU32,
     /// -100 (full left) to 100 (full right)
     pan: AtomicI32,
+    /// How long they are held back in what is recorded and streamed, in microseconds
+    align_delay_us: AtomicU32,
 }
 
 impl Default for PeerGain {
@@ -28,6 +31,7 @@ impl Default for PeerGain {
         Self {
             volume: AtomicU32::new(100),
             pan: AtomicI32::new(0),
+            align_delay_us: AtomicU32::new(0),
         }
     }
 }
@@ -48,6 +52,35 @@ impl PeerGain {
     pub fn pan(&self) -> i32 {
         self.pan.load(Ordering::Relaxed)
     }
+
+    /// How long they are to be held back in what is recorded and streamed, which the monitor
+    /// path does not feel
+    pub fn set_align_delay_ms(&self, ms: f64) {
+        self.align_delay_us.store(ms_to_us(ms), Ordering::Relaxed);
+    }
+
+    pub fn align_delay_ms(&self) -> f64 {
+        self.align_delay_us.load(Ordering::Relaxed) as f64 / 1000.0
+    }
+}
+
+/// What the mix makes for the recording and streaming path when the voices are lined up in time
+pub struct AlignedMix<'a> {
+    /// Everyone else as they sent it, each held back, summed (`B`)
+    pub dry: &'a mut [f32],
+    /// Everyone else after their faders and pans, each held back, summed
+    pub heard: &'a mut [f32],
+}
+
+/// What one voice has for the recording and streaming path
+struct AlignPath {
+    delay: AlignDelay,
+    ramp: GainRamp,
+    /// The delay it was last set to, in microseconds
+    set_us: Option<u32>,
+    /// Whether the last frame was made for this path. Not so on the first frame after it was off.
+    was_fed: bool,
+    held_back: Vec<f32>,
 }
 
 /// What the mix measured of one participant, for their strip
@@ -74,6 +107,7 @@ struct Voice {
     /// so what one frame of ours does not use waits for the next.
     held: Vec<f32>,
     held_len: usize,
+    align: AlignPath,
 }
 
 struct Inner {
@@ -82,6 +116,7 @@ struct Inner {
     sample_rate: u32,
     /// Reads that found nothing to play, over every voice
     underruns: Arc<AtomicU64>,
+    alignment: Arc<Alignment>,
 }
 
 /// The mix of everyone there is an audio link to.
@@ -126,8 +161,19 @@ impl PeerMix {
                 frame_samples: frame_size as usize * WIRE_CHANNELS,
                 sample_rate,
                 underruns,
+                alignment: Alignment::new(),
             }),
         }
+    }
+
+    /// The switch and the delay of this app's own voice for the recording and streaming path
+    pub fn alignment(&self) -> Arc<Alignment> {
+        self.inner.alignment.clone()
+    }
+
+    /// The sample rate the mix runs at
+    pub fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate
     }
 
     /// Interleaved samples in the frame [`PeerMix::mix_into`] makes. What the
@@ -159,6 +205,13 @@ impl PeerMix {
             // is left of the one before
             held: vec![0.0; frame_samples + receive.widest_frame_samples()],
             held_len: 0,
+            align: AlignPath {
+                delay: AlignDelay::for_plan(self.inner.sample_rate),
+                ramp: GainRamp::new(self.inner.sample_rate),
+                set_us: None,
+                was_fed: false,
+                held_back: vec![0.0; frame_samples],
+            },
             receive,
             gain,
             meter,
@@ -182,11 +235,20 @@ impl PeerMix {
     ///
     /// `dry`, when given, gets the same frame before anyone's fader and pan
     /// are applied (recording/streaming output `B`).
-    pub fn mix_into(
+    pub fn mix_into(&self, out: &mut [f32], master_percent: u32, dry: Option<&mut [f32]>) -> usize {
+        self.mix_into_aligned(out, master_percent, dry, None)
+    }
+
+    /// Like [`PeerMix::mix_into`], and with `aligned` also what the recording and streaming path
+    /// has of the same frame: each voice held back by its own delay (see
+    /// [`PeerGain::set_align_delay_ms`]) before it is summed, the way they are played together.
+    /// `out` and `dry` are as they are without it.
+    pub fn mix_into_aligned(
         &self,
         out: &mut [f32],
         master_percent: u32,
         mut dry: Option<&mut [f32]>,
+        mut aligned: Option<AlignedMix<'_>>,
     ) -> usize {
         let samples = self.inner.frame_samples.min(out.len());
         let out = &mut out[..samples];
@@ -194,7 +256,12 @@ impl PeerMix {
         if let Some(dry) = dry.as_deref_mut() {
             dry[..samples].fill(0.0);
         }
+        if let Some(aligned) = aligned.as_mut() {
+            aligned.dry[..samples].fill(0.0);
+            aligned.heard[..samples].fill(0.0);
+        }
         let master = master_percent as f32 / 100.0;
+        let sample_rate = self.inner.sample_rate;
 
         for slot in self.inner.voices.iter() {
             let Ok(mut slot) = slot.try_lock() else {
@@ -222,6 +289,45 @@ impl PeerMix {
                 for (sum, sample) in dry[..samples].iter_mut().zip(theirs.iter()) {
                     *sum += sample;
                 }
+            }
+            if let Some(aligned) = aligned.as_mut() {
+                let path = &mut voice.align;
+                if !path.was_fed {
+                    path.delay.restart();
+                    path.set_us = None;
+                }
+                path.was_fed = true;
+                let wanted_us = voice.gain.align_delay_us.load(Ordering::Relaxed);
+                if path.set_us != Some(wanted_us) {
+                    path.delay.set_target_ms(sample_rate, wanted_us as f64 / 1000.0);
+                    path.set_us = Some(wanted_us);
+                }
+                path.delay.process(theirs, &mut path.held_back[..samples]);
+                for (sum, sample) in aligned.dry[..samples]
+                    .iter_mut()
+                    .zip(path.held_back[..samples].iter())
+                {
+                    *sum += sample;
+                }
+                pan_received(
+                    &mut path.held_back[..samples],
+                    voice.receive.peer_channels(),
+                    1.0,
+                    voice.gain.pan(),
+                );
+                path.ramp.apply(
+                    &mut path.held_back[..samples],
+                    WIRE_CHANNELS,
+                    voice.gain.volume() as f32 / 100.0 * master,
+                );
+                for (sum, sample) in aligned.heard[..samples]
+                    .iter_mut()
+                    .zip(path.held_back[..samples].iter())
+                {
+                    *sum += sample;
+                }
+            } else {
+                voice.align.was_fed = false;
             }
             pan_received(theirs, voice.receive.peer_channels(), 1.0, voice.gain.pan());
             // The fader and mute move to their new gain over a few

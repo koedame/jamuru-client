@@ -14,6 +14,8 @@
 //! of every line, of every device, and which participant's beat the others are lined up to.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 
 use uuid::Uuid;
 
@@ -29,8 +31,8 @@ pub const MAX_MANUAL_MS: f64 = 1000.0;
 /// The most that can be added to every voice, as headroom.
 pub const MAX_EXTRA_MS: f64 = 500.0;
 
-/// How much longer than the longest delay a voice may be held back
-const LINE_HEADROOM_MS: f64 = MAX_ARRIVAL_MS + MAX_EXTRA_MS + MAX_MANUAL_MS * 2.0;
+/// The longest a voice is held back, whatever the plan asks for
+pub const LONGEST_DELAY_MS: f64 = 2000.0;
 
 /// A change of delay smaller than this is not followed (a figure that is only a little
 /// different is the measurement moving, not the room).
@@ -64,6 +66,8 @@ pub struct AlignDelay {
     target: f64,
     /// Whether a target has been set. The first one is taken at once.
     set: bool,
+    /// How many frames have gone in since the line was made or restarted, up to its length
+    filled: usize,
     /// The most the delay may be, in frames
     longest: f64,
     /// How far the delay moves in a frame, in frames
@@ -88,6 +92,7 @@ impl AlignDelay {
             delay: 0.0,
             target: 0.0,
             set: false,
+            filled: 0,
             longest,
             slew_per_frame: SLEW_MS_PER_SECOND / 1000.0,
             ignore_below: IGNORE_BELOW_MS * rate / 1000.0,
@@ -97,7 +102,7 @@ impl AlignDelay {
 
     /// A line that holds back by up to the most [`plan`] can ask for.
     pub fn for_plan(sample_rate: u32) -> Self {
-        Self::new(sample_rate, LINE_HEADROOM_MS)
+        Self::new(sample_rate, LONGEST_DELAY_MS)
     }
 
     /// Where the delay is to be, in milliseconds.
@@ -128,6 +133,13 @@ impl AlignDelay {
         self.target = wanted;
     }
 
+    /// Forgets what is held and the figure the delay stood at, for a line that was not being fed
+    /// and is to be again: the first figure is taken at once and nothing old is played.
+    pub fn restart(&mut self) {
+        self.set = false;
+        self.filled = 0;
+    }
+
     /// The delay in force, in milliseconds.
     pub fn delay_ms(&self, sample_rate: u32) -> f64 {
         self.delay * 1000.0 / sample_rate.max(1) as f64
@@ -152,7 +164,16 @@ impl AlignDelay {
             }
 
             // The frame `delay` before this one
+            self.filled = (self.filled + 1).min(self.frames);
             let whole = self.delay.floor();
+            let needed = whole as usize + 1 + usize::from(self.delay > whole);
+            if needed > self.filled {
+                // What it would play is from before the line was fed
+                out[frame * WIRE_CHANNELS] = 0.0;
+                out[frame * WIRE_CHANNELS + 1] = 0.0;
+                self.write = (self.write + 1) % self.frames;
+                continue;
+            }
             let part = (self.delay - whole) as f32;
             let newer = (self.write + self.frames - whole as usize) % self.frames;
             let older = (newer + self.frames - 1) % self.frames;
@@ -168,6 +189,42 @@ impl AlignDelay {
             self.write = (self.write + 1) % self.frames;
         }
     }
+}
+
+/// The switch and the delay of this app's own voice, shared between whoever decides and the
+/// output callback that holds the voices back.
+#[derive(Debug, Default)]
+pub struct Alignment {
+    on: AtomicBool,
+    /// How long this app's own voice is held back, in microseconds
+    own_us: AtomicU32,
+}
+
+impl Alignment {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn set_on(&self, on: bool) {
+        self.on.store(on, Ordering::Relaxed);
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+
+    pub fn set_own_delay_ms(&self, ms: f64) {
+        self.own_us.store(ms_to_us(ms), Ordering::Relaxed);
+    }
+
+    pub fn own_delay_ms(&self) -> f64 {
+        self.own_us.load(Ordering::Relaxed) as f64 / 1000.0
+    }
+}
+
+/// Milliseconds as the microseconds an atomic holds, within [`LONGEST_DELAY_MS`]
+pub fn ms_to_us(ms: f64) -> u32 {
+    (ms.clamp(0.0, LONGEST_DELAY_MS) * 1000.0).round() as u32
 }
 
 /// Whose beat the others are lined up to.

@@ -206,18 +206,28 @@ pub fn playout_source(
     // Everyone else as they sent it, before the listener's faders and pans:
     // what recording/streaming output `B` carries
     let mut dry = vec![0.0f32; mix.frame_samples()];
+    // The recording and streaming path when the voices are lined up in time: what `B` and `C`
+    // carry then. The monitor is untouched by it.
+    let alignment = mix.alignment();
+    let mut lined_up = LinedUp::new(&mix, limiter.fresh());
     move |out: &mut [f32]| {
         let (b_tap, c_tap) = match recording.as_mut() {
             Some((b, c)) => (Some(b), Some(c)),
             None => (None, None),
         };
-        let samples = mix.mix_into(
+        let line_up = b_tap.is_some() && alignment.is_on();
+        let samples = mix.mix_into_aligned(
             out,
             master_volume.load(Ordering::Relaxed),
             b_tap.is_some().then_some(&mut dry[..]),
+            line_up.then(|| lined_up.voices()),
         );
         if let Some(tap) = b_tap {
-            tap.push_stereo(&dry[..samples]);
+            if line_up {
+                tap.push_stereo(&lined_up.dry[..samples]);
+            } else {
+                tap.push_stereo(&dry[..samples]);
+            }
         }
         output_level.store(rms_level(&out[..samples]), Ordering::Relaxed);
         // Before the monitor mix: what the peer sent, not our own input.
@@ -226,16 +236,104 @@ pub fn playout_source(
         }
         // Added after the peers, whatever they did this frame: hearing yourself
         // must not wait for, or depend on, anyone being connected.
-        monitor.mix_into(&mut out[..samples]);
+        if line_up {
+            lined_up.add_monitor(&monitor, &alignment, &mut out[..samples]);
+        } else {
+            lined_up.fed = false;
+            monitor.mix_into(&mut out[..samples]);
+        }
         limiter.process(&mut out[..samples], 2);
         // C is what is actually heard: post-fader, self included.
         if let Some(tap) = c_tap {
-            tap.push_stereo(&out[..samples]);
+            if line_up {
+                tap.push_stereo(lined_up.heard(samples));
+            } else {
+                tap.push_stereo(&out[..samples]);
+            }
         }
         if let Some(taps) = taps() {
             taps.output(&mut out[..samples]);
         }
         samples
+    }
+}
+
+/// What the output callback keeps for the recording and streaming path when the voices are
+/// lined up in time
+struct LinedUp {
+    dry: Vec<f32>,
+    heard: Vec<f32>,
+    own: Vec<f32>,
+    own_held_back: Vec<f32>,
+    own_delay: super::time_align::AlignDelay,
+    own_set_us: Option<u32>,
+    sample_rate: u32,
+    limiter: SwitchedLimiter,
+    /// Whether the last frame was made this way; not so after it was off
+    fed: bool,
+}
+
+impl LinedUp {
+    fn new(mix: &PeerMix, limiter: SwitchedLimiter) -> Self {
+        let frame = mix.frame_samples();
+        Self {
+            dry: vec![0.0; frame],
+            heard: vec![0.0; frame],
+            own: vec![0.0; frame],
+            own_held_back: vec![0.0; frame],
+            own_delay: super::time_align::AlignDelay::for_plan(mix.sample_rate()),
+            own_set_us: None,
+            sample_rate: mix.sample_rate(),
+            limiter,
+            fed: false,
+        }
+    }
+
+    fn voices(&mut self) -> super::AlignedMix<'_> {
+        super::AlignedMix {
+            dry: &mut self.dry,
+            heard: &mut self.heard,
+        }
+    }
+
+    /// Mixes the monitor into `out` as it is, and, held back by the delay of this app's own
+    /// voice, into what is recorded and streamed
+    fn add_monitor(
+        &mut self,
+        monitor: &LocalMonitor,
+        alignment: &super::time_align::Alignment,
+        out: &mut [f32],
+    ) {
+        let samples = out.len();
+        if !self.fed {
+            self.own_delay.restart();
+            self.own_set_us = None;
+            self.fed = true;
+        }
+        self.own[..samples].fill(0.0);
+        monitor.mix_into(&mut self.own[..samples]);
+        for (sum, own) in out.iter_mut().zip(&self.own[..samples]) {
+            *sum += own;
+        }
+        let wanted_us = super::time_align::ms_to_us(alignment.own_delay_ms());
+        if self.own_set_us != Some(wanted_us) {
+            self.own_delay
+                .set_target_ms(self.sample_rate, wanted_us as f64 / 1000.0);
+            self.own_set_us = Some(wanted_us);
+        }
+        self.own_delay
+            .process(&self.own[..samples], &mut self.own_held_back[..samples]);
+        for (sum, own) in self.heard[..samples]
+            .iter_mut()
+            .zip(&self.own_held_back[..samples])
+        {
+            *sum += own;
+        }
+        self.limiter.process(&mut self.heard[..samples], 2);
+    }
+
+    fn heard(&self, samples: usize) -> &[f32] {
+        &self.heard[..samples]
     }
 }
 
