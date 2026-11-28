@@ -251,3 +251,88 @@ fn when_the_figures_say_a_voice_is_a_third_of_a_millisecond_later_it_is_held_bac
         latest - earliest
     );
 }
+
+/// What lining up costs the output callback, measured:
+/// `cargo test --release --lib lining_up_cost -- --ignored --nocapture`.
+/// It runs the callback of the chain with three voices and the recording taps, one
+/// millisecond of audio at a time, once as played and once lined up, and prints the time one
+/// callback takes (the packets of the three voices are received inside the loop, outside the
+/// timed span).
+#[test]
+#[ignore = "a measurement"]
+fn lining_up_cost() {
+    use std::time::{Duration, Instant};
+
+    const CALLS: usize = 200_000;
+    for line_up in [false, true] {
+        let mix = PeerMix::new(9, RATE, FRAME, Arc::new(AtomicU64::new(0)));
+        let players = [
+            player(&mix, 1, 0.2, 42),
+            player(&mix, 2, 0.3, 63),
+            player(&mix, 3, 0.4, 20),
+        ];
+        if line_up {
+            for (player, ms) in players.iter().zip([21.0, 0.0, 43.0]) {
+                player.gain.set_align_delay_ms(ms);
+            }
+            mix.alignment().set_on(true);
+        }
+        let (b_tap, mut b_consumer) = RecordingTap::for_wiring_tests();
+        let (c_tap, mut c_consumer) = RecordingTap::for_wiring_tests();
+        let mut source = playout_source(
+            mix.clone(),
+            Arc::new(AtomicU32::new(100)),
+            Arc::new(AtomicU32::new(0)),
+            LocalMonitor::new(FRAME),
+            limiter(),
+            Some((b_tap, c_tap)),
+            None,
+        );
+        let mut out = vec![0.0f32; mix.frame_samples()];
+        let noise: Vec<f32> = (0..FRAME as usize * 2)
+            .map(|i| (i as f32 * 0.05).sin() * 0.3)
+            .collect();
+        let packet = pcm(&noise);
+        let mut worst = Duration::ZERO;
+        let mut total = Duration::ZERO;
+        for call in 0..CALLS {
+            for player in &players {
+                player.receive.receive(call as u32, &packet);
+            }
+            let t0 = Instant::now();
+            let _ = source(&mut out);
+            let spent = t0.elapsed();
+            worst = worst.max(spent);
+            total += spent;
+            for consumer in [&mut c_consumer, &mut b_consumer] {
+                let queued = consumer.slots();
+                if let Ok(chunk) = consumer.read_chunk(queued) {
+                    chunk.commit_all();
+                }
+            }
+        }
+        println!(
+            "lined up={line_up}: {CALLS} callbacks of 1 ms, mean {:?}, worst {:?}",
+            total / CALLS as u32,
+            worst
+        );
+    }
+}
+
+#[test]
+fn when_lining_up_is_turned_off_and_on_again_no_old_sound_comes_out_of_the_delay() {
+    // A click that was inside the delay when it was turned off is not heard when it is on again
+    use super::time_align::AlignDelay;
+    let mut line = AlignDelay::new(RATE, 100.0);
+    line.set_target_frames(480.0);
+    let mut first = vec![0.0f32; 480];
+    first[0] = 0.9;
+    let mut out = vec![0.0f32; 480];
+    line.process(&first, &mut out);
+    line.restart();
+    line.set_target_frames(480.0);
+    let silence = vec![0.0f32; 960];
+    let mut after = vec![1.0f32; 960];
+    line.process(&silence, &mut after);
+    assert!(after.iter().all(|s| s.abs() < 1e-6), "old sound came out");
+}
