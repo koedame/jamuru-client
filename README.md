@@ -80,6 +80,10 @@ JAMJAM_SERVER_URL=https://<jamuru server> cargo tauri build
 
 The built application will be in `src-tauri/target/release/bundle/`.
 
+## Contributing
+
+This repository does not accept outside contributions: pull requests are not reviewed or merged and may be closed without a reply. Bug reports and questions are welcome as [issues](https://github.com/koedame/jamuru-client/issues), without any promise of an answer. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+
 ## License
 
 **Source Available License (Not Open Source)**
