@@ -39,6 +39,7 @@ mod slot;
 mod stream;
 mod stretch;
 mod taps;
+pub mod time_align;
 #[cfg(target_os = "macos")]
 mod transport;
 mod virtual_output;
