@@ -125,6 +125,78 @@ jobs:
           RUST_LOG: info
           RUST_BACKTRACE: 1
 
+  # Drives the real desktop app (Rust backend, webview, React) through the
+  # e2e-control channel, on a virtual display and PipeWire null sinks, so no
+  # sound card or screen is needed. The scenarios that need a signaling server
+  # live with the server.
+  e2e-gui:
+    name: E2E GUI Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libssl-dev \
+            pkg-config \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            xvfb \
+            dbus \
+            pipewire \
+            pipewire-pulse \
+            pipewire-alsa \
+            wireplumber
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry
+          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-
+
+      - name: Cache cargo git
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/git
+          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-git-
+
+      # The app and the test crate each have a target directory of their own.
+      - name: Cache cargo target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src-tauri/target
+            tests/e2e/target
+          key: cargo-target-e2e-gui-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run GUI E2E tests
+        run: scripts/run-gui-e2e.sh
+        env:
+          RUST_LOG: info
+          RUST_BACKTRACE: 1
+
   # The E2E tests above never launch the release binary, so building it is a
   # separate check: it confirms the LTO release profile still links, in
   # parallel instead of ahead of the tests.
