@@ -3,6 +3,17 @@
 //! Provides IPC commands for signaling server, audio device, streaming management,
 //! and multi-window management.
 
+// On Windows the app's executable carries a manifest that asks for Common
+// Controls v6 (tauri_build embeds it for the binary only). The unit test
+// executable links the same libraries but gets no manifest, so it loads the
+// old comctl32 and dies at startup with STATUS_ENTRYPOINT_NOT_FOUND
+// (`TaskDialogIndirect` is missing there). Linker directives in the test build
+// give it the same dependency and make the linker embed the manifest.
+#[cfg(all(test, target_os = "windows", target_env = "msvc"))]
+#[used]
+#[link_section = ".drectve"]
+static TEST_MANIFEST_DIRECTIVES: [u8; 184] = *b" /MANIFEST:EMBED /MANIFESTDEPENDENCY:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\" ";
+
 mod app_info;
 #[cfg(feature = "debug-tools")]
 mod audio_tap;
