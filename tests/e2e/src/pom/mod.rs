@@ -166,9 +166,11 @@ impl App {
             .args(args)
             .env("JAMJAM_E2E_CONTROL_PORT", port.to_string())
             .env("HOME", home.path())
-            // Where the log file lands on Linux; an inherited value would put
-            // it outside the throwaway $HOME.
+            // Where the log file and the config land on Linux; an inherited
+            // value would put them outside the throwaway $HOME, and the
+            // config seeded below would never be read.
             .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
             .envs(env.iter().copied())
             .spawn()
             .map_err(|e| format!("could not start {}: {}", binary.display(), e))?;
@@ -434,6 +436,7 @@ impl TwoCopies {
                 .args(args)
                 .env("HOME", home.path())
                 .env_remove("XDG_DATA_HOME")
+                .env_remove("XDG_CONFIG_HOME")
                 .env_remove("JAMJAM_E2E_CONTROL_PORT")
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())

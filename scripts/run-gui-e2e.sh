@@ -93,6 +93,8 @@ export ALSA_CONFIG_PATH="$runtime_dir/asound.conf"
 # spread over channels 3-8 of the 8-channel sink.
 export PIPEWIRE_PROPS="{ stream.capture.sink=true channelmix.upmix=false }"
 
+echo "XDG variables set: $(compgen -e | grep '^XDG_' | tr '\n' ' ')"
+
 # The app embeds ui/dist at build time, so build it fresh.
 (
   cd "$repo/ui" || exit 1
