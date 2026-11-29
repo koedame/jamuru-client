@@ -247,6 +247,13 @@ jobs:
           mkdir -p ../ui/dist
           cargo test --all-targets
 
+      # The remote debugging, E2E control and update drill code is compiled in
+      # only with these features, and so are its tests; the run above never
+      # sees them.
+      - name: Run tests (src-tauri, debug features)
+        working-directory: src-tauri
+        run: cargo test --all-targets --features e2e-control,debug-remote,update-drill
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
