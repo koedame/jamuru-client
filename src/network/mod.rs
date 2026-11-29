@@ -14,6 +14,7 @@ mod encryption;
 mod error;
 mod fec;
 mod latency;
+pub mod link_delay;
 mod link_facts;
 mod mapping_watch;
 pub mod port_mapping;

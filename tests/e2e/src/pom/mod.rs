@@ -1,4 +1,4 @@
-//! Page object model for the jamuru desktop app (ADR-025).
+//! Page object model for the jamuru desktop app.
 //!
 //! Scenarios describe what a *user* does and sees. They go through the
 //! screens in [`screens`]; they never see a CSS selector, a window label or
@@ -166,9 +166,11 @@ impl App {
             .args(args)
             .env("JAMJAM_E2E_CONTROL_PORT", port.to_string())
             .env("HOME", home.path())
-            // Where the log file lands on Linux; an inherited value would put
-            // it outside the throwaway $HOME.
+            // Where the log file and the config land on Linux; an inherited
+            // value would put them outside the throwaway $HOME, and the
+            // config seeded below would never be read.
             .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
             .envs(env.iter().copied())
             .spawn()
             .map_err(|e| format!("could not start {}: {}", binary.display(), e))?;
@@ -329,7 +331,7 @@ impl App {
         SettingsScreen::new(&self.driver)
     }
 
-    /// The window someone helping works in (ADR-044 §5), once it is open.
+    /// The window someone helping works in, once it is open.
     /// `None` while no help is going on from this app.
     pub fn helper_screen(&self) -> DriverResult<Option<HelperScreen<'_>>> {
         Ok(self
@@ -339,7 +341,7 @@ impl App {
             .map(|label| HelperScreen::new(&self.driver, label)))
     }
 
-    /// Calls one of the app's commands the way its own UI does (ADR-043):
+    /// Calls one of the app's commands the way its own UI does:
     /// any command the app registers, with its arguments named as the webview
     /// names them (camelCase: `{"connId": 1}`). The outer error is the control
     /// channel failing; the inner `Result` is the command's own answer, so a
@@ -390,6 +392,22 @@ impl Drop for App {
         // leave a GUI process behind holding the audio device.
         let _ = self.process.kill();
         let _ = self.process.wait();
+        // The throwaway $HOME is deleted right after this, and with it
+        // everything the app said. A failure on a machine nobody can log in
+        // to (CI) would otherwise leave only "timed out".
+        if std::thread::panicking() {
+            for (title, path) in [
+                ("console", self._home.path().join(CONSOLE_FILE)),
+                ("log file", self.log_file_path()),
+            ] {
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => {
+                        eprintln!("---- app {title} ----\n{text}\n---- end of app {title} ----")
+                    }
+                    Err(e) => eprintln!("---- app {title} unreadable ({}): {e}", path.display()),
+                }
+            }
+        }
     }
 }
 
@@ -418,6 +436,7 @@ impl TwoCopies {
                 .args(args)
                 .env("HOME", home.path())
                 .env_remove("XDG_DATA_HOME")
+                .env_remove("XDG_CONFIG_HOME")
                 .env_remove("JAMJAM_E2E_CONTROL_PORT")
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
@@ -502,7 +521,7 @@ fn seed_config(
             jamjam::config::TERMS_VERSION
         ));
         // Nor does a scenario that creates or joins a room go through the
-        // "which name to use" step the app asks before entering (REQ-CON-142):
+        // "which name to use" step the app asks before entering:
         // that is the person's first decision, not what the scenario is about.
         // A scenario that wants it asks for it in `settings`.
         if !settings.contains("ask_name_on_entry") {

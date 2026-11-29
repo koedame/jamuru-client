@@ -39,6 +39,9 @@ mod slot;
 mod stream;
 mod stretch;
 mod taps;
+pub mod time_align;
+#[cfg(test)]
+mod time_align_chain;
 #[cfg(target_os = "macos")]
 mod transport;
 mod virtual_output;
@@ -94,7 +97,7 @@ pub use peer_buffer::{
     ring_frames, Driver as PeerBufferDriver, GrantView, Own as OwnBuffer, PeerBufferControl,
     Terms as BufferTerms, View as PeerBufferView, MAX_BUFFER_MS10, MAX_TOLERANCE_TENTHS,
 };
-pub use peer_mix::{PeerGain, PeerMeter, PeerMix, VoiceHandle};
+pub use peer_mix::{AlignedMix, PeerGain, PeerMeter, PeerMix, VoiceHandle};
 pub use playout::{
     PlayoutBuffer, PlayoutConfig, PlayoutRead, PlayoutResult, PlayoutStats, WriteOutcome,
 };

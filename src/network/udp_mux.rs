@@ -20,7 +20,8 @@ use super::stun::{
     build_binding_request, parse_binding_response, resolve, StunResult, OTHER_FAMILY_GRACE,
 };
 use super::transport::{
-    bind_std, canonical_addr, destination_for, IpFamilies, UdpTransport, RECV_BUFFER_SIZE,
+    bind_std, canonical_addr, destination_for, recv_whole, send_datagram, IpFamilies, UdpTransport,
+    RECV_BUFFER_SIZE,
 };
 
 /// How long a STUN query through the shared socket waits for its first answer
@@ -36,7 +37,7 @@ const LEARNED_ADDRS: usize = 4;
 
 /// Datagrams from an address no link expects that are handed on at once, and how many more per
 /// second. A link follows a peer to a new address by the first packet it opens from there, so a few
-/// are enough; the rest is what anyone on the internet can send to an open port (ADR-113).
+/// are enough; the rest is what anyone on the internet can send to an open port.
 const UNKNOWN_BURST: f64 = 64.0;
 const UNKNOWN_PER_SEC: f64 = 32.0;
 
@@ -114,6 +115,10 @@ struct LaneState {
     peer_addrs: Option<Vec<SocketAddr>>,
     /// How many of `peer_addrs` came from `claim`; the rest were learned
     offered: usize,
+    /// Where the link sends to since it moved off the addresses it claimed. What comes from
+    /// there is the peer's for as long as the link sends there, however many addresses are
+    /// learned meanwhile: the audio comes from there.
+    route: Option<SocketAddr>,
 }
 
 struct LaneShared {
@@ -140,6 +145,7 @@ impl Lane {
             None => Vec::new(),
         };
         state.offered = peer_addrs.len();
+        state.route = None;
         let mut all = peer_addrs.to_vec();
         all.extend(learned);
         state.peer_addrs = Some(all);
@@ -161,11 +167,21 @@ impl Lane {
         }
     }
 
+    /// Takes what `addr` sends for as long as the link sends there, because the link moved its
+    /// route there
+    pub(super) fn follow(&self, addr: SocketAddr) {
+        let mut state = self.shared.state.lock();
+        if state.peer_addrs.is_some() {
+            state.route = Some(addr);
+        }
+    }
+
     /// Takes nothing from now on, and lets go of what is waiting
     pub(super) fn release(&self) {
         {
             let mut state = self.shared.state.lock();
             state.peer_addrs = None;
+            state.route = None;
             state.waiting.clear();
         }
         self.shared.arrived.notify_one();
@@ -218,7 +234,7 @@ fn deliver(
     let taking = |lane: &Arc<LaneShared>, known_only: bool| {
         let state = lane.state.lock();
         match &state.peer_addrs {
-            Some(addrs) => !known_only || addrs.contains(&from),
+            Some(addrs) => !known_only || addrs.contains(&from) || state.route == Some(from),
             None => false,
         }
     };
@@ -263,7 +279,7 @@ fn put(lane: &LaneShared, bytes: Vec<u8>, from: SocketAddr) {
 /// A UDP socket that several connections send and receive through, each to its own peer
 ///
 /// Make one connection per peer with [`super::Connection::on`]. Must be created, and its
-/// connections used, on the Tokio runtime that will drive it (ADR-026).
+/// connections used, on the Tokio runtime that will drive it.
 pub struct UdpMux {
     socket: Arc<UdpSocket>,
     local_addr: SocketAddr,
@@ -292,12 +308,9 @@ impl UdpMux {
             let mut buf = vec![0u8; RECV_BUFFER_SIZE];
             let mut unknown = UnknownSources::new(Instant::now());
             loop {
-                match reading.recv_from(&mut buf).await {
-                    // A datagram that fills the buffer may have been cut short
-                    Ok((len, from)) if len == RECV_BUFFER_SIZE => {
-                        debug!("Dropping a datagram from {from} that fills the receive buffer");
-                    }
-                    Ok((len, from)) => {
+                match recv_whole(&reading, &mut buf).await {
+                    Ok(None) => {}
+                    Ok(Some((len, from))) => {
                         let from = canonical_addr(from);
                         if take_stun_answer(&asking, &buf[..len], from) {
                             continue;
@@ -346,6 +359,7 @@ impl UdpMux {
                 waiting: VecDeque::new(),
                 peer_addrs: None,
                 offered: 0,
+                route: None,
             }),
             arrived: Notify::new(),
         });
@@ -393,10 +407,12 @@ impl MuxStun {
                 answers: answers_tx.clone(),
             });
             let request = build_binding_request(&transaction_id);
-            match self
-                .socket
-                .send_to(&request, destination_for(self.local_addr, server))
-                .await
+            match send_datagram(
+                &self.socket,
+                &request,
+                destination_for(self.local_addr, server),
+            )
+            .await
             {
                 Ok(_) => sent.push((server, transaction_id)),
                 Err(e) => {
@@ -456,6 +472,7 @@ mod tests {
                 waiting: VecDeque::new(),
                 peer_addrs: peer_addrs.map(|addrs| addrs.iter().map(|a| addr(a)).collect()),
                 offered: peer_addrs.map_or(0, |addrs| addrs.len()),
+                route: None,
             }),
             arrived: Notify::new(),
         })
@@ -470,7 +487,6 @@ mod tests {
             .collect()
     }
 
-    /// Verifies: REQ-CON-033
     #[test]
     fn a_datagram_from_a_peers_address_goes_to_that_peers_lane_only() {
         let lanes = vec![
@@ -489,7 +505,6 @@ mod tests {
         assert_eq!(waiting(&lanes[1]), vec![vec![7]]);
     }
 
-    /// Verifies: REQ-CON-033
     #[test]
     fn a_datagram_from_any_of_a_peers_addresses_goes_to_its_lane() {
         let lanes = vec![lane(Some(&["192.168.1.20:5000", "203.0.113.7:6000"]))];
@@ -512,8 +527,6 @@ mod tests {
 
     /// Two participants at home behind different routers can publish the same private
     /// address. Which of them a packet from it is, only the keys of the links can tell.
-    ///
-    /// Verifies: REQ-CON-033
     #[test]
     fn a_datagram_from_an_address_two_peers_both_published_goes_to_both_lanes() {
         let lanes = vec![
@@ -532,7 +545,6 @@ mod tests {
         assert_eq!(waiting(&lanes[1]), vec![vec![7]]);
     }
 
-    /// Verifies: REQ-CON-033
     #[test]
     fn a_datagram_from_an_address_no_peer_published_is_offered_to_every_lane() {
         let lanes = vec![
@@ -551,7 +563,6 @@ mod tests {
         assert_eq!(waiting(&lanes[1]), vec![vec![7]]);
     }
 
-    /// Verifies: REQ-CON-033
     #[test]
     fn a_lane_whose_connection_has_not_started_or_has_ended_takes_nothing() {
         let lanes = vec![lane(None), lane(Some(&["192.0.2.3:5000"]))];
@@ -585,7 +596,6 @@ mod tests {
         assert_eq!(held[0], vec![0]);
     }
 
-    /// Verifies: REQ-CON-033
     #[tokio::test]
     async fn a_lane_with_a_backlog_lets_the_other_links_on_its_thread_run() {
         let backlog = 1000;
@@ -638,6 +648,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn when_datagrams_that_may_have_been_cut_short_reach_the_shared_socket_then_the_link_gets_only_the_whole_one_after(
+    ) {
+        let mux = UdpMux::bind("127.0.0.1:0").await.unwrap();
+        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let transport = mux.transport();
+        transport.expect_peer_at(&[sender.local_addr().unwrap()]);
+
+        for size in [RECV_BUFFER_SIZE, RECV_BUFFER_SIZE * 2] {
+            sender.send_to(&vec![7u8; size], mux.local_addr()).unwrap();
+        }
+        sender.send_to(b"whole", mux.local_addr()).unwrap();
+
+        let (bytes, _) = tokio::time::timeout(Duration::from_secs(2), transport.recv_raw())
+            .await
+            .expect("the whole datagram reaches the link")
+            .unwrap();
+        assert_eq!(bytes, b"whole");
+    }
+
+    #[tokio::test]
     async fn dropping_a_transport_takes_its_lane_off_the_socket() {
         let mux = UdpMux::bind("127.0.0.1:0").await.unwrap();
 
@@ -676,7 +706,6 @@ mod tests {
         (addr, task)
     }
 
-    /// Verifies: REQ-CON-177
     #[tokio::test]
     async fn when_a_stun_server_is_asked_through_the_shared_socket_then_its_answer_is_the_sockets_address_and_no_link_is_handed_it(
     ) {
@@ -695,7 +724,6 @@ mod tests {
         );
     }
 
-    /// Verifies: REQ-CON-177
     #[tokio::test]
     async fn when_a_stun_server_does_not_answer_then_the_query_ends_with_nothing_found() {
         let mux = UdpMux::bind("127.0.0.1:0").await.unwrap();
@@ -709,7 +737,6 @@ mod tests {
         assert!(mux.stun.lock().is_empty(), "the request is not waited for");
     }
 
-    /// Verifies: REQ-CON-177
     #[tokio::test]
     async fn when_another_address_sends_what_looks_like_the_answer_then_it_is_not_taken_for_one() {
         let (pending, _answers) = {
@@ -740,7 +767,6 @@ mod tests {
         assert!(take_stun_answer(&pending, &reply, addr("192.0.2.9:3478")));
     }
 
-    /// Verifies: REQ-CON-165
     #[test]
     fn when_datagrams_from_unknown_addresses_keep_coming_then_only_a_few_are_handed_on() {
         let lanes = vec![lane(Some(&["192.0.2.2:5000"]))];
@@ -759,7 +785,6 @@ mod tests {
         assert!((64..=66).contains(&handed_on), "{handed_on}");
     }
 
-    /// Verifies: REQ-CON-165
     #[test]
     fn when_unknown_addresses_have_used_up_the_allowance_then_a_peers_datagrams_still_come() {
         let lanes = vec![lane(Some(&["192.0.2.2:5000"]))];
@@ -790,7 +815,6 @@ mod tests {
         assert!(unknown.allow(start + std::time::Duration::from_secs(1)));
     }
 
-    /// Verifies: REQ-CON-165
     #[test]
     fn when_a_packet_got_through_from_a_new_address_then_its_datagrams_are_no_longer_limited() {
         let shared = lane(Some(&["192.0.2.2:5000"]));
@@ -833,5 +857,41 @@ mod tests {
         assert_eq!(addrs[0], addr("192.0.2.2:5000"));
         assert!(!addrs.contains(&addr("198.51.100.4:7000")));
         assert!(addrs.contains(&addr("198.51.100.4:7005")));
+    }
+
+    #[test]
+    fn when_the_link_moved_its_route_to_an_address_then_its_datagrams_are_not_limited_however_many_are_learned_after(
+    ) {
+        let shared = lane(Some(&["192.0.2.2:5000"]));
+        let owner = Lane {
+            shared: shared.clone(),
+            lanes: Arc::new(Mutex::new(Vec::new())),
+        };
+        let lanes = vec![shared.clone()];
+        let mut unknown = UnknownSources::new(Instant::now());
+
+        owner.follow(addr("198.51.100.4:30003"));
+        for port in 7000..7000 + LEARNED_ADDRS as u16 + 2 {
+            owner.learn(addr(&format!("198.51.100.9:{port}")));
+        }
+        for _ in 0..500 {
+            deliver(&lanes, vec![7], addr("198.51.100.4:30003"), &mut unknown);
+        }
+
+        assert_eq!(waiting(&shared).len(), 500);
+    }
+
+    #[test]
+    fn when_the_lane_claims_addresses_again_then_the_address_it_had_moved_to_is_unknown_again() {
+        let shared = lane(Some(&["192.0.2.2:5000"]));
+        let owner = Lane {
+            shared: shared.clone(),
+            lanes: Arc::new(Mutex::new(Vec::new())),
+        };
+        owner.follow(addr("198.51.100.4:30003"));
+
+        owner.claim(&[addr("192.0.2.2:5000")]);
+
+        assert_eq!(shared.state.lock().route, None);
     }
 }
