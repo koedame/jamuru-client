@@ -258,8 +258,9 @@ jobs:
   # `cfg(target_os = ...)` (the macOS and Windows audio, menu and webview
   # paths, and the tests that assert what is offered off Linux) is not even
   # compiled on Ubuntu. The webview libraries ship with the runner images, so
-  # nothing is installed; the ASIO backend is not built here (no SDK is
-  # fetched), so the tests cover the default Windows audio path only.
+  # nothing is installed (the ASIO backend talks to the driver's COM interface
+  # and needs no SDK). The runners have no audio hardware, so the tests that
+  # need a real device are the ones the E2E workflows cover.
   test-app-desktop:
     name: Test (app, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
