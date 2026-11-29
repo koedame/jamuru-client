@@ -16,12 +16,18 @@ version: 2
 # dependency covering every directory.
 # Every ecosystem opens its pull requests against `develop`, the branch
 # development goes through (`main` only holds released versions).
+#
+# Every ecosystem waits 7 days after a version is published before Dependabot
+# proposes it (`cooldown`), so a release that is pulled soon after publishing
+# never reaches a pull request. Security updates are not delayed.
 updates:
   - package-ecosystem: "github-actions"
     target-branch: "develop"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       # `init` and `analyze` must stay on the same version, so every
       # codeql-action update (major included) goes into one PR. Groups match
@@ -41,6 +47,8 @@ updates:
       - "/tests/e2e"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       cargo-minor-patch:
         update-types: ["minor", "patch"]
@@ -71,6 +79,8 @@ updates:
       - "/ui"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       npm-minor-patch:
         update-types: ["minor", "patch"]
