@@ -390,6 +390,22 @@ impl Drop for App {
         // leave a GUI process behind holding the audio device.
         let _ = self.process.kill();
         let _ = self.process.wait();
+        // The throwaway $HOME is deleted right after this, and with it
+        // everything the app said. A failure on a machine nobody can log in
+        // to (CI) would otherwise leave only "timed out".
+        if std::thread::panicking() {
+            for (title, path) in [
+                ("console", self._home.path().join(CONSOLE_FILE)),
+                ("log file", self.log_file_path()),
+            ] {
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => {
+                        eprintln!("---- app {title} ----\n{text}\n---- end of app {title} ----")
+                    }
+                    Err(e) => eprintln!("---- app {title} unreadable ({}): {e}", path.display()),
+                }
+            }
+        }
     }
 }
 
