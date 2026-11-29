@@ -187,6 +187,66 @@ jobs:
       - name: Run tests
         run: cargo test --all-targets
 
+  # src-tauri is a package of its own (jamuru-app) outside the workspace, so
+  # the Test job above never builds or runs its unit tests (settings, updater,
+  # logging, usage, menus ...). It links the system webview, hence the extra
+  # libraries; the packages are the ones build.yml installs for the same crate.
+  # tauri::generate_context! needs frontendDist to exist; a placeholder is
+  # enough because the tests never load the UI.
+  test-app:
+    name: Test (app)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: check
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libssl-dev \
+            pkg-config \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry
+          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-
+
+      - name: Cache cargo git
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/git
+          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-git-
+
+      # Its own key and no restore-keys, for the reason given at the Test job.
+      - name: Cache cargo target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/target
+          key: cargo-target-app-test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run tests (src-tauri)
+        working-directory: src-tauri
+        run: |
+          mkdir -p ../ui/dist
+          cargo test --all-targets
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

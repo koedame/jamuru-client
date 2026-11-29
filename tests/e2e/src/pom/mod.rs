@@ -166,9 +166,11 @@ impl App {
             .args(args)
             .env("JAMJAM_E2E_CONTROL_PORT", port.to_string())
             .env("HOME", home.path())
-            // Where the log file lands on Linux; an inherited value would put
-            // it outside the throwaway $HOME.
+            // Where the log file and the config land on Linux; an inherited
+            // value would put them outside the throwaway $HOME, and the
+            // config seeded below would never be read.
             .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
             .envs(env.iter().copied())
             .spawn()
             .map_err(|e| format!("could not start {}: {}", binary.display(), e))?;
@@ -390,6 +392,22 @@ impl Drop for App {
         // leave a GUI process behind holding the audio device.
         let _ = self.process.kill();
         let _ = self.process.wait();
+        // The throwaway $HOME is deleted right after this, and with it
+        // everything the app said. A failure on a machine nobody can log in
+        // to (CI) would otherwise leave only "timed out".
+        if std::thread::panicking() {
+            for (title, path) in [
+                ("console", self._home.path().join(CONSOLE_FILE)),
+                ("log file", self.log_file_path()),
+            ] {
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => {
+                        eprintln!("---- app {title} ----\n{text}\n---- end of app {title} ----")
+                    }
+                    Err(e) => eprintln!("---- app {title} unreadable ({}): {e}", path.display()),
+                }
+            }
+        }
     }
 }
 
@@ -418,6 +436,7 @@ impl TwoCopies {
                 .args(args)
                 .env("HOME", home.path())
                 .env_remove("XDG_DATA_HOME")
+                .env_remove("XDG_CONFIG_HOME")
                 .env_remove("JAMJAM_E2E_CONTROL_PORT")
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
