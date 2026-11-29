@@ -61,6 +61,22 @@ describe("the card that lines up the voices", () => {
     expect(props.onChange).toHaveBeenCalledWith({ on: true });
   });
 
+  it("lining up is off, the card still says that the line delays are told to the room", () => {
+    panel();
+    expect(screen.getByTestId("alignment-sharing").textContent).toContain("Even when this is off");
+  });
+
+  it("lining up is on, the card says the same about the line delays that are told to the room", () => {
+    panel({ status: status({ on: true }) });
+    expect(screen.getByTestId("alignment-sharing")).toBeTruthy();
+  });
+
+  it("the card is shown in Japanese, it says that the numbers are told also when it is off", async () => {
+    await i18n.changeLanguage("ja");
+    panel();
+    expect(screen.getByTestId("alignment-sharing").textContent).toContain("オフのときも");
+  });
+
   it("lining up is on, the choice of whose beat offers me, the others and no one but not me twice", () => {
     panel({ status: status({ on: true }) });
     const options = Array.from(screen.getByTestId("alignment-reference").querySelectorAll("option")).map(
