@@ -305,7 +305,8 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Run tests
-        run: npm run test:run
+        # verbose prints one line per test, so the log records each test's result
+        run: npm run test:run -- --reporter=verbose
 
   # Every dependency's license is on the allow list in deny.toml (no GPL, AGPL
   # or LGPL-only crate, no unknown license), and the notices bundled into the
