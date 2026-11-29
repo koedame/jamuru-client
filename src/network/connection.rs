@@ -30,6 +30,29 @@ use super::signaling::usable_candidates;
 use super::transport::UdpTransport;
 use super::udp_mux::UdpMux;
 
+/// The hop limit of the packets sent to every candidate before the first probe: enough to get
+/// through our own NAT (and a carrier's NAT behind it), too few to reach the peer's. Some NATs
+/// keep a packet of the peer that arrives before we have sent to the peer, and then never let what
+/// we send reach it; one that has seen ours go out first takes the peer's as the answer.
+const OPENING_HOPS: u32 = 3;
+
+/// How many of those packets go to each candidate, and how far apart
+const OPENING_PACKETS: usize = 3;
+const OPENING_INTERVAL: Duration = Duration::from_millis(50);
+
+/// How long after the first of those packets the first probe goes out, unless a probe of the peer
+/// comes first: the peer sent that only after opening its own NAT, so ours can go at once. Who
+/// learns of the other through the room's update (the one who was in the room first) starts later
+/// than the other by the server's relay and its poll of the room; this lead is for a peer that
+/// started at about the same time.
+const OPENING_LEAD: Duration = Duration::from_millis(400);
+
+/// The lead of a link started right after this app told the room its address (it entered the
+/// room): the others learn of it from the room's update, which takes them up to about 1.5 s more
+/// than it took this app (the starts of the two ends were that far apart in 99 of 100 pairs of the
+/// Room check), and their first probe, answered at once, ends the lead much sooner.
+const OPENING_LEAD_AFTER_ADVERTISING: Duration = Duration::from_millis(2000);
+
 /// How long the connectivity check waits for the first answer after the last probe went out
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1000);
 
@@ -129,11 +152,11 @@ pub struct OneWayDelays {
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionStats {
     /// Round-trip time in milliseconds, or `None` before the first sample
-    /// arrives (REQ-LAT-130). `0.0` is a real measurement, not a placeholder,
+    /// arrives. `0.0` is a real measurement, not a placeholder,
     /// so it cannot double as "unmeasured".
     pub rtt_ms: Option<f32>,
     /// The two ways of the round trip timed by the clocks of both ends, or `None` before the
-    /// first answer that carried them (REQ-LAT-133)
+    /// first answer that carried them
     pub one_way: Option<OneWayDelays>,
     /// Packet loss rate (0.0 - 1.0)
     pub packet_loss_rate: f32,
@@ -147,7 +170,7 @@ pub struct ConnectionStats {
     pub packets_sent: u64,
     /// Total packets received
     pub packets_received: u64,
-    /// When a packet last arrived, `None` while none has (REQ-CON-162). An instant rather than
+    /// When a packet last arrived, `None` while none has. An instant rather than
     /// an age, so a reader of the published statistics knows how long ago it was at the moment
     /// it asks, not at the moment they were taken.
     pub last_received_at: Option<Instant>,
@@ -234,7 +257,7 @@ impl ConnectionStats {
     }
 
     /// How usable this connection currently is, or `None` before the first
-    /// RTT sample arrives (REQ-LAT-121, REQ-LAT-130).
+    /// RTT sample arrives.
     ///
     /// Derived rather than stored, so it can never disagree with the RTT and
     /// loss figures it is computed from. Withheld rather than defaulted to
@@ -251,7 +274,7 @@ impl ConnectionStats {
 /// The address picked while connecting only shows that the peer's packets
 /// reach us from there. Whether ours reach the peer is known only once it
 /// answers a ping, so the route can move to an address the peer is heard
-/// from when it has not answered (REQ-CON-114).
+/// from when it has not answered.
 #[derive(Debug)]
 struct Route {
     current: SocketAddr,
@@ -260,8 +283,11 @@ struct Route {
     others: Vec<(SocketAddr, bool)>,
     /// When `current` was taken up, or the peer last answered a ping
     answered_at: Instant,
+    /// `current` is where the link fell back to when no candidate answered, and nothing has
+    /// answered since. There is no answer to wait for there: the peer is where it is heard from.
+    fell_back: bool,
     /// The ports guessed for a peer none of whose offered addresses answered: it is behind a NAT
-    /// that gives each destination a port of its own (ADR-115). What comes from one of them is
+    /// that gives each destination a port of its own. What comes from one of them is
     /// the peer's, and the route follows an answer from there.
     predicted: Option<PortPrediction>,
     /// Until when the keep-alive goes to the peer's other addresses whatever the silence, while
@@ -323,6 +349,7 @@ impl Route {
             current,
             others,
             answered_at: Instant::now(),
+            fell_back: false,
             predicted: None,
             reprobe_until: None,
             checks: Vec::new(),
@@ -354,9 +381,16 @@ impl Route {
             .is_some_and(|p| p.covers(addr) && p.is_token_for(token, addr))
     }
 
+    /// Whether the peer has not answered on `current` for `after`, or not at all since the link
+    /// fell back to it
+    fn unanswered_for(&self, after: Duration) -> bool {
+        self.fell_back || self.answered_at.elapsed() >= after
+    }
+
     /// The peer answered a ping, so what we send reaches it
     fn answered(&mut self) {
         self.answered_at = Instant::now();
+        self.fell_back = false;
     }
 
     /// Starts the wait for the peer's first answer `after` from now instead of at once
@@ -370,10 +404,14 @@ impl Route {
     /// Moves to `from` when a packet arrived from there, we can send to it,
     /// and the peer has not answered for `after`. Returns the address left.
     ///
+    /// A route the link fell back to has not been answered at all, so it is left at once: the
+    /// peer's probe to a port guessed for us can arrive just after our own probing ended, and
+    /// waiting `after` there sends the first seconds of audio where nobody is.
+    ///
     /// An address that is only guessed at is moved to when `proven` says the packet shows the
     /// peer is there: the answer to a probe sent to it, or a packet opened by an encrypted link.
     fn follow(&mut self, from: SocketAddr, after: Duration, proven: bool) -> Option<SocketAddr> {
-        if from == self.current || self.answered_at.elapsed() < after {
+        if from == self.current || !self.unanswered_for(after) {
             return None;
         }
         let index = self
@@ -389,6 +427,7 @@ impl Route {
             None => self.others.push((left, true)),
         }
         self.answered_at = Instant::now();
+        self.fell_back = false;
         Some(left)
     }
 
@@ -404,7 +443,7 @@ impl Route {
     fn start_check(&mut self, from: SocketAddr, after: Duration) -> Option<u32> {
         if from == self.current
             || self.others.iter().any(|&(other, _)| other == from)
-            || self.answered_at.elapsed() < after
+            || !self.unanswered_for(after)
         {
             return None;
         }
@@ -453,25 +492,6 @@ impl Route {
     }
 }
 
-/// Whether `bytes`, received from `from`, answer a probe sent to `candidates`
-///
-/// `sendable[i]` says whether the probe to `candidates[i]` went out. A packet
-/// that reaches us from an address we cannot send to shows a one-way path, and
-/// choosing it leaves the peer hearing nothing from us (REQ-CON-114).
-fn is_probe_answer(
-    candidates: &[SocketAddr],
-    sendable: &[bool],
-    from: SocketAddr,
-    bytes: &[u8],
-) -> bool {
-    let Some(index) = candidates.iter().position(|&addr| addr == from) else {
-        return false;
-    };
-    sendable[index]
-        && Packet::from_bytes(bytes)
-            .is_some_and(|packet| matches!(packet.packet_type, PacketType::KeepAlive))
-}
-
 /// How much faster a route must be to beat one that is nearer by kind: round trips
 /// closer than this are noise.
 const NEAR_ENOUGH: Duration = Duration::from_millis(2);
@@ -488,8 +508,11 @@ fn probe_token(round: usize, index: usize) -> u32 {
 /// can time the round trip on every address, [`PROBE_ROUNDS`] times each.
 struct Probing<'a> {
     candidates: &'a [SocketAddr],
+    /// The link to the peer, which tells the peer's probes and replies from anyone else's: only
+    /// what the peer signed is taken in ([`SecureLink::read_route_probe`])
+    link: &'a SecureLink,
     /// When the probe of each round went out to the candidate. A probe that did not go out
-    /// is not a route, however its packets reach us (REQ-CON-114). The rounds after the
+    /// is not a route, however its packets reach us. The rounds after the
     /// scheduled ones are the probes sent in answer to the peer's ([`TRIGGERED_PROBES`])
     sent_at: Vec<Vec<Option<Instant>>>,
     /// The round trip of each probe, once its reply came
@@ -524,10 +547,11 @@ enum Verdict {
 }
 
 impl<'a> Probing<'a> {
-    fn new(candidates: &'a [SocketAddr]) -> Self {
+    fn new(candidates: &'a [SocketAddr], link: &'a SecureLink) -> Self {
         let n = candidates.len();
         Self {
             candidates,
+            link,
             sent_at: vec![vec![None; PROBE_ROUNDS + TRIGGERED_PROBES]; n],
             rtt: vec![vec![None; PROBE_ROUNDS + TRIGGERED_PROBES]; n],
             triggered: vec![0; n],
@@ -559,21 +583,45 @@ impl<'a> Probing<'a> {
         replies.get(replies.len().checked_sub(1)? / 2).copied()
     }
 
+    /// The route probe (`false`) or reply (`true`) in `bytes`, and its token, when it came from
+    /// one of the candidates and the peer signed it. Anything else, a probe sent from the peer's
+    /// address by someone else among it, is not looked at.
+    fn read(&self, from: SocketAddr, bytes: &[u8]) -> Option<(bool, u32)> {
+        if !self.candidates.contains(&from) {
+            return None;
+        }
+        self.link.read_route_probe(&Packet::from_bytes(bytes)?)
+    }
+
     /// Take in a datagram that reached the socket. Returns what to send back to `from` when
     /// the peer asked for a reply.
+    #[cfg(test)]
+    fn hear(&mut self, from: SocketAddr, bytes: &[u8], now: Instant) -> Option<ProbeAnswer> {
+        let probe = self.read(from, bytes);
+        self.take(from, probe, now)
+    }
+
+    /// Take in `probe`, what [`Probing::read`] made of a datagram from `from`. Returns what to
+    /// send back to `from` when the peer asked for a reply.
+    ///
+    /// Nothing is taken from a candidate no probe of ours went to: a packet that reaches us
+    /// from an address we cannot send to shows a one-way path, and choosing it leaves the peer
+    /// hearing nothing from us.
     ///
     /// A probe that reaches us shows that the path works from the peer to us, and that the
     /// peer's NAT, if any, now lets us in: our own probe sent back at once is the first to
     /// get through when the scheduled ones were all dropped.
-    fn hear(&mut self, from: SocketAddr, bytes: &[u8], now: Instant) -> Option<ProbeAnswer> {
-        let sendable: Vec<bool> = (0..self.candidates.len())
-            .map(|i| self.sendable(i))
-            .collect();
-        if !is_probe_answer(self.candidates, &sendable, from, bytes) {
+    fn take(
+        &mut self,
+        from: SocketAddr,
+        probe: Option<(bool, u32)>,
+        now: Instant,
+    ) -> Option<ProbeAnswer> {
+        let (reply, token) = probe?;
+        let index = self.candidates.iter().position(|&addr| addr == from)?;
+        if !self.sendable(index) {
             return None;
         }
-        let index = self.candidates.iter().position(|&addr| addr == from)?;
-        let (reply, token) = Packet::from_bytes(bytes)?.route_probe_token()?;
         if !reply {
             let probe_back = (self.reply_count(index) == 0
                 && self.triggered[index] < TRIGGERED_PROBES)
@@ -679,7 +727,7 @@ fn deliver_recovered(
         fec_recovered.fetch_add(1, Ordering::Relaxed);
         if let Some(callback) = callback {
             // Timestamp is not recoverable from FEC; the receive path keys off
-            // sequence (ADR-021).
+            // sequence.
             callback(sequence, recovered.data, 0);
         }
     }
@@ -1005,7 +1053,7 @@ impl ConnectionState {
 }
 
 /// Callback for received audio data
-/// How audio is encoded on the wire, and whether FEC is sent (ADR-021)
+/// How audio is encoded on the wire, and whether FEC is sent
 #[derive(Debug, Clone)]
 pub struct AudioEncodingConfig {
     /// Codec to use. Must be available in this build.
@@ -1021,7 +1069,7 @@ pub struct AudioEncodingConfig {
     /// FEC group size, or `None` to disable FEC
     ///
     /// Must not exceed the receiver's jitter buffer depth, or recovered packets
-    /// arrive after they were due (ADR-021).
+    /// arrive after they were due.
     pub fec_group_size: Option<usize>,
 }
 
@@ -1045,7 +1093,7 @@ impl Default for AudioEncodingConfig {
 /// the user was asked. What this configures is when to tell the user, which
 /// `connection.feature` specifies: a 3-second outage recovers on its own, a
 /// 10-second one asks the user, and a link that comes back is taken up again
-/// either way (REQ-CON-109, REQ-CON-110).
+/// either way.
 #[derive(Debug, Clone, Copy)]
 pub struct ReconnectConfig {
     /// How often keep-alives are sent
@@ -1054,7 +1102,7 @@ pub struct ReconnectConfig {
     /// this sets the granularity of every threshold below it.
     pub keep_alive_interval: Duration,
     /// Silence after which the connection is considered lost and reconnection
-    /// starts. Shorter than the 3 seconds REQ-CON-109 describes, so that outage
+    /// starts. Shorter than the 3 seconds a session waits on an outage, so that outage
     /// is detected well inside it.
     pub detect_after: Duration,
     /// Silence after which automatic recovery gives up and the user is asked
@@ -1137,11 +1185,10 @@ pub type StateChangeCallback = Box<dyn Fn(ConnectionState) + Send + Sync + 'stat
 ///
 /// Arguments are `(sequence, payload, timestamp)`. The sequence number is
 /// required to reorder packets and detect loss, so a receiver can feed a jitter
-/// buffer (ADR-020). The payload is passed by value, so a receiver that keeps
+/// buffer. The payload is passed by value, so a receiver that keeps
 /// it does not have to copy it out of the transport.
 ///
-/// `participant_id` and the FEC recovery flags described in
-/// docs-spec/api/network.md are not supplied yet; see that document.
+/// `participant_id` and the FEC recovery flags are not supplied yet.
 pub type AudioCallback = Box<dyn Fn(u32, Vec<u8>, u32) + Send + Sync + 'static>;
 
 /// Callback for received peer latency info
@@ -1150,6 +1197,8 @@ pub type LatencyInfoCallback = Box<dyn Fn(PeerLatencyInfo) + Send + Sync + 'stat
 /// A P2P connection to a remote peer
 pub struct Connection {
     transport: Arc<UdpTransport>,
+    /// [`OPENING_LEAD`], or [`OPENING_LEAD_AFTER_ADVERTISING`] once [`Connection::advertised_just_now`]
+    opening_lead: Duration,
     route: Arc<Mutex<Route>>,
     state: Arc<AtomicU8>,
     /// Last error message that caused connection failure (if any)
@@ -1158,7 +1207,7 @@ pub struct Connection {
     sequence: AtomicU32,
     /// Sequence for audio packets, kept apart from `sequence` so audio is
     /// numbered without gaps: the receiver counts a gap as loss, and derives
-    /// the FEC group from the number (ADR-021).
+    /// the FEC group from the number.
     audio_sequence: AtomicU32,
     packets_sent: Arc<AtomicU64>,
     packets_received: Arc<AtomicU64>,
@@ -1260,7 +1309,7 @@ impl Connection {
     ///
     /// Lets a caller bind early to learn and advertise its port, then hand the
     /// socket to the runtime that will drive the audio path. Must be called
-    /// from within that runtime - see [`UdpTransport::from_std`] and ADR-026.
+    /// from within that runtime - see [`UdpTransport::from_std`].
     pub fn from_std(std_socket: std::net::UdpSocket) -> Result<Self, NetworkError> {
         Self::from_transport(UdpTransport::from_std(std_socket)?)
     }
@@ -1279,6 +1328,7 @@ impl Connection {
     fn from_transport(transport: UdpTransport) -> Result<Self, NetworkError> {
         Ok(Self {
             transport: Arc::new(transport),
+            opening_lead: OPENING_LEAD,
             route: Arc::new(Mutex::new(Route::new(
                 "0.0.0.0:0".parse().unwrap(),
                 Vec::new(),
@@ -1377,6 +1427,62 @@ impl Connection {
         self.transport.socket()
     }
 
+    /// Sends a keep-alive to every candidate with a hop limit too small to reach the peer, so that
+    /// our NAT has seen us send there before the peer's first packet arrives ([`OPENING_HOPS`])
+    /// This app told the room its address just before this link started: the peer learns of it
+    /// only now, later than this app learned of the peer, so the first probe waits for it longer
+    /// ([`OPENING_LEAD_AFTER_ADVERTISING`]).
+    pub fn advertised_just_now(&mut self) {
+        self.opening_lead = OPENING_LEAD_AFTER_ADVERTISING;
+    }
+
+    /// Sends the keep-alives that open our NAT to `candidates`, [`OPENING_PACKETS`] of them
+    /// [`OPENING_INTERVAL`] apart, then waits out the lead: until a probe of the peer comes, or
+    /// for as long as the lead. A probe that comes is answered at once. Returns when the lead
+    /// ended, which is when the probes are timed from.
+    async fn open_own_nat_and_wait(
+        &self,
+        candidates: &[SocketAddr],
+        probing: &mut Probing<'_>,
+    ) -> Result<Instant, NetworkError> {
+        let started = Instant::now();
+        let mut heard = false;
+        for k in 0..OPENING_PACKETS {
+            let at = started + OPENING_INTERVAL * k as u32;
+            while Instant::now() < at {
+                heard |= self.hear_probe(probing, at - Instant::now()).await?;
+            }
+            self.open_own_nat(candidates);
+        }
+        let lead_ends = started + self.opening_lead;
+        while !heard && Instant::now() < lead_ends {
+            heard = self.hear_probe(probing, lead_ends - Instant::now()).await?;
+        }
+        if heard {
+            debug!("The peer probed before the lead ended: probing it now");
+        }
+        Ok(Instant::now())
+    }
+
+    fn open_own_nat(&self, candidates: &[SocketAddr]) {
+        let Some(packet) = self
+            .secure_link
+            .seal(Packet::keep_alive(self.next_sequence()))
+        else {
+            return;
+        };
+        match self
+            .transport
+            .send_with_hop_limit(&packet, candidates, OPENING_HOPS)
+        {
+            Ok(sent) => debug!(
+                "Sent a keep-alive with hop limit {OPENING_HOPS} to {sent} of {} candidates",
+                candidates.len()
+            ),
+            Err(e) => warn!("Could not send the keep-alives that open our NAT: {e}"),
+        }
+    }
+
     /// Connect to a remote peer
     pub async fn connect(&mut self, remote_addr: SocketAddr) -> Result<(), NetworkError> {
         if self.is_connected() {
@@ -1420,7 +1526,8 @@ impl Connection {
     /// Every candidate is probed several times with a keep-alive that asks for one back, and
     /// the one whose median round trip is shortest is used. A peer that answers no probe is
     /// not connected to. `JAMJAM_ROUTE` pins the kind of route for debugging.
-    /// Candidates are probed in order of priority, with a small delay between each.
+    /// Candidates are probed in order of priority, with a small delay between each, once
+    /// keep-alives that die on the way have opened our own NAT to them ([`OPENING_HOPS`]).
     pub async fn connect_with_candidates(
         &mut self,
         candidates: &[SocketAddr],
@@ -1461,19 +1568,25 @@ impl Connection {
 
         // If only one candidate, use simple connect
         if candidates.len() == 1 {
+            self.transport.expect_peer_at(candidates);
+            let link = self.secure_link.clone();
+            self.open_own_nat_and_wait(candidates, &mut Probing::new(candidates, &link))
+                .await?;
             return self.connect(candidates[0]).await;
         }
 
-        let started = Instant::now();
         self.transport.expect_peer_at(candidates);
         self.link_facts.candidates_offered(candidates);
         self.set_state(ConnectionState::CheckingConnectivity);
         info!("Checking connectivity with {} candidates", candidates.len());
 
-        // Probe every candidate PROBE_ROUNDS times, a little apart, hearing the peer's probes
-        // in between so that its requests are answered at once: a request left in the socket
-        // until the loop ends would be timed by the peer as a long round trip.
-        let mut probing = Probing::new(candidates);
+        // Open our own NAT to every candidate, then probe every candidate PROBE_ROUNDS times, a
+        // little apart, hearing the peer's probes in between so that its requests are answered
+        // at once: a request left in the socket until the loop ends would be timed by the peer
+        // as a long round trip.
+        let link = self.secure_link.clone();
+        let mut probing = Probing::new(candidates, &link);
+        let started = self.open_own_nat_and_wait(candidates, &mut probing).await?;
         let mut due: Vec<(Duration, usize, usize)> = (0..PROBE_ROUNDS)
             .flat_map(|round| {
                 (0..candidates.len()).map(move |i| {
@@ -1492,7 +1605,9 @@ impl Connection {
                 self.hear_probe(&mut probing, at - Instant::now()).await?;
             }
             let addr = candidates[i];
-            let packet = Packet::route_probe(self.next_sequence(), probe_token(round, i));
+            let Some(packet) = link.route_probe(self.next_sequence(), probe_token(round, i)) else {
+                continue;
+            };
             if let Err(e) = send_sealed(&self.transport, &self.secure_link, packet, addr).await {
                 debug!("Failed to send probe to candidate {}: {}", addr, e);
                 continue;
@@ -1511,10 +1626,10 @@ impl Connection {
             match probing.assess(now) {
                 Verdict::WaitUntil(until) => {
                     self.hear_probe(&mut probing, until.saturating_duration_since(now))
-                        .await?
+                        .await?;
                 }
                 Verdict::NoAnswer if now < give_up_at => {
-                    self.hear_probe(&mut probing, give_up_at - now).await?
+                    self.hear_probe(&mut probing, give_up_at - now).await?;
                 }
                 verdict => break verdict,
             }
@@ -1603,9 +1718,10 @@ impl Connection {
                 self.set_state(ConnectionState::Connecting);
                 let fallback = fallback_candidate(candidates, |i| probing.sendable(i));
                 let mut route = Route::new(fallback, other_candidates(fallback));
+                route.fell_back = true;
                 // Nothing answered. A peer that offered the same public address with several
                 // ports is behind a NAT that gives each destination a port of its own, and
-                // the port it will send from is none of the ones offered: guess it (ADR-115).
+                // the port it will send from is none of the ones offered: guess it.
                 let prediction = PortPrediction::from_offered(
                     candidates,
                     rand::random::<[u8; 32]>(),
@@ -1791,7 +1907,7 @@ impl Connection {
     }
 
     /// Lets addresses on this machine (127/8) count as public ones when guessing the port of a
-    /// peer behind a NAT (ADR-115), so that a test can stand in for the internet on one
+    /// peer behind a NAT, so that a test can stand in for the internet on one
     /// machine. The app never calls it: there, a peer's loopback address is not one to probe.
     #[doc(hidden)]
     pub fn predict_ports_on_loopback(&mut self) {
@@ -1811,7 +1927,7 @@ impl Connection {
     /// Start a full attempt again after automatic recovery gave up
     ///
     /// `connection.feature` has the user choose whether to retry after a long
-    /// outage (REQ-CON-110); this is what that choice calls. The receive, keep-alive
+    /// outage; this is what that choice calls. The receive, keep-alive
     /// and liveness loops run from the moment the link is up until it is closed, so
     /// they are still there to be given the full give-up time again. Returns an error if
     /// the connection was deliberately closed rather than lost.
@@ -1846,7 +1962,7 @@ impl Connection {
     ///
     /// Groups that were in flight will never complete, and a stale group could
     /// pair a pre-outage packet with a post-outage FEC packet and "recover"
-    /// nonsense (ADR-022).
+    /// nonsense.
     fn reset_receive_state(&self) {
         if let Some(ref decoder) = self.fec_decoder {
             if let Ok(mut decoder) = decoder.lock() {
@@ -1906,7 +2022,7 @@ impl Connection {
     }
 
     /// Get the current RTT estimate in milliseconds, or `None` before the
-    /// first sample arrives (REQ-LAT-130)
+    /// first sample arrives
     pub fn rtt_ms(&self) -> Option<f32> {
         self.rtt_measurement.read().rtt_ms
     }
@@ -2119,14 +2235,15 @@ impl Connection {
     }
 
     /// Wait up to `wait` for one datagram while probing and take it in, answering a peer's
-    /// request for a reply to its probe. A socket that cannot be read ends the check.
+    /// request for a reply to its probe. Says whether it was a probe of the peer, answered or
+    /// not. A socket that cannot be read ends the check.
     async fn hear_probe(
         &self,
         probing: &mut Probing<'_>,
         wait: Duration,
-    ) -> Result<(), NetworkError> {
+    ) -> Result<bool, NetworkError> {
         let heard = match tokio::time::timeout(wait, self.transport.recv_raw()).await {
-            Err(_) => return Ok(()),
+            Err(_) => return Ok(false),
             Ok(Ok(heard)) => heard,
             Ok(Err(e)) => {
                 warn!("Error receiving probe response: {}", e);
@@ -2137,24 +2254,37 @@ impl Connection {
             }
         };
         let (bytes, from) = heard;
-        if let Some(answer) = probing.hear(from, &bytes, Instant::now()) {
-            let reply = Packet::route_probe_reply(self.next_sequence(), answer.reply_token);
+        // Whether or not it is answered, the peer had opened its own NAT when it sent a probe.
+        // Only one it signed counts: a probe sent from its address by someone else would end
+        // the wait before the peer's NAT is open.
+        let probe = probing.read(from, &bytes);
+        let probe_of_peer = matches!(probe, Some((false, _)));
+        let Some(answer) = probing.take(from, probe, Instant::now()) else {
+            return Ok(probe_of_peer);
+        };
+        if let Some(reply) = self
+            .secure_link
+            .route_probe_reply(self.next_sequence(), answer.reply_token)
+        {
             if let Err(e) = send_sealed(&self.transport, &self.secure_link, reply, from).await {
                 debug!("Failed to answer the probe from {}: {}", from, e);
             }
-            if let Some(token) = answer.probe_back {
-                let probe = Packet::route_probe(self.next_sequence(), token);
-                match send_sealed(&self.transport, &self.secure_link, probe, from).await {
-                    Ok(_) => {
-                        let (round, index) = ((token >> 16) as usize, (token & 0xFFFF) as usize);
-                        probing.sent(index, round, Instant::now());
-                        debug!("Sent a probe back to {} for the one it sent", from);
-                    }
-                    Err(e) => debug!("Failed to probe {} back: {}", from, e),
+        }
+        let back = answer.probe_back.and_then(|token| {
+            let probe = self.secure_link.route_probe(self.next_sequence(), token)?;
+            Some((token, probe))
+        });
+        if let Some((token, probe)) = back {
+            match send_sealed(&self.transport, &self.secure_link, probe, from).await {
+                Ok(_) => {
+                    let (round, index) = ((token >> 16) as usize, (token & 0xFFFF) as usize);
+                    probing.sent(index, round, Instant::now());
+                    debug!("Sent a probe back to {} for the one it sent", from);
                 }
+                Err(e) => debug!("Failed to probe {} back: {}", from, e),
             }
         }
-        Ok(())
+        Ok(probe_of_peer)
     }
 
     /// Drops the audio that reached the socket while connectivity was being
@@ -2162,7 +2292,7 @@ impl Connection {
     ///
     /// A peer that is already connected sends audio all that time. What arrives
     /// between the last read of the check and the receive loop starting would,
-    /// read at once, overflow the play-out buffer (REQ-CON-116). Audio that old is
+    /// read at once, overflow the play-out buffer. Audio that old is
     /// not worth playing.
     fn discard_audio_queued_while_probing(&self) {
         while self.transport.try_recv_raw().is_some() {}
@@ -2243,7 +2373,7 @@ impl Connection {
                 // moves the route to an address that was not offered.
                 let mut proven = false;
                 if let Opened::Packet(packet) = &opened {
-                    if let Some((true, token)) = packet.route_probe_token() {
+                    if let Some((true, token)) = secure_link.read_route_probe(packet) {
                         if route.lock().is_answer_from_guessed(token, addr) {
                             follow_after = Duration::ZERO;
                             proven = true;
@@ -2256,10 +2386,11 @@ impl Connection {
                 // was offered. Ask there, sealed, before sending anything else there.
                 if encrypted && !proven {
                     let check = route.lock().start_check(addr, follow_after);
-                    if let Some(token) = check {
+                    let probe = check.and_then(|token| {
+                        secure_link.route_probe(sequence.fetch_add(1, Ordering::Relaxed), token)
+                    });
+                    if let Some(probe) = probe {
                         transport.also_expect_peer_at(addr);
-                        let probe =
-                            Packet::route_probe(sequence.fetch_add(1, Ordering::Relaxed), token);
                         debug!("Checking the address {} the peer was heard from", addr);
                         if let Err(e) = send_sealed(&transport, &secure_link, probe, addr).await {
                             debug!("Failed to check {}: {}", addr, e);
@@ -2273,6 +2404,9 @@ impl Connection {
                         left, addr
                     );
                     link_facts.route_moved(addr);
+                    // On a shared socket, what comes from there would otherwise reach this link
+                    // only as from an address nobody expects: a few a second, not the audio
+                    transport.sending_to(addr);
                 }
 
                 let packet = match opened {
@@ -2325,7 +2459,7 @@ impl Connection {
                         // Loss is measured from the gaps in the audio sequence.
                         // Without this `ConnectionStats::packet_loss_rate` would
                         // be a constant, and the quality classification that
-                        // reads it could never report loss (REQ-CON-023).
+                        // reads it could never report loss.
                         if let Ok(mut tracker) = sequence_tracker.lock() {
                             tracker.record(packet.sequence);
                         }
@@ -2381,13 +2515,12 @@ impl Connection {
                     PacketType::KeepAlive => {
                         debug!("Received keep-alive");
                         // A peer that is still probing times the route to us
-                        if let (true, Some((false, token))) =
-                            (from_a_peer_address, packet.route_probe_token())
-                        {
-                            let reply = Packet::route_probe_reply(
-                                sequence.fetch_add(1, Ordering::Relaxed),
-                                token,
-                            );
+                        let reply = match secure_link.read_route_probe(&packet) {
+                            Some((false, token)) if from_a_peer_address => secure_link
+                                .route_probe_reply(sequence.fetch_add(1, Ordering::Relaxed), token),
+                            _ => None,
+                        };
+                        if let Some(reply) = reply {
                             if let Err(e) = send_sealed(&transport, &secure_link, reply, addr).await
                             {
                                 warn!("Failed to answer a route probe: {}", e);
@@ -2456,8 +2589,7 @@ impl Connection {
     ///
     /// UDP gives no disconnect event, so silence is the only signal. Recovery
     /// needs no handshake: the keep-alive loop keeps probing throughout, which is
-    /// also what refreshes a NAT mapping that expired during the outage
-    /// (ADR-022).
+    /// also what refreshes a NAT mapping that expired during the outage.
     fn start_liveness_monitor(&mut self) {
         if let Some(handle) = self.liveness_handle.take() {
             handle.abort();
@@ -2491,8 +2623,8 @@ impl Connection {
                 let remote_addr = route.lock().current;
 
                 let next = if attempt >= config.give_up_after {
-                    // Automatic recovery has had long enough. Ask the user
-                    // (REQ-CON-110); the keep-alives go on, so the link is
+                    // Automatic recovery has had long enough. Ask the user;
+                    // the keep-alives go on, so the link is
                     // taken up again if the peer is heard.
                     if current == ConnectionState::Failed {
                         None
@@ -2627,7 +2759,7 @@ impl Connection {
 
                 // No answer to our pings: the peer may not be reached on this
                 // address. Let it hear from us on its other ones too, so that
-                // it is heard from there and the route can follow (REQ-CON-114).
+                // it is heard from there and the route can follow.
                 let probe_others_after =
                     reconnect_config.answer_wait(rtt_measurement.read().slowest_recent());
                 let others = {
@@ -2726,10 +2858,12 @@ impl Connection {
                 route.lock().reprobe_until = Some(Instant::now() + window);
                 for round in 0..PROBE_ROUNDS {
                     for &addr in &candidates {
-                        let packet = Packet::route_probe(
+                        let Some(packet) = secure_link.route_probe(
                             sequence.fetch_add(1, Ordering::Relaxed),
                             0xF000_0000 | (round as u32) << 8 | attempt.min(255),
-                        );
+                        ) else {
+                            continue;
+                        };
                         if send_sealed(&transport, &secure_link, packet, addr)
                             .await
                             .is_ok()
@@ -2752,7 +2886,7 @@ impl Connection {
     }
 
     /// Sends to the ports guessed for a peer behind a NAT that changes its port per
-    /// destination, until the peer is heard (ADR-115)
+    /// destination, until the peer is heard
     ///
     /// The peer's NAT lets in what comes from an address it has sent to, and has sent to us from
     /// a port that none of the addresses it offered names. Sending there, from the address it
@@ -2824,10 +2958,12 @@ impl Connection {
                             break 'try_;
                         }
                         for attempt in 0..=SEND_RETRIES {
-                            let packet = Packet::route_probe(
+                            let Some(packet) = secure_link.route_probe(
                                 sequence.fetch_add(1, Ordering::Relaxed),
                                 prediction.token(addr.port()),
-                            );
+                            ) else {
+                                break;
+                            };
                             match send_sealed(&transport, &secure_link, packet, addr).await {
                                 Ok(_) => break,
                                 Err(e) if attempt == SEND_RETRIES => {
@@ -2927,6 +3063,8 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::network::transport::HopLimitReceiver;
 
     fn latency_info(
         sample_rate: u32,
@@ -2987,14 +3125,53 @@ mod tests {
     /// A connection that has been told whose key to check its peer by, as every connection is
     /// before it connects. Nobody holds that key, so it agrees keys with nobody unless
     /// [`trust_each_other`] is called on it.
+    /// A connection that takes the participant [`peer_identity`] for its peer. A stand-in for
+    /// the peer signs its probes with [`peer_link`].
     async fn conn() -> Connection {
         let mut conn = Connection::new("127.0.0.1:0").await.unwrap();
-        conn.verify_peer(
-            &LinkIdentity::generate(),
-            &LinkIdentity::generate().public_key(),
-        )
-        .unwrap();
+        conn.verify_peer(&our_identity(), &peer_identity().public_key())
+            .unwrap();
         conn
+    }
+
+    fn our_identity() -> LinkIdentity {
+        LinkIdentity::from_seed(1)
+    }
+
+    fn peer_identity() -> LinkIdentity {
+        LinkIdentity::from_seed(2)
+    }
+
+    /// The links of the two ends of the probing tests: ours, and the peer's to us
+    fn links() -> &'static (SecureLink, SecureLink) {
+        static LINKS: std::sync::OnceLock<(SecureLink, SecureLink)> = std::sync::OnceLock::new();
+        LINKS.get_or_init(|| {
+            let (ours, theirs) = (our_identity(), peer_identity());
+            (
+                SecureLink::for_peer(&ours, &theirs.public_key()).expect("a link key"),
+                SecureLink::for_peer(&theirs, &ours.public_key()).expect("a link key"),
+            )
+        })
+    }
+
+    /// Our link to the peer, as a [`conn`] has it
+    fn our_link() -> &'static SecureLink {
+        &links().0
+    }
+
+    /// The peer's link to us: what it signs its probes and replies with
+    fn peer_link() -> &'static SecureLink {
+        &links().1
+    }
+
+    /// The peer's probe carrying `token`, as it goes on the wire
+    fn peer_probe(token: u32) -> Vec<u8> {
+        peer_link().route_probe(0, token).unwrap().to_bytes()
+    }
+
+    /// The peer's reply carrying `token`, as it goes on the wire
+    fn peer_reply(token: u32) -> Vec<u8> {
+        peer_link().route_probe_reply(0, token).unwrap().to_bytes()
     }
 
     /// Has two connections check each other by the keys they would have told the server
@@ -3051,6 +3228,145 @@ mod tests {
         }
     }
 
+    /// What a candidate gets from a connection checking it, in order: whether each datagram is a
+    /// probe, the hop limit it came with, and how long after the first one it came
+    #[cfg(unix)]
+    fn arrivals_at(receiver: &HopLimitReceiver, count: usize) -> Vec<(bool, u32, Duration)> {
+        let mut first = None;
+        (0..count)
+            .map(|_| {
+                let (bytes, hops) = receiver.recv().expect("a datagram comes");
+                let at = *first.get_or_insert_with(Instant::now);
+                let packet = Packet::from_bytes(&bytes).unwrap();
+                (
+                    packet.unverified_route_probe().is_some(),
+                    hops,
+                    at.elapsed(),
+                )
+            })
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn when_a_connection_checks_its_candidates_each_first_gets_keep_alives_that_die_on_the_way_and_the_probes_come_after_the_lead(
+    ) {
+        for (candidates, advertised, lead) in [
+            (1, false, OPENING_LEAD),
+            (2, false, OPENING_LEAD),
+            (1, true, OPENING_LEAD_AFTER_ADVERTISING),
+            (2, true, OPENING_LEAD_AFTER_ADVERTISING),
+        ] {
+            let receivers: Vec<Arc<HopLimitReceiver>> = (0..candidates)
+                .map(|_| Arc::new(HopLimitReceiver::bind("127.0.0.1:0")))
+                .collect();
+            let addrs: Vec<SocketAddr> = receivers.iter().map(|r| r.local_addr()).collect();
+            let mut conn = conn().await;
+            if advertised {
+                conn.advertised_just_now();
+            }
+            let checking = tokio::spawn(async move {
+                let _ = conn.connect_with_candidates(&addrs).await;
+                conn
+            });
+
+            // Each candidate is read at once from its own thread, so the times are when they came
+            let reading: Vec<_> = receivers
+                .iter()
+                .map(|receiver| {
+                    let receiver = receiver.clone();
+                    tokio::task::spawn_blocking(move || arrivals_at(&receiver, OPENING_PACKETS + 1))
+                })
+                .collect();
+            for reading in reading {
+                let arrivals = reading.await.unwrap();
+                let (opening, probe) = arrivals.split_at(OPENING_PACKETS);
+                for &(is_probe, hops, _) in opening {
+                    assert!(!is_probe, "{candidates} candidates: {arrivals:?}");
+                    assert_eq!(hops, OPENING_HOPS, "{candidates} candidates: {arrivals:?}");
+                }
+                let (_, hops, after) = probe[0];
+                assert!(hops > OPENING_HOPS, "{candidates} candidates: {arrivals:?}");
+                assert!(
+                    after >= lead - Duration::from_millis(20),
+                    "{candidates} candidates, advertised {advertised}: {arrivals:?}"
+                );
+            }
+            checking.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn when_the_peer_probes_before_the_long_lead_of_a_link_started_after_advertising_ends_the_link_probes_at_once(
+    ) {
+        let mut joining = conn().await;
+        let mut there = conn().await;
+        trust_each_other(&mut joining, &mut there);
+        joining.advertised_just_now();
+        let (joining_at, there_at) = (joining.local_addr(), there.local_addr());
+        let (_silent, nowhere) = silent();
+
+        let (for_joining, for_there) = ([nowhere, there_at], [nowhere, joining_at]);
+
+        let started = Instant::now();
+        let (from_joining, from_there) = tokio::join!(
+            joining.connect_with_candidates(&for_joining),
+            there.connect_with_candidates(&for_there)
+        );
+
+        from_joining.unwrap();
+        from_there.unwrap();
+        assert_eq!(joining.remote_addr(), there_at);
+        assert!(
+            started.elapsed() < OPENING_LEAD_AFTER_ADVERTISING - Duration::from_millis(500),
+            "the peer's probes, after its short lead, end the long one: {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Someone who sends probes from the address of the peer, which has not yet opened its NAT,
+    /// does not end the wait for the peer's first probe: only the peer's own probe does.
+    #[tokio::test]
+    async fn when_probes_from_the_peers_address_are_not_signed_by_the_peer_the_wait_for_its_first_probe_goes_on(
+    ) {
+        let lead = OPENING_LEAD_AFTER_ADVERTISING;
+        let mut senders: Vec<(&str, Vec<u8>)> = forged_probes(7)
+            .into_iter()
+            .map(|forged| ("forged", forged))
+            .collect();
+        senders.push(("the peer's", peer_probe(7)));
+
+        for (whose, probe) in senders {
+            let mut conn = conn().await;
+            conn.advertised_just_now();
+            let peer = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let (to, peer_at) = (conn.local_addr(), peer.local_addr().unwrap());
+            let sending = tokio::spawn(async move {
+                loop {
+                    let _ = peer.send_to(&probe, to).await;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            });
+
+            let started = Instant::now();
+            conn.connect_with_candidates(&[peer_at]).await.unwrap();
+            let waited = started.elapsed();
+            sending.abort();
+
+            if whose == "forged" {
+                assert!(
+                    waited >= lead - Duration::from_millis(20),
+                    "{whose}: {waited:?}"
+                );
+            } else {
+                assert!(
+                    waited < lead - Duration::from_millis(500),
+                    "{whose}: {waited:?}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn test_connect_with_single_candidate() {
         // Single candidate should fall back to regular connect
@@ -3082,11 +3398,11 @@ mod tests {
         assert!(conn1.is_connected());
     }
 
-    /// Verifies: REQ-TEL-015
     #[tokio::test]
     async fn when_a_candidate_answers_the_link_facts_say_the_route_was_confirmed() {
         let mut conn1 = conn().await;
         let mut conn2 = conn().await;
+        trust_each_other(&mut conn1, &mut conn2);
         // conn2 opens with a keep-alive, which conn1's probe wait takes as the answer.
         conn2.connect(conn1.local_addr()).await.unwrap();
         let (_silent, nowhere) = silent();
@@ -3105,8 +3421,6 @@ mod tests {
     /// A peer that already sends audio while we probe is one that does not encrypt: a peer
     /// that does holds its audio back until we have shown it we have the keys. Nothing but a
     /// keep-alive is taken from it, before or after the connection is up.
-    ///
-    /// Verifies: REQ-CON-116
     #[tokio::test]
     async fn when_a_peer_sends_plain_audio_and_latency_info_they_are_neither_played_nor_kept() {
         let mut conn1 = conn().await;
@@ -3158,11 +3472,11 @@ mod tests {
         assert!(conn1.peer_latency_info().is_none());
     }
 
-    /// Verifies: REQ-CON-115
     #[tokio::test]
     async fn when_every_probe_is_answered_the_connection_is_up_as_soon_as_the_probes_are_out() {
         let mut conn1 = conn().await;
         let mut conn2 = conn().await;
+        trust_each_other(&mut conn1, &mut conn2);
         conn2.connect(conn1.local_addr()).await.unwrap();
         let (_silent, nowhere) = silent();
         let candidates = vec![nowhere, conn2.local_addr()];
@@ -3176,7 +3490,6 @@ mod tests {
         );
     }
 
-    /// Verifies: REQ-TEL-015
     #[tokio::test]
     async fn when_no_candidate_answers_the_link_facts_say_the_route_was_not_confirmed() {
         let mut conn1 = conn().await;
@@ -3209,61 +3522,49 @@ mod tests {
         (socket, at)
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_a_candidate_we_could_not_send_to_answers_the_answer_is_not_taken() {
         let candidates = [addr("192.168.1.10:5000"), addr("100.64.0.2:5000")];
-        let keep_alive = Packet::keep_alive(0).to_bytes();
+        let t0 = Instant::now();
+        let mut probing = Probing::new(&candidates, our_link());
+        probing.sent(1, 0, t0);
 
-        assert!(!is_probe_answer(
-            &candidates,
-            &[false, true],
-            candidates[0],
-            &keep_alive
-        ));
-        assert!(is_probe_answer(
-            &candidates,
-            &[false, true],
-            candidates[1],
-            &keep_alive
-        ));
+        probing.hear(candidates[0], &peer_reply(probe_token(0, 0)), t0);
+        probing.hear(candidates[1], &peer_reply(probe_token(0, 1)), t0);
+
+        assert_eq!(probing.reply_count(0), 0);
+        assert_eq!(probing.reply_count(1), 1);
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_the_answer_comes_from_no_candidate_it_is_not_taken() {
         let candidates = [addr("192.168.1.10:5000")];
-        let keep_alive = Packet::keep_alive(0).to_bytes();
+        let mut probing = probed(&candidates, Instant::now());
 
-        assert!(!is_probe_answer(
-            &candidates,
-            &[true],
+        let asked = probing.hear(addr("192.168.1.10:5001"), &peer_probe(42), Instant::now());
+        probing.hear(
             addr("192.168.1.10:5001"),
-            &keep_alive
-        ));
+            &peer_reply(probe_token(0, 0)),
+            Instant::now(),
+        );
+
+        assert_eq!(asked, None);
+        assert_eq!(probing.reply_count(0), 0);
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_the_packet_from_a_candidate_is_not_a_keep_alive_it_is_not_an_answer() {
         let candidates = [addr("192.168.1.10:5000")];
-        let audio = Packet::audio(0, 0, vec![0; 4]).to_bytes();
+        let mut probing = probed(&candidates, Instant::now());
+        let mut audio = Packet::from_bytes(&peer_reply(probe_token(0, 0))).unwrap();
+        audio.packet_type = PacketType::Audio;
 
-        assert!(!is_probe_answer(
-            &candidates,
-            &[true],
-            candidates[0],
-            &audio
-        ));
-        assert!(!is_probe_answer(
-            &candidates,
-            &[true],
-            candidates[0],
-            &[0xff; 3]
-        ));
+        probing.hear(candidates[0], &audio.to_bytes(), Instant::now());
+        probing.hear(candidates[0], &[0xff; 3], Instant::now());
+
+        assert_eq!(probing.reply_count(0), 0);
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_the_peer_has_not_answered_a_packet_from_another_address_moves_the_route_there() {
         let lan = addr("192.168.1.10:5000");
@@ -3276,7 +3577,34 @@ mod tests {
         assert_eq!(route.others, vec![(lan, true)]);
     }
 
-    /// Verifies: REQ-CON-114
+    #[test]
+    fn when_the_link_fell_back_and_nothing_answered_a_packet_from_another_address_moves_the_route_there_at_once(
+    ) {
+        let lan = addr("192.168.1.10:5000");
+        let vpn = addr("100.64.0.2:5000");
+        let mut route = Route::new(lan, vec![(vpn, true)]);
+        route.fell_back = true;
+
+        assert_eq!(route.follow(vpn, Duration::from_secs(60), false), Some(lan));
+        assert_eq!(route.current, vpn);
+
+        // The address moved to is waited on as any other
+        assert_eq!(route.follow(lan, Duration::from_secs(60), false), None);
+        assert_eq!(route.current, vpn);
+    }
+
+    #[test]
+    fn when_the_route_the_link_fell_back_to_is_answered_the_route_waits_before_leaving_it() {
+        let lan = addr("192.168.1.10:5000");
+        let vpn = addr("100.64.0.2:5000");
+        let mut route = Route::new(lan, vec![(vpn, true)]);
+        route.fell_back = true;
+        route.answered();
+
+        assert_eq!(route.follow(vpn, Duration::from_secs(60), false), None);
+        assert_eq!(route.current, lan);
+    }
+
     #[test]
     fn when_the_peer_answered_recently_the_route_stays_where_it_is() {
         let lan = addr("192.168.1.10:5000");
@@ -3289,7 +3617,6 @@ mod tests {
         assert_eq!(route.current, lan);
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_we_could_not_send_to_the_address_the_peer_is_heard_from_the_route_stays_where_it_is() {
         let lan = addr("192.168.1.10:5000");
@@ -3301,7 +3628,6 @@ mod tests {
         assert_eq!(route.current, lan);
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_a_packet_comes_from_an_address_that_is_not_the_peers_the_route_stays_where_it_is() {
         let lan = addr("192.168.1.10:5000");
@@ -3315,7 +3641,6 @@ mod tests {
         assert_eq!(route.current, lan);
     }
 
-    /// Verifies: REQ-CON-170
     #[test]
     fn when_a_packet_comes_from_a_guessed_port_without_proof_the_route_stays_where_it_is() {
         let lan = addr("192.168.1.10:5000");
@@ -3335,7 +3660,6 @@ mod tests {
         assert_eq!(route.current, guessed);
     }
 
-    /// Verifies: REQ-CON-170
     #[test]
     fn when_a_probe_answer_carries_another_ports_token_it_is_not_the_answer_from_the_guessed_port()
     {
@@ -3354,7 +3678,6 @@ mod tests {
         assert!(!route.is_answer_from_guessed(token ^ 1, addr("203.0.113.7:40002")));
     }
 
-    /// Verifies: REQ-CON-136
     #[test]
     fn when_the_answer_to_the_check_of_an_unoffered_address_comes_from_there_the_route_moves_there()
     {
@@ -3374,7 +3697,6 @@ mod tests {
         assert_eq!(route.current, moved);
     }
 
-    /// Verifies: REQ-CON-175
     #[test]
     fn when_the_answer_to_a_check_comes_from_another_address_or_with_another_token_it_is_not_taken()
     {
@@ -3391,7 +3713,6 @@ mod tests {
         assert_eq!(route.current, lan);
     }
 
-    /// Verifies: REQ-CON-175
     #[test]
     fn when_a_check_was_answered_the_same_answer_is_not_taken_again() {
         let lan = addr("192.168.1.10:5000");
@@ -3403,7 +3724,6 @@ mod tests {
         assert!(!route.check_answered(token, moved));
     }
 
-    /// Verifies: REQ-CON-175
     #[test]
     fn when_a_check_went_out_a_moment_ago_the_address_is_not_checked_again_until_the_retry() {
         let lan = addr("192.168.1.10:5000");
@@ -3419,7 +3739,6 @@ mod tests {
         assert!(route.check_answered(second, moved));
     }
 
-    /// Verifies: REQ-CON-175
     #[test]
     fn when_many_addresses_are_heard_from_only_a_few_checks_are_out_at_once() {
         let lan = addr("192.168.1.10:5000");
@@ -3440,7 +3759,6 @@ mod tests {
             .is_some());
     }
 
-    /// Verifies: REQ-CON-175
     #[test]
     fn when_the_answer_to_a_check_comes_after_it_expired_it_is_not_taken() {
         let lan = addr("192.168.1.10:5000");
@@ -3453,7 +3771,6 @@ mod tests {
         assert!(!route.knows(moved));
     }
 
-    /// Verifies: REQ-CON-136
     #[test]
     fn when_the_peer_answered_recently_an_unoffered_address_is_not_checked() {
         let lan = addr("192.168.1.10:5000");
@@ -3468,7 +3785,6 @@ mod tests {
         assert_eq!(route.current, lan);
     }
 
-    /// Verifies: REQ-CON-136
     #[test]
     fn when_the_address_is_already_known_it_is_not_checked() {
         let lan = addr("192.168.1.10:5000");
@@ -3481,7 +3797,6 @@ mod tests {
         assert_eq!(route.others, vec![(vpn, false)]);
     }
 
-    /// Verifies: REQ-CON-172
     #[test]
     fn when_no_candidate_answered_the_link_goes_to_the_public_address_before_a_private_one() {
         let private: SocketAddr = "192.168.1.20:5000".parse().unwrap();
@@ -3505,7 +3820,6 @@ mod tests {
         assert_eq!(fallback_candidate(&[private, public], |_| false), private);
     }
 
-    /// Verifies: REQ-CON-144
     #[test]
     fn when_the_peer_stays_silent_the_other_addresses_are_left_alone_after_a_while() {
         let after = Duration::from_secs(2);
@@ -3520,7 +3834,6 @@ mod tests {
         assert!(!probes_others(Duration::from_secs(3600), after));
     }
 
-    /// Verifies: REQ-CON-114
     #[tokio::test]
     async fn when_no_candidate_answers_the_first_one_we_could_send_to_is_used() {
         let mut conn = conn().await;
@@ -3544,7 +3857,7 @@ mod tests {
         round: usize,
         now: Instant,
     ) {
-        let bytes = Packet::route_probe_reply(0, probe_token(round, index)).to_bytes();
+        let bytes = peer_reply(probe_token(round, index));
         probing.hear(probing.candidates[from], &bytes, now);
     }
 
@@ -3554,7 +3867,7 @@ mod tests {
     }
 
     fn probed(candidates: &[SocketAddr], at: Instant) -> Probing<'_> {
-        let mut probing = Probing::new(candidates);
+        let mut probing = Probing::new(candidates, our_link());
         for round in 0..PROBE_ROUNDS {
             for i in 0..candidates.len() {
                 probing.sent(i, round, at + probe_time(round, i));
@@ -3583,7 +3896,6 @@ mod tests {
         }
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_a_relayed_tailscale_address_and_a_public_one_both_reply_the_shorter_round_trip_is_used()
     {
@@ -3607,8 +3919,6 @@ mod tests {
 
     /// A Tailscale path that looks a little faster in a 1 s check can still be a relay that
     /// stalls afterwards; the public address that answers as well is used.
-    ///
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_a_tailscale_address_is_only_a_little_faster_than_a_public_one_the_public_one_is_used() {
         let candidates = [addr("100.68.50.7:5000"), addr("203.0.113.7:5000")];
@@ -3622,7 +3932,6 @@ mod tests {
         assert_eq!(chosen(verdict, &candidates), candidates[1]);
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_a_tailscale_address_is_much_faster_than_a_public_one_the_tailscale_one_is_used() {
         let candidates = [addr("100.68.50.7:5000"), addr("203.0.113.7:5000")];
@@ -3636,7 +3945,6 @@ mod tests {
         assert_eq!(chosen(verdict, &candidates), candidates[0]);
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_a_nearer_kind_of_route_is_much_slower_the_faster_route_is_used() {
         let candidates = [addr("192.168.1.20:5000"), addr("203.0.113.7:5000")];
@@ -3651,7 +3959,6 @@ mod tests {
         assert_eq!(chosen(verdict, &candidates), candidates[1]);
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_round_trips_differ_by_less_than_the_noise_the_nearer_kind_of_route_is_used() {
         let candidates = [addr("203.0.113.7:5000"), addr("192.168.1.20:5000")];
@@ -3666,8 +3973,6 @@ mod tests {
     }
 
     /// One lucky probe on a path that swings must not decide the route: the median does.
-    ///
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_one_probe_of_a_slow_route_is_lucky_the_route_that_is_steady_is_used() {
         let candidates = [addr("100.68.50.7:5000"), addr("203.0.113.7:5000")];
@@ -3686,7 +3991,6 @@ mod tests {
         assert_eq!(chosen(verdict, &candidates), candidates[1]);
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_a_route_answers_fewer_than_half_its_probes_a_slower_one_that_answers_all_is_used() {
         let candidates = [addr("203.0.113.7:5000"), addr("203.0.113.8:5000")];
@@ -3707,7 +4011,6 @@ mod tests {
         assert_eq!(chosen(verdict, &candidates), candidates[1]);
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_a_route_answers_less_than_half_its_probes_but_nothing_else_answers_it_is_used() {
         let candidates = [addr("203.0.113.7:5000"), addr("203.0.113.8:5000")];
@@ -3726,7 +4029,6 @@ mod tests {
         assert_eq!(chosen(verdict, &candidates), candidates[0]);
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_a_candidate_probed_later_may_still_be_faster_the_check_waits_for_it() {
         let candidates = [addr("203.0.113.7:5000"), addr("192.168.1.20:5000")];
@@ -3745,7 +4047,6 @@ mod tests {
         assert_eq!(chosen(late, &candidates), candidates[0]);
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_a_reply_names_another_candidates_token_it_is_not_counted() {
         let candidates = [addr("203.0.113.7:5000"), addr("203.0.113.8:5000")];
@@ -3757,7 +4058,6 @@ mod tests {
         assert!(probing.rtt.iter().flatten().all(Option::is_none));
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_a_reply_names_another_round_it_is_timed_from_the_probe_of_that_round() {
         let candidates = [addr("203.0.113.7:5000")];
@@ -3776,7 +4076,6 @@ mod tests {
         assert_eq!(probing.rtt[0][0], None);
     }
 
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_the_peer_asks_for_a_reply_the_token_is_handed_back_and_a_plain_keep_alive_asks_for_none(
     ) {
@@ -3784,19 +4083,61 @@ mod tests {
         let mut probing = probed(&candidates, Instant::now());
         let now = Instant::now();
 
-        let asked = probing.hear(candidates[0], &Packet::route_probe(0, 42).to_bytes(), now);
+        let asked = probing.hear(candidates[0], &peer_probe(42), now);
         let plain = probing.hear(candidates[0], &Packet::keep_alive(1).to_bytes(), now);
 
         assert_eq!(asked.map(|answer| answer.reply_token), Some(42));
         assert_eq!(plain, None);
     }
 
-    /// Verifies: REQ-CON-132
+    /// What someone sends from the peer's address in the peer's stead: a probe and a reply signed
+    /// by a participant who is not the peer, and the unsigned ones of an app before probes were
+    /// signed
+    fn forged_probes(token: u32) -> Vec<Vec<u8>> {
+        let stranger =
+            SecureLink::for_peer(&LinkIdentity::from_seed(3), &our_identity().public_key())
+                .unwrap();
+        let unsigned = |kind: u8| {
+            let mut packet = Packet::keep_alive(0);
+            packet.payload = vec![kind];
+            packet.payload.extend_from_slice(&token.to_be_bytes());
+            packet.to_bytes()
+        };
+        vec![
+            stranger.route_probe(0, token).unwrap().to_bytes(),
+            stranger.route_probe_reply(0, token).unwrap().to_bytes(),
+            unsigned(1),
+            unsigned(2),
+        ]
+    }
+
+    #[test]
+    fn when_a_probe_or_a_reply_from_a_candidate_is_not_signed_by_the_peer_it_is_neither_answered_nor_timed(
+    ) {
+        let candidates = [addr("203.0.113.7:5000")];
+        let t0 = Instant::now();
+        let mut probing = probed(&candidates, t0);
+
+        for forged in forged_probes(probe_token(0, 0)) {
+            assert_eq!(probing.read(candidates[0], &forged), None);
+            assert_eq!(
+                probing.hear(candidates[0], &forged, t0 + Duration::from_millis(5)),
+                None
+            );
+        }
+
+        assert!(probing.rtt.iter().flatten().all(Option::is_none));
+        assert_eq!(
+            probing.read(candidates[0], &peer_probe(42)),
+            Some((false, 42))
+        );
+    }
+
     #[test]
     fn when_the_peer_probes_an_address_none_of_ours_was_answered_by_a_probe_goes_back_to_it() {
         let candidates = [addr("203.0.113.7:5000")];
         let mut probing = probed(&candidates, Instant::now());
-        let asked = Packet::route_probe(0, 42).to_bytes();
+        let asked = peer_probe(42);
 
         let answer = probing.hear(candidates[0], &asked, Instant::now()).unwrap();
 
@@ -3804,12 +4145,11 @@ mod tests {
         assert_eq!(answer.probe_back, Some(probe_token(PROBE_ROUNDS, 0)));
     }
 
-    /// Verifies: REQ-CON-132
     #[test]
     fn when_the_peer_keeps_probing_an_address_no_more_than_the_limit_of_probes_go_back() {
         let candidates = [addr("203.0.113.7:5000")];
         let mut probing = probed(&candidates, Instant::now());
-        let asked = Packet::route_probe(0, 42).to_bytes();
+        let asked = peer_probe(42);
 
         let sent_back = (0..TRIGGERED_PROBES + 4)
             .filter_map(|_| probing.hear(candidates[0], &asked, Instant::now()))
@@ -3819,27 +4159,25 @@ mod tests {
         assert_eq!(sent_back, TRIGGERED_PROBES);
     }
 
-    /// Verifies: REQ-CON-132
     #[test]
     fn when_one_of_our_probes_to_the_address_was_answered_none_goes_back_for_the_peers() {
         let candidates = [addr("203.0.113.7:5000")];
         let t0 = Instant::now();
         let mut probing = probed(&candidates, t0);
         reply_from(&mut probing, 0, 0, 0, t0 + Duration::from_millis(30));
-        let asked = Packet::route_probe(0, 42).to_bytes();
+        let asked = peer_probe(42);
 
         let answer = probing.hear(candidates[0], &asked, Instant::now()).unwrap();
 
         assert_eq!(answer.probe_back, None);
     }
 
-    /// Verifies: REQ-CON-132
     #[test]
     fn when_the_probe_sent_back_is_answered_the_address_is_a_route() {
         let candidates = [addr("100.68.50.7:5000"), addr("203.0.113.7:5000")];
         let t0 = Instant::now();
         let mut probing = probed(&candidates, t0);
-        let asked = Packet::route_probe(0, 42).to_bytes();
+        let asked = peer_probe(42);
         let back = probing
             .hear(candidates[1], &asked, t0 + Duration::from_millis(400))
             .and_then(|answer| answer.probe_back)
@@ -3859,8 +4197,6 @@ mod tests {
 
     /// A peer that answers no probe is not chosen from its own keep-alives: only a measured
     /// round trip makes a route.
-    ///
-    /// Verifies: REQ-CON-115
     #[test]
     fn when_the_peer_answers_no_probe_its_keep_alives_do_not_make_a_route() {
         let candidates = [addr("100.68.50.7:5000"), addr("203.0.113.7:5000")];
@@ -3884,22 +4220,19 @@ mod tests {
             let mut asked = 0;
             while let Ok((len, from)) = socket.recv_from(&mut buf).await {
                 let token = Packet::from_bytes(&buf[..len])
-                    .and_then(|packet| packet.route_probe_token())
+                    .and_then(|packet| peer_link().read_route_probe(&packet))
                     .filter(|(reply, _)| !reply)
                     .map(|(_, token)| token);
                 if let Some(token) = token {
                     tokio::time::sleep(delays[asked % delays.len()]).await;
                     asked += 1;
-                    let _ = socket
-                        .send_to(&Packet::route_probe_reply(0, token).to_bytes(), from)
-                        .await;
+                    let _ = socket.send_to(&peer_reply(token), from).await;
                 }
             }
         });
         at
     }
 
-    /// Verifies: REQ-CON-115
     #[tokio::test]
     async fn when_two_addresses_of_the_same_kind_reply_at_different_speeds_the_faster_is_used() {
         // The slow one is probed first and its reply arrives first (at 60 ms against
@@ -3916,8 +4249,6 @@ mod tests {
 
     /// The first probe of the nearest-looking candidate is answered at once and every other
     /// is slow; the other candidate is steady. Judged on one probe the first would win.
-    ///
-    /// Verifies: REQ-CON-115
     #[tokio::test]
     async fn when_one_probe_of_a_route_is_answered_at_once_and_the_rest_slowly_the_steady_route_is_used(
     ) {
@@ -3932,11 +4263,11 @@ mod tests {
         assert_eq!(conn.remote_addr(), steady);
     }
 
-    /// Verifies: REQ-CON-115
     #[tokio::test]
     async fn when_both_peers_probe_each_other_each_answers_the_others_probes_and_both_connect() {
         let mut a = conn().await;
         let mut b = conn().await;
+        trust_each_other(&mut a, &mut b);
         let (a_addr, b_addr) = (a.local_addr(), b.local_addr());
         let (_silent, nowhere) = silent();
 
@@ -3998,14 +4329,13 @@ mod tests {
     /// A peer behind a NAT hears nothing from the other until it has sent to it, so whoever
     /// probes first is not heard at all. Each side's own probes were all dropped or all
     /// answered by the time the other's first one arrived, depending on who was late.
-    ///
-    /// Verifies: REQ-CON-132
     #[tokio::test]
     async fn when_a_nat_lets_the_peer_in_only_after_we_sent_to_it_both_connect_however_late_either_probes(
     ) {
         for (outside_late, inside_late) in [(0, 0), (0, 150), (0, 400), (0, 900), (400, 0)] {
             let mut outside = conn().await;
             let mut inside = conn().await;
+            trust_each_other(&mut outside, &mut inside);
             let (seen_from_outside, seen_from_inside) =
                 address_restricted_nat(inside.local_addr(), outside.local_addr()).await;
             let (_silent_outside, nowhere_outside) = silent();
@@ -4037,9 +4367,10 @@ mod tests {
     }
 
     /// A NAT in front of `inside` that gives each address `inside` sends to a port of its own on
-    /// `127.0.0.2`, and lets in from an address only what came from the address that port was
+    /// `127.0.0.1`, and lets in from an address only what came from the address that port was
     /// made for (a symmetric NAT that hands out the next free port, or the free port of
-    /// `port_after` when `inside` sends to more addresses than are named).
+    /// `port_after` when `inside` sends to more addresses than are named). It is on 127.0.0.1
+    /// because that is the one IPv4 loopback address every OS has: macOS has no 127.0.0.2.
     ///
     /// `inside` sends to `fronts[i]` to send to `destinations[i]`; a destination that is `None`
     /// is one nobody answers at (a private address the peer offered), but it still takes a port.
@@ -4051,18 +4382,37 @@ mod tests {
         mapped: Arc<Mutex<Vec<Option<SocketAddr>>>>,
     }
 
+    /// An address on 127.0.0.2 that nobody answers at: one a peer behind [`symmetric_nat`]
+    /// offered that is not on the address its NAT is seen at, as a private address is not.
+    /// Where the loopback interface has every 127/8 address (Linux, Windows) it is a socket
+    /// bound there that never reads; macOS has 127.0.0.1 alone and drops what is sent to
+    /// 127.0.0.2, so there it is the address with no socket.
+    fn silent_elsewhere() -> (Option<std::net::UdpSocket>, SocketAddr) {
+        match std::net::UdpSocket::bind("127.0.0.2:0") {
+            Ok(socket) => {
+                let at = socket.local_addr().unwrap();
+                (Some(socket), at)
+            }
+            Err(_) => (None, SocketAddr::from(([127, 0, 0, 2], 40000))),
+        }
+    }
+
     async fn symmetric_nat(
         inside: SocketAddr,
         destinations: Vec<Option<SocketAddr>>,
         first_ports: usize,
     ) -> SymmetricNat {
+        // Ports the NAT holds below the ones it gives. The guess sends to a few ports on each
+        // side of the one it expects, so the ones below land on the NAT too and not on
+        // the socket of another test that 127.0.0.1 is shared with.
+        const BELOW: usize = 4;
         // Ports in a row, so that "the next free one" is the next number
         let mut pool: Vec<Arc<tokio::net::UdpSocket>> = Vec::new();
         'search: loop {
             pool.clear();
             let base: u16 = 20000 + (rand::random::<u16>() % 30000);
-            for i in 0..24u16 {
-                match tokio::net::UdpSocket::bind(("127.0.0.2", base + i)).await {
+            for i in 0..(BELOW as u16 + 24) {
+                match tokio::net::UdpSocket::bind(("127.0.0.1", base + i)).await {
                     Ok(socket) => pool.push(Arc::new(socket)),
                     Err(_) => continue 'search,
                 }
@@ -4071,7 +4421,7 @@ mod tests {
         }
         let ports: Vec<SocketAddr> = pool.iter().map(|s| s.local_addr().unwrap()).collect();
         let mut fronts = Vec::new();
-        let next = Arc::new(std::sync::atomic::AtomicUsize::new(first_ports));
+        let next = Arc::new(std::sync::atomic::AtomicUsize::new(BELOW + first_ports));
         // Which front each port was made for
         let owner: Arc<Mutex<Vec<Option<usize>>>> = Arc::new(Mutex::new(vec![None; pool.len()]));
         let mapped: Arc<Mutex<Vec<Option<SocketAddr>>>> =
@@ -4138,7 +4488,7 @@ mod tests {
         }
         SymmetricNat {
             fronts,
-            taken_by_stun: ports[..first_ports].to_vec(),
+            taken_by_stun: ports[BELOW..BELOW + first_ports].to_vec(),
             mapped,
         }
     }
@@ -4146,8 +4496,6 @@ mod tests {
     /// A peer behind a NAT that gives each destination a port of its own offers the ports STUN
     /// saw, which are not the port it sends from. The other side guesses the port, and the
     /// guess that is right is answered.
-    ///
-    /// Verifies: REQ-CON-170
     #[tokio::test]
     async fn when_the_peer_is_behind_a_nat_that_gives_each_destination_its_own_port_the_route_goes_to_the_port_it_was_given(
     ) {
@@ -4163,10 +4511,11 @@ mod tests {
         )
         .await;
         let (_silent, nowhere) = silent();
+        let (_also_silent, private) = silent_elsewhere();
         let offered_by_nat = nat.taken_by_stun.clone();
         let mut behind_nat_candidates = nat.fronts.clone();
         behind_nat_candidates.insert(0, nowhere);
-        let guessing_candidates = [nowhere, offered_by_nat[0], offered_by_nat[1]];
+        let guessing_candidates = [private, offered_by_nat[0], offered_by_nat[1]];
         let (from_nat, from_guessing) = tokio::join!(
             behind_nat.connect_with_candidates(&behind_nat_candidates),
             guessing.connect_with_candidates(&guessing_candidates)
@@ -4193,10 +4542,146 @@ mod tests {
         assert!(!offered_by_nat.contains(&given));
     }
 
+    /// In a room the links share the audio socket, and what comes from an address no link
+    /// expects is handed on a few a second. The port that answered the guess was not offered,
+    /// so once the route has gone there, the peer's audio from there still has to reach the
+    /// link, all of it.
+    #[tokio::test]
+    async fn when_a_link_on_a_shared_socket_moved_to_the_guessed_port_then_all_the_audio_from_there_comes(
+    ) {
+        let mux = UdpMux::bind("127.0.0.1:0").await.unwrap();
+        let mut behind_nat = conn().await;
+        let mut guessing = Connection::on(&mux).unwrap();
+        guessing.predict_ports_on_loopback();
+        trust_each_other(&mut behind_nat, &mut guessing);
+        let heard = Arc::new(AtomicU64::new(0));
+        let counting = heard.clone();
+        guessing.set_audio_callback(move |_, _, _| {
+            counting.fetch_add(1, Ordering::Relaxed);
+        });
+        let nat = symmetric_nat(
+            behind_nat.local_addr(),
+            vec![None, None, Some(guessing.local_addr())],
+            2,
+        )
+        .await;
+        let (_silent, nowhere) = silent();
+        let (_also_silent, private) = silent_elsewhere();
+        let offered_by_nat = nat.taken_by_stun.clone();
+        let mut behind_nat_candidates = nat.fronts.clone();
+        behind_nat_candidates.insert(0, nowhere);
+        let guessing_candidates = [private, offered_by_nat[0], offered_by_nat[1]];
+        let (from_nat, from_guessing) = tokio::join!(
+            behind_nat.connect_with_candidates(&behind_nat_candidates),
+            guessing.connect_with_candidates(&guessing_candidates)
+        );
+        from_nat.unwrap();
+        from_guessing.unwrap();
+        let given = nat.mapped.lock()[2].expect("the NAT gave the peer's address a port");
+        let moved = async {
+            while guessing.remote_addr() != given {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(6), moved)
+            .await
+            .expect("the route goes to the port the NAT gave");
+        let keys = async {
+            while !behind_nat.secure_link.can_send_media() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), keys)
+            .await
+            .expect("the peer can send audio");
+
+        // A second of audio, at the pace the app sends it
+        const FRAMES: u64 = 400;
+        let frame = vec![0.25f32; 120];
+        for i in 0..FRAMES {
+            behind_nat.send_audio(&frame, i as u32).await.unwrap();
+            tokio::time::sleep(Duration::from_micros(2500)).await;
+        }
+        let all = async {
+            while heard.load(Ordering::Relaxed) < FRAMES {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), all).await;
+        let got = heard.load(Ordering::Relaxed);
+        assert!(got >= FRAMES * 99 / 100, "{got} of {FRAMES} frames came");
+    }
+
+    /// The peer that guesses starts guessing once its own probing has ended, so on a real network
+    /// its probe to the right port comes after the probing of the peer behind the NAT has ended
+    /// too, and that peer has fallen back to an address nobody answered at. It goes to where the
+    /// probe came from at once, not after waiting for an answer that cannot come: until then its
+    /// audio goes nowhere.
+    #[tokio::test]
+    async fn when_the_guessed_probe_comes_after_the_probing_ended_the_peer_behind_the_nat_goes_where_it_came_from_at_once(
+    ) {
+        let mut behind_nat = conn().await;
+        let mut guessing = conn().await;
+        guessing.predict_ports_on_loopback();
+        trust_each_other(&mut behind_nat, &mut guessing);
+        let nat = symmetric_nat(
+            behind_nat.local_addr(),
+            vec![None, None, Some(guessing.local_addr())],
+            2,
+        )
+        .await;
+        let (_silent, nowhere) = silent();
+        let (_also_silent, private) = silent_elsewhere();
+        let offered_by_nat = nat.taken_by_stun.clone();
+        let mut behind_nat_candidates = nat.fronts.clone();
+        behind_nat_candidates.insert(0, nowhere);
+        let guessing_candidates = [private, offered_by_nat[0], offered_by_nat[1]];
+        // The guess comes well after the probing of the peer behind the NAT has ended, as it does
+        // when the two are a round trip apart
+        let late = async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            guessing.connect_with_candidates(&guessing_candidates).await
+        };
+        let (from_nat, from_guessing) = tokio::join!(
+            behind_nat.connect_with_candidates(&behind_nat_candidates),
+            late
+        );
+        from_nat.unwrap();
+        from_guessing.unwrap();
+        assert_eq!(
+            behind_nat.remote_addr(),
+            nowhere,
+            "the probing of the peer behind the NAT ended before the guess came"
+        );
+
+        let given = nat.mapped.lock()[2].expect("the NAT gave the peer's address a port");
+        let moved = async {
+            while guessing.remote_addr() != given {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(6), moved)
+            .await
+            .expect("the route of the peer that guesses goes to the port the NAT gave");
+        let to_the_nat = nat.fronts[2];
+        let followed = async {
+            while behind_nat.remote_addr() != to_the_nat {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(1), followed)
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "the peer behind the NAT still sends to {} and not {}",
+                    behind_nat.remote_addr(),
+                    to_the_nat
+                )
+            });
+    }
+
     /// A peer that offers one port per public address has nothing to guess, and a peer that
     /// answers needs none.
-    ///
-    /// Verifies: REQ-CON-170
     #[tokio::test]
     async fn when_the_peer_is_not_behind_such_a_nat_no_port_is_guessed() {
         let mut a = conn().await;
@@ -4217,7 +4702,6 @@ mod tests {
         assert_eq!(a.route.lock().predicted, None);
     }
 
-    /// Verifies: REQ-CON-150
     #[tokio::test]
     async fn when_one_end_sets_the_id_the_room_knows_it_by_the_other_end_hears_the_claim_over_the_link_signed_by_its_key(
     ) {
@@ -4251,7 +4735,6 @@ mod tests {
         assert_eq!(a.peer_claim(), None, "the end that said it hears nothing");
     }
 
-    /// Verifies: REQ-CON-150
     #[tokio::test]
     async fn when_an_id_arrives_in_the_clear_on_an_encrypted_link_it_is_not_taken() {
         let mut a = conn().await;
@@ -4272,14 +4755,13 @@ mod tests {
         assert_eq!(b.peer_claim(), None);
     }
 
-    /// Verifies: REQ-CON-115
     #[tokio::test]
     async fn when_a_peer_that_is_already_connected_gets_a_route_probe_it_replies_with_the_token() {
         let mut conn = conn().await;
         let peer = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         conn.connect(peer.local_addr().unwrap()).await.unwrap();
 
-        peer.send_to(&Packet::route_probe(0, 9).to_bytes(), conn.local_addr())
+        peer.send_to(&peer_probe(9), conn.local_addr())
             .await
             .unwrap();
 
@@ -4288,7 +4770,7 @@ mod tests {
             loop {
                 let (len, _) = peer.recv_from(&mut buf).await.unwrap();
                 let packet = Packet::from_bytes(&buf[..len]).unwrap();
-                if let Some((true, token)) = packet.route_probe_token() {
+                if let Some((true, token)) = peer_link().read_route_probe(&packet) {
                     return token;
                 }
             }
@@ -4298,11 +4780,42 @@ mod tests {
         assert_eq!(reply, 9);
     }
 
+    #[tokio::test]
+    async fn when_a_peer_that_is_already_connected_gets_a_route_probe_the_peer_did_not_sign_it_does_not_reply(
+    ) {
+        let mut conn = conn().await;
+        let peer = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        conn.connect(peer.local_addr().unwrap()).await.unwrap();
+
+        for forged in forged_probes(9) {
+            peer.send_to(&forged, conn.local_addr()).await.unwrap();
+        }
+        peer.send_to(&peer_probe(10), conn.local_addr())
+            .await
+            .unwrap();
+
+        let replies = tokio::time::timeout(Duration::from_secs(2), async {
+            let mut buf = [0u8; 256];
+            let mut replies = Vec::new();
+            loop {
+                let (len, _) = peer.recv_from(&mut buf).await.unwrap();
+                let packet = Packet::from_bytes(&buf[..len]).unwrap();
+                if let Some((true, token)) = peer_link().read_route_probe(&packet) {
+                    replies.push(token);
+                    if token == 10 {
+                        return replies;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("the reply to the peer's probe should come");
+        assert_eq!(replies, vec![10]);
+    }
+
     /// The silence is counted from the moment the link is up, not from the moment the
     /// connection was created: setup before the probes can take seconds, and probe answers
     /// never reach the monitor.
-    ///
-    /// Verifies: REQ-CON-110
     #[tokio::test]
     async fn when_the_link_comes_up_long_after_the_connection_was_created_it_is_not_reported_silent(
     ) {
@@ -4336,7 +4849,6 @@ mod tests {
         );
     }
 
-    /// Verifies: REQ-CON-114
     #[tokio::test]
     async fn when_the_peer_answers_nothing_on_the_chosen_address_but_is_heard_elsewhere_sends_go_there(
     ) {
@@ -4396,8 +4908,6 @@ mod tests {
     /// take a round trip to agree, so the first ping is answered later than the configured wait
     /// after the route was taken up. That silence is not the peer failing to answer: neither
     /// peer may leave the route it chose.
-    ///
-    /// Verifies: REQ-CON-114
     #[tokio::test]
     async fn when_the_round_trip_is_longer_than_the_keep_alive_interval_the_route_chosen_is_kept() {
         let config = ReconnectConfig {
@@ -4432,7 +4942,6 @@ mod tests {
         assert!(a.rtt_ms().is_some() && b.rtt_ms().is_some());
     }
 
-    /// Verifies: REQ-NET-029
     #[tokio::test]
     async fn when_a_frame_is_too_big_for_one_packet_it_is_sent_as_packets_that_fit() {
         use crate::network::SEAL_OVERHEAD;
@@ -4499,7 +5008,6 @@ mod tests {
         assert!(first.1.max(second.1) + SEAL_OVERHEAD <= MAX_PAYLOAD_SIZE);
     }
 
-    /// Verifies: REQ-TEL-015
     #[tokio::test]
     async fn when_audio_arrives_the_link_facts_have_a_first_audio_time() {
         let mut conn1 = conn().await;
@@ -4521,7 +5029,6 @@ mod tests {
         assert!(conn1.link_facts().snapshot().first_audio_ms.is_some());
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_the_round_trip_is_short_the_peer_gets_the_configured_wait_to_answer() {
         let config = ReconnectConfig::default().validated();
@@ -4536,8 +5043,6 @@ mod tests {
     /// The tethered link of the 10/7 check: round trips of 1.1 to 1.6 s. The first ping
     /// after the route moves goes out up to one interval later and its answer takes a
     /// round trip, so the wait has to outlast both or the route moves back first.
-    ///
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_the_round_trip_is_long_the_peer_gets_time_for_the_answer_to_the_next_ping() {
         let config = ReconnectConfig::default().validated();
@@ -4553,7 +5058,6 @@ mod tests {
         assert!(wait > config.detect_after);
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_the_round_trip_is_extreme_the_wait_stops_at_giving_up() {
         let config = ReconnectConfig::default().validated();
@@ -4564,7 +5068,6 @@ mod tests {
         );
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_a_slow_link_has_just_moved_the_route_it_is_not_moved_back_before_the_answer_is_due() {
         let config = ReconnectConfig::default().validated();
@@ -4588,8 +5091,6 @@ mod tests {
 
     /// A round trip that is growing is in no sample until it ends: the ping still out is
     /// the only sign of it.
-    ///
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_a_ping_is_still_out_it_counts_for_as_long_as_it_has_been_out() {
         let mut rtt = RttMeasurement::default();
@@ -4604,8 +5105,6 @@ mod tests {
     }
 
     /// A ping that never comes back must not count for ever: the peer is given up on
-    ///
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_a_ping_has_been_out_very_long_it_counts_only_up_to_the_cap() {
         let mut rtt = RttMeasurement::default();
@@ -4617,8 +5116,6 @@ mod tests {
 
     /// A ping sent before one that was answered was lost, and says nothing of how long an
     /// answer takes
-    ///
-    /// Verifies: REQ-CON-114
     #[test]
     fn when_a_later_ping_was_answered_an_earlier_one_still_out_does_not_count() {
         let mut rtt = RttMeasurement::default();
@@ -4641,7 +5138,6 @@ mod tests {
         assert!(slowest < Duration::from_millis(500), "{:?}", slowest);
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn the_slowest_recent_round_trip_is_unmeasured_before_the_first_pong() {
         let mut rtt = RttMeasurement::default();
@@ -4654,7 +5150,6 @@ mod tests {
         assert_eq!(rtt.slowest_recent(), Some(Duration::from_millis(250)));
     }
 
-    /// Verifies: REQ-CON-114
     #[test]
     fn before_the_first_pong_the_round_trip_the_connectivity_check_timed_is_the_slowest() {
         let mut rtt = RttMeasurement {
@@ -4670,8 +5165,6 @@ mod tests {
 
     /// A `detect_after` below two keep-alive intervals would declare loss on a
     /// link that is merely idle, so it must be raised rather than honoured.
-    ///
-    /// Verifies: REQ-CON-022
     #[test]
     fn reconnect_config_cannot_be_configured_to_flap() {
         let flapping = ReconnectConfig {
@@ -4714,8 +5207,6 @@ mod tests {
     /// Before any pong arrives, RTT must stay unmeasured rather than default
     /// to a real-looking `0.0` - `0.0` is a value the link could actually
     /// report, so it cannot double as "nothing measured yet".
-    ///
-    /// Verifies: REQ-LAT-130
     #[test]
     fn rtt_measurement_starts_unmeasured_and_records_the_first_sample() {
         let mut measurement = RttMeasurement::default();
@@ -4743,8 +5234,6 @@ mod tests {
     /// Each way of the round trip is timed by the clock of the end that sends and the clock of
     /// the end that receives: the ping's way is how long it took to arrive by the answerer's
     /// clock, the pong's way how long by the pinger's.
-    ///
-    /// Verifies: REQ-LAT-133
     #[test]
     fn when_a_pong_carries_clock_times_each_way_of_the_round_trip_is_timed() {
         let mut measurement = RttMeasurement::default();
@@ -4772,8 +5261,6 @@ mod tests {
 
     /// When the answerer's clock is ahead, the ways come out off by the gap in opposite
     /// directions and still add up to the round trip.
-    ///
-    /// Verifies: REQ-LAT-133
     #[test]
     fn when_the_peers_clock_is_ahead_the_two_ways_are_off_by_the_gap_and_still_add_up() {
         let mut measurement = RttMeasurement::default();
@@ -4801,8 +5288,6 @@ mod tests {
 
     /// A peer can put any clock time in its pong; times at the ends of the range are
     /// smoothed in like any other and never stop the receiver.
-    ///
-    /// Verifies: REQ-LAT-133
     #[test]
     fn when_a_pong_carries_times_at_the_ends_of_the_range_the_ways_are_still_computed() {
         let mut measurement = RttMeasurement::default();
@@ -4827,8 +5312,6 @@ mod tests {
 
     /// A pong from a peer that sends no clock times leaves the round trip measured and the
     /// ways unknown.
-    ///
-    /// Verifies: REQ-LAT-133
     #[test]
     fn when_a_pong_carries_no_clock_times_the_ways_stay_unmeasured() {
         let mut measurement = RttMeasurement::default();
@@ -4850,8 +5333,6 @@ mod tests {
     /// What the link carried counts the UDP and IP headers of every packet, or
     /// a stream at its preset's requirement (which counts them) would read as
     /// short of it.
-    ///
-    /// Verifies: REQ-NET-024
     #[test]
     fn wire_bytes_add_the_udp_and_ip_headers_of_every_packet() {
         let stats = ConnectionStats {
@@ -4867,8 +5348,6 @@ mod tests {
     /// measured, and classify normally once it has (the same 0.0-boundary
     /// case `classification_matches_the_specified_bands` in `quality.rs`
     /// covers, but reached through the `Option` gate this struct adds).
-    ///
-    /// Verifies: REQ-LAT-121, REQ-LAT-130
     #[test]
     fn connection_stats_quality_waits_for_the_first_rtt_sample() {
         let unmeasured = ConnectionStats {

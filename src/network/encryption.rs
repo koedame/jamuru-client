@@ -57,7 +57,9 @@ use sha2::Sha256;
 use uuid::Uuid;
 use x25519_dalek::{PublicKey, StaticSecret};
 
-use crate::protocol::{Packet, PacketType};
+use crate::protocol::{
+    route_probe_kind, Packet, PacketType, RouteProbeFields, ROUTE_PROBE_SIGNATURE_LEN,
+};
 
 /// First byte of a control packet that carries a key exchange
 const KEY_EXCHANGE: u8 = 0x01;
@@ -80,6 +82,9 @@ const ANSWER_SIGNATURE_DOMAIN: &[u8] = b"jamjam-link-key-exchange-answer-v1:";
 
 /// Mixed into the text a participant signs to say which id the room knows it by
 const CLAIM_SIGNATURE_DOMAIN: &[u8] = b"jamjam-link-peer-id-v1:";
+
+/// Mixed into the text a participant signs a route probe or its reply over
+const ROUTE_PROBE_SIGNATURE_DOMAIN: &[u8] = b"jamjam-route-probe-v1:";
 
 /// Bytes of a claim of an id: the id, then the signature
 pub const CLAIM_LEN: usize = 16 + SIGNATURE_LEN;
@@ -197,6 +202,19 @@ impl std::fmt::Debug for LinkIdentity {
             .field("public_key", &self.public_key())
             .finish_non_exhaustive()
     }
+}
+
+/// What a route probe or its reply is signed over: its kind and token, who sent it and who it
+/// is for. Binding both ends keeps a probe from being passed to another participant who knows
+/// the sender, and from being sent back to its sender as the peer's.
+fn route_probe_text(reply: bool, token: u32, sender: &[u8; 32], recipient: &[u8; 32]) -> Vec<u8> {
+    let mut text = Vec::with_capacity(ROUTE_PROBE_SIGNATURE_DOMAIN.len() + 69);
+    text.extend_from_slice(ROUTE_PROBE_SIGNATURE_DOMAIN);
+    text.push(route_probe_kind(reply));
+    text.extend_from_slice(&token.to_be_bytes());
+    text.extend_from_slice(sender);
+    text.extend_from_slice(recipient);
+    text
 }
 
 /// What a link needs to sign its half of the exchange and to check the peer's
@@ -444,6 +462,64 @@ impl SecureLink {
             text,
             signature,
         })
+    }
+
+    /// A route probe asking the peer to send `token` back, signed with our identity for the
+    /// peer's (see [`route_probe_text`]). `None` for a link that does not know its peer.
+    ///
+    /// The connectivity check runs before the keys are agreed, so the probe goes plain. The
+    /// identities are the one thing both ends hold by then (the server gave each the other's),
+    /// and the signature is what keeps someone who sends from the peer's address from making
+    /// us answer, or from ending the wait for the peer's first probe early.
+    pub fn route_probe(&self, sequence: u32, token: u32) -> Option<Packet> {
+        let signature = self.sign_route_probe(false, token)?;
+        Some(Packet::route_probe(sequence, token, &signature))
+    }
+
+    /// The reply to the peer's route probe that carried `token`, signed as
+    /// [`SecureLink::route_probe`] is
+    pub fn route_probe_reply(&self, sequence: u32, token: u32) -> Option<Packet> {
+        let signature = self.sign_route_probe(true, token)?;
+        Some(Packet::route_probe_reply(sequence, token, &signature))
+    }
+
+    /// Whether `packet` is a route probe (`false`) or the reply to one (`true`) that the peer
+    /// signed for us, and its token. `None` for anything else: a probe signed by another key or
+    /// for another participant, one whose token or kind was changed after it was signed, one
+    /// with no signature (an app before probes were signed), and any probe on a link that does
+    /// not know its peer.
+    ///
+    /// A signature does not say when the probe was sent: one seen on the path can be sent
+    /// again, while both ends keep the identities they have in the room.
+    pub fn read_route_probe(&self, packet: &Packet) -> Option<(bool, u32)> {
+        let check = self.peer.as_ref()?;
+        let RouteProbeFields {
+            reply,
+            token,
+            signature,
+        } = packet.unverified_route_probe()?;
+        let text = route_probe_text(
+            reply,
+            token,
+            check.theirs.as_bytes(),
+            check.ours.verifying_key().as_bytes(),
+        );
+        check
+            .theirs
+            .verify(&text, &Signature::from_bytes(&signature))
+            .ok()
+            .map(|()| (reply, token))
+    }
+
+    fn sign_route_probe(&self, reply: bool, token: u32) -> Option<[u8; ROUTE_PROBE_SIGNATURE_LEN]> {
+        let check = self.peer.as_ref()?;
+        let text = route_probe_text(
+            reply,
+            token,
+            check.ours.verifying_key().as_bytes(),
+            check.theirs.as_bytes(),
+        );
+        Some(check.ours.sign(&text).to_bytes())
     }
 
     /// Whether the keys of this link are bound to the peer's identity from the server. A link
@@ -827,7 +903,6 @@ mod tests {
         }
     }
 
-    /// Verifies: REQ-CON-150
     #[test]
     fn when_a_claim_is_signed_by_the_key_of_the_id_it_names_the_other_end_takes_it_as_theirs() {
         let (a, b) = agreed();
@@ -842,7 +917,6 @@ mod tests {
         assert!(claim.is_signed_by(Some(&new_key.public_key())));
     }
 
-    /// Verifies: REQ-CON-150
     #[test]
     fn when_a_claim_names_an_id_whose_listed_key_is_another_one_it_is_not_taken_as_theirs() {
         let (a, b) = agreed();
@@ -857,7 +931,6 @@ mod tests {
         assert!(!claim.is_signed_by(Some("not a key")));
     }
 
-    /// Verifies: REQ-CON-150
     #[test]
     fn when_a_claim_made_over_one_link_is_passed_over_another_it_is_not_taken_as_theirs() {
         let (a, b) = agreed();
@@ -877,7 +950,91 @@ mod tests {
         let _ = a2;
     }
 
-    /// Verifies: REQ-CON-150
+    /// The links of two participants who know each other's keys from the room, and of a third
+    /// who knows them too
+    fn route_probe_links() -> (SecureLink, SecureLink, SecureLink) {
+        let (amy, ben, cid) = (
+            LinkIdentity::from_seed(1),
+            LinkIdentity::from_seed(2),
+            LinkIdentity::from_seed(3),
+        );
+        (
+            SecureLink::for_peer(&amy, &ben.public_key()).unwrap(),
+            SecureLink::for_peer(&ben, &amy.public_key()).unwrap(),
+            SecureLink::for_peer(&cid, &amy.public_key()).unwrap(),
+        )
+    }
+
+    #[test]
+    fn when_the_peer_signs_a_route_probe_and_its_reply_the_other_end_reads_their_kind_and_token() {
+        let (amy, ben, _) = route_probe_links();
+
+        let probe = ben.route_probe(1, 0x0002_0001).unwrap();
+        let reply = ben.route_probe_reply(2, 0x0002_0001).unwrap();
+
+        assert_eq!(probe.packet_type, PacketType::KeepAlive);
+        assert_eq!(amy.read_route_probe(&probe), Some((false, 0x0002_0001)));
+        assert_eq!(amy.read_route_probe(&reply), Some((true, 0x0002_0001)));
+    }
+
+    /// Someone who sends from the peer's address does not hold the peer's key: what they sign,
+    /// or leave unsigned as an app before probes were signed did, is not the peer's probe.
+    #[test]
+    fn when_a_route_probe_is_not_signed_by_the_peer_for_us_it_is_not_read() {
+        let (amy, ben, cid) = route_probe_links();
+        let ben_identity = LinkIdentity::from_seed(2);
+        let ben_to_someone_else =
+            SecureLink::for_peer(&ben_identity, &LinkIdentity::from_seed(4).public_key()).unwrap();
+        let mut unsigned = Packet::keep_alive(1);
+        unsigned.payload = vec![1, 0, 0, 0, 7];
+        let mut no_signature = ben.route_probe(1, 7).unwrap();
+        no_signature.payload[5..].fill(0);
+
+        assert_eq!(amy.read_route_probe(&cid.route_probe(1, 7).unwrap()), None);
+        assert_eq!(
+            amy.read_route_probe(&ben_to_someone_else.route_probe(1, 7).unwrap()),
+            None
+        );
+        assert_eq!(amy.read_route_probe(&unsigned), None);
+        assert_eq!(amy.read_route_probe(&no_signature), None);
+    }
+
+    #[test]
+    fn when_the_token_or_the_kind_of_a_signed_route_probe_is_changed_it_is_not_read() {
+        let (amy, ben, _) = route_probe_links();
+        let mut other_token = ben.route_probe(1, 7).unwrap();
+        other_token.payload[4] ^= 1;
+        let mut made_a_reply = ben.route_probe(1, 7).unwrap();
+        made_a_reply.payload[0] = 2;
+
+        assert_eq!(amy.read_route_probe(&other_token), None);
+        assert_eq!(amy.read_route_probe(&made_a_reply), None);
+    }
+
+    #[test]
+    fn when_our_own_route_probe_is_sent_back_to_us_it_is_not_read_as_the_peers() {
+        let (amy, _, _) = route_probe_links();
+
+        let ours = amy.route_probe(1, 7).unwrap();
+
+        assert_eq!(amy.read_route_probe(&ours), None);
+    }
+
+    #[test]
+    fn when_a_link_does_not_know_its_peer_it_neither_signs_nor_reads_a_route_probe() {
+        let (_, ben, _) = route_probe_links();
+        let probe = ben.route_probe(1, 7).unwrap();
+
+        for link in [
+            SecureLink::unbound(),
+            SecureLink::answering(&LinkIdentity::from_seed(1)),
+        ] {
+            assert!(link.route_probe(1, 7).is_none());
+            assert!(link.route_probe_reply(1, 7).is_none());
+            assert_eq!(link.read_route_probe(&probe), None);
+        }
+    }
+
     #[test]
     fn when_a_claim_is_not_exactly_an_id_and_a_signature_none_is_read() {
         let (a, b) = agreed();
@@ -890,7 +1047,6 @@ mod tests {
         assert!(b.read_claim(&[]).is_none());
     }
 
-    /// Verifies: REQ-CON-150
     #[test]
     fn when_the_keys_are_not_agreed_there_is_no_claim_to_send_or_read() {
         let (_, _, a, b) = verified_links();
@@ -929,7 +1085,6 @@ mod tests {
         );
     }
 
-    /// Verifies: REQ-SEC-001
     #[test]
     fn when_the_keys_are_agreed_audio_sealed_by_one_end_opens_at_the_other() {
         let (a, b) = agreed();
@@ -978,7 +1133,6 @@ mod tests {
         assert_ne!(first.payload, second.payload);
     }
 
-    /// Verifies: REQ-SEC-003
     #[test]
     fn packets_of_every_type_sharing_a_sequence_number_are_sealed_under_different_nonces() {
         let (a, _b) = agreed();
@@ -996,7 +1150,6 @@ mod tests {
         }
     }
 
-    /// Verifies: REQ-SEC-002
     #[test]
     fn a_packet_changed_on_the_way_is_refused() {
         let (a, b) = agreed();
@@ -1013,7 +1166,6 @@ mod tests {
         assert!(opened(&b, sealed).is_some(), "the unchanged packet opens");
     }
 
-    /// Verifies: REQ-SEC-002
     #[test]
     fn a_packet_given_another_header_is_refused() {
         let (a, b) = agreed();
@@ -1032,7 +1184,6 @@ mod tests {
         assert!(opened(&b, sealed).is_some());
     }
 
-    /// Verifies: REQ-SEC-002
     #[test]
     fn a_packet_that_arrives_twice_is_accepted_once() {
         let (a, b) = agreed();
@@ -1052,7 +1203,6 @@ mod tests {
         }
     }
 
-    /// Verifies: REQ-SEC-002
     #[test]
     fn a_packet_further_behind_than_the_window_is_refused() {
         let (a, b) = agreed();
@@ -1065,7 +1215,6 @@ mod tests {
         assert!(opened(&b, first).is_none());
     }
 
-    /// Verifies: REQ-SEC-003
     #[test]
     fn a_packet_sent_to_the_peer_cannot_be_played_back_to_its_sender() {
         let (a, _b) = agreed();
@@ -1074,7 +1223,6 @@ mod tests {
         assert!(opened(&a, sealed).is_none());
     }
 
-    /// Verifies: REQ-SEC-003
     #[test]
     fn a_packet_sealed_for_another_peer_is_refused() {
         let (a, _b) = agreed();
@@ -1084,7 +1232,6 @@ mod tests {
         assert!(opened(&d, sealed).is_none());
     }
 
-    /// Verifies: REQ-SEC-005
     #[test]
     fn before_the_keys_are_agreed_only_keep_alives_may_be_sent() {
         let (_, _, link, _) = verified_links();
@@ -1096,8 +1243,6 @@ mod tests {
         assert!(!link.can_send_media());
     }
 
-    /// Verifies: REQ-SEC-002
-    /// Verifies: REQ-SEC-005
     #[test]
     fn until_the_peer_has_shown_it_has_the_keys_only_keep_alives_may_be_sent_and_they_are_sealed() {
         let (a, b) = exchanged();
@@ -1132,8 +1277,6 @@ mod tests {
 
     /// An app that cannot encrypt sends plain audio and no key. It is not talked to: the link
     /// stays without keys and nothing it sent is passed on.
-    ///
-    /// Verifies: REQ-SEC-004
     #[test]
     fn when_a_peer_sends_plain_audio_before_any_key_the_link_does_not_go_plain() {
         let (_, _, link, _) = verified_links();
@@ -1174,7 +1317,6 @@ mod tests {
         assert!(!a.wants_key_exchange());
     }
 
-    /// Verifies: REQ-SEC-003
     #[test]
     fn our_own_key_played_back_to_us_is_refused() {
         let (_, _, a, _) = verified_links();
@@ -1184,7 +1326,6 @@ mod tests {
         assert_eq!(a.security(), LinkSecurity::Negotiating);
     }
 
-    /// Verifies: REQ-SEC-002
     #[test]
     fn a_key_that_gives_no_secret_is_refused() {
         let (ia, ib) = (LinkIdentity::generate(), LinkIdentity::generate());
@@ -1279,7 +1420,6 @@ mod tests {
     /// Sealed bytes for fixed keys, so a dependency upgrade cannot silently change the
     /// wire format. The expected bytes were made independently, with Python's `cryptography`
     /// (X25519, HKDF-SHA256 over the salt described in [`derive_keys`], AES-256-GCM).
-    /// Verifies: REQ-SEC-003
     #[test]
     fn the_sealed_bytes_for_fixed_keys_match_the_known_answer() {
         let (ia, ib) = (LinkIdentity::generate(), LinkIdentity::generate());
@@ -1307,7 +1447,6 @@ mod tests {
         assert!(opened(&a, from_b).is_some());
     }
 
-    /// Verifies: REQ-SEC-007
     #[test]
     fn when_both_ends_know_the_other_by_its_key_they_agree_keys_and_audio_goes() {
         let (_, _, a, b) = verified_links();
@@ -1331,7 +1470,6 @@ mod tests {
         assert_eq!(a.security(), LinkSecurity::Encrypted);
     }
 
-    /// Verifies: REQ-SEC-007
     #[test]
     fn when_a_key_exchange_is_signed_by_someone_else_it_is_not_taken() {
         let (ia, _, a, _) = verified_links();
@@ -1348,7 +1486,6 @@ mod tests {
         assert!(!a.has_keys());
     }
 
-    /// Verifies: REQ-SEC-007
     #[test]
     fn when_the_key_in_a_signed_key_exchange_is_replaced_it_is_not_taken() {
         let (_, _, a, b) = verified_links();
@@ -1362,9 +1499,6 @@ mod tests {
 
     /// A peer that cannot sign - an older app - sends its key unsigned. It is not taken, and the
     /// key that was sent is not answered.
-    ///
-    /// Verifies: REQ-SEC-007
-    /// Verifies: REQ-SEC-008
     #[test]
     fn when_a_peer_sends_an_unsigned_key_exchange_it_is_not_taken() {
         let (_, _, a, _) = verified_links();
@@ -1379,8 +1513,6 @@ mod tests {
     }
 
     /// A half signed for one participant is of no use against another
-    ///
-    /// Verifies: REQ-SEC-007
     #[test]
     fn when_a_key_exchange_meant_for_another_participant_is_passed_on_it_is_not_taken() {
         let (ia, ib) = (LinkIdentity::generate(), LinkIdentity::generate());
@@ -1395,7 +1527,6 @@ mod tests {
         ));
     }
 
-    /// Verifies: REQ-SEC-007
     #[test]
     fn when_a_peer_that_must_sign_is_sent_plain_audio_the_link_does_not_go_plain() {
         let (_, _, a, _) = verified_links();
@@ -1410,8 +1541,6 @@ mod tests {
 
     /// There is no link to a peer whose key is not a key: the server gave none, or what it gave
     /// is not one
-    ///
-    /// Verifies: REQ-SEC-008
     #[test]
     fn when_the_peer_key_is_not_a_key_there_is_no_link_to_the_peer() {
         let ours = LinkIdentity::generate();
@@ -1424,8 +1553,6 @@ mod tests {
     }
 
     /// A link that is for nobody yet agrees no keys with anyone and sends no key
-    ///
-    /// Verifies: REQ-SEC-008
     #[test]
     fn a_link_for_nobody_agrees_no_keys_and_sends_none() {
         let link = SecureLink::unbound();
@@ -1447,7 +1574,6 @@ mod tests {
         (app, server, a, s)
     }
 
-    /// Verifies: REQ-SEC-009
     #[test]
     fn when_an_app_that_checks_talks_to_a_server_that_answers_any_app_they_agree_keys_and_audio_goes(
     ) {
@@ -1473,7 +1599,6 @@ mod tests {
         assert_eq!(a.security(), LinkSecurity::Encrypted);
     }
 
-    /// Verifies: REQ-SEC-009
     #[test]
     fn when_a_server_that_answers_any_app_has_heard_no_key_it_has_no_half_to_send() {
         let (_, _, _, s) = app_and_answering_server();
@@ -1481,7 +1606,6 @@ mod tests {
         assert!(s.key_exchange_packet().is_none());
     }
 
-    /// Verifies: REQ-SEC-009
     #[test]
     fn when_someone_on_the_path_answers_an_app_that_checks_with_a_key_of_their_own_it_is_not_taken()
     {
@@ -1508,8 +1632,6 @@ mod tests {
 
     /// The server signs whatever half it is sent, so what it signed for one app must not be of
     /// use against another
-    ///
-    /// Verifies: REQ-SEC-009
     #[test]
     fn when_the_answer_the_server_gave_one_app_is_passed_to_another_it_is_not_taken() {
         let (_, server, a, s) = app_and_answering_server();
@@ -1523,7 +1645,6 @@ mod tests {
         assert!(!other.has_keys());
     }
 
-    /// Verifies: REQ-SEC-009
     #[test]
     fn when_the_ephemeral_key_in_the_servers_answer_is_replaced_it_is_not_taken() {
         let (_, _, a, s) = app_and_answering_server();
@@ -1535,7 +1656,6 @@ mod tests {
         assert!(!a.has_keys());
     }
 
-    /// Verifies: REQ-SEC-009
     #[test]
     fn when_the_app_that_the_server_answers_sends_a_half_that_is_not_signed_it_gets_no_answer() {
         let (_, _, _, s) = app_and_answering_server();
@@ -1550,7 +1670,6 @@ mod tests {
         assert!(!s.has_keys());
     }
 
-    /// Verifies: REQ-SEC-009
     #[test]
     fn when_the_app_changes_its_key_before_the_link_is_confirmed_the_server_answers_the_new_one() {
         let (app, server, first, s) = app_and_answering_server();
@@ -1571,7 +1690,6 @@ mod tests {
         ));
     }
 
-    /// Verifies: REQ-SEC-009
     #[test]
     fn a_server_that_answers_any_app_does_not_carry_an_app_that_sends_plain_audio() {
         let (_, _, _, s) = app_and_answering_server();
