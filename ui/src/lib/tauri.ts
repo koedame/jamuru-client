@@ -396,6 +396,54 @@ export async function recordingOpenFolder(): Promise<void> {
   return invoke("recording_open_folder");
 }
 
+/** Whose beat the recorded and streamed voices are lined up to */
+export type AlignmentReference = { kind: "nobody" | "self" } | { kind: "peer"; peer: string };
+
+/** What the screen changes about the lining up of voices; what it leaves out stays */
+export interface AlignmentChange {
+  on?: boolean;
+  reference?: AlignmentReference;
+  /** Held back on every voice, in ms */
+  extra_ms?: number;
+  /** A correction by hand for this app's own voice, in ms */
+  own_manual_ms?: number;
+  /** A correction by hand for one participant: their id and the ms */
+  manual?: [string, number];
+}
+
+/** How one participant's voice is held back, and from what */
+export interface AlignmentVoice {
+  peer: string;
+  /** `null` when the voice is left out of the lining up */
+  delay_ms: number | null;
+  to_me_ms: number | null;
+  from_reference_ms: number | null;
+  device_ms: number | null;
+  manual_ms: number;
+}
+
+/** How the recorded and streamed voices are lined up in time */
+export interface AlignmentStatus {
+  on: boolean;
+  reference: "nobody" | "self" | "peer";
+  reference_peer: string | null;
+  extra_ms: number;
+  own_manual_ms: number;
+  own_delay_ms: number | null;
+  latest_ms: number | null;
+  voices: AlignmentVoice[];
+}
+
+/** Change how the recorded and streamed voices are lined up in time (what the person hears is not touched) */
+export async function alignmentSet(change: AlignmentChange): Promise<AlignmentStatus> {
+  return invoke("alignment_set", { change });
+}
+
+/** How the recorded and streamed voices are lined up now */
+export async function alignmentStatus(): Promise<AlignmentStatus> {
+  return invoke("alignment_status");
+}
+
 /** Try again to get the signaling connection back and rejoin the room, after every attempt failed */
 export async function sessionReconnect(): Promise<SessionSnapshot> {
   return invoke("session_reconnect");

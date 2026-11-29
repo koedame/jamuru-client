@@ -13,8 +13,8 @@ use std::sync::{Arc, RwLock};
 use uuid::Uuid;
 
 use crate::audio::{
-    DeviceProblem, FlightRecorder, PeerBufferControl, PeerGain, PeerMeter, PlayoutStats,
-    RoomRecorder,
+    time_align::Alignment, DeviceProblem, FlightRecorder, PeerBufferControl, PeerGain, PeerMeter,
+    PlayoutStats, RoomRecorder,
 };
 use crate::network::{
     BandwidthStatus, ConnectionStats, LinkClaim, LinkFacts, LinkHealth, LinkIdentity,
@@ -178,6 +178,9 @@ pub struct Shared {
     /// Records the room to files. It outlives a session: the session's callbacks are wired to it
     /// as they start, and the session's end ends the recording.
     pub recorder: RoomRecorder,
+    /// Whether the recording and streaming path lines the voices up in time, and how long this
+    /// app's own voice is held back. It outlives a session, as the delays of the voices do.
+    pub alignment: Arc<Alignment>,
     /// The id the room knows this app by, and the key it entered with under that id. Each link
     /// tells it to the participant at its far end.
     pub own_id: Arc<RwLock<Option<(Uuid, LinkIdentity)>>>,
@@ -222,6 +225,7 @@ impl Shared {
             local_volume: Arc::new(AtomicU32::new(100)),  // 100 = unity gain
             local_pan: Arc::new(AtomicI32::new(0)),       // 0 = centre
             recorder: RoomRecorder::new(),
+            alignment: Alignment::new(),
             own_id: Arc::new(RwLock::new(None)),
             seen_mappings: Arc::new(RwLock::new(Vec::new())),
             restun_asked: Arc::new(AtomicU32::new(0)),

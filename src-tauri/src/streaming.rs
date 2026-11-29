@@ -595,6 +595,45 @@ impl StreamingState {
             .collect()
     }
 
+    /// What each audio link says of how long a participant's sound takes to reach this app:
+    /// the round trip and the delay the play-out buffer holds
+    pub(crate) fn link_samples(&self) -> Vec<crate::signaling::alignment::LinkSample> {
+        self.link_reports()
+            .iter()
+            .map(|(peer, report)| crate::signaling::alignment::LinkSample {
+                peer: *peer,
+                round_trip_ms: report
+                    .stats
+                    .read()
+                    .ok()
+                    .and_then(|stats| stats.as_ref().and_then(|stats| stats.rtt_ms))
+                    .map(f64::from),
+                buffer_ms: f64::from(report.jitter_buffer_delay_us.load(Ordering::Relaxed))
+                    / 1000.0,
+            })
+            .collect()
+    }
+
+    /// Whether what is recorded and streamed has its voices lined up in time
+    pub(crate) fn set_alignment_on(&self, on: bool) {
+        self.shared.alignment.set_on(on);
+    }
+
+    /// Holds each voice of what is recorded and streamed back by what `plan` says. A participant
+    /// the plan does not name is held back by its headroom.
+    pub(crate) fn apply_alignment(
+        &self,
+        plan: &jamjam::audio::time_align::Plan,
+        peers: impl Iterator<Item = Uuid>,
+    ) {
+        self.shared.alignment.set_own_delay_ms(plan.own_voice_ms());
+        for peer in peers {
+            self.shared
+                .gain_of(peer)
+                .set_align_delay_ms(plan.voice_ms(&peer));
+        }
+    }
+
     /// Buffer underruns since streaming last started.
     pub(crate) fn underruns(&self) -> u64 {
         self.shared.underrun_count.load(Ordering::Relaxed)
