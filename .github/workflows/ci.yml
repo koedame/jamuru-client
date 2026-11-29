@@ -254,6 +254,64 @@ jobs:
         working-directory: src-tauri
         run: cargo test --all-targets --features e2e-control,debug-remote,update-drill
 
+  # The same tests on the other two desktop platforms. Code behind
+  # `cfg(target_os = ...)` (the macOS and Windows audio, menu and webview
+  # paths, and the tests that assert what is offered off Linux) is not even
+  # compiled on Ubuntu. The webview libraries ship with the runner images, so
+  # nothing is installed; the ASIO backend is not built here (no SDK is
+  # fetched), so the tests cover the default Windows audio path only.
+  test-app-desktop:
+    name: Test (app, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry
+          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-
+
+      - name: Cache cargo git
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/git
+          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-git-
+
+      - name: Cache cargo target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/target
+          key: cargo-target-app-test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run tests (src-tauri)
+        working-directory: src-tauri
+        run: |
+          mkdir -p ../ui/dist
+          cargo test --all-targets
+
+      - name: Run tests (src-tauri, debug features)
+        working-directory: src-tauri
+        run: cargo test --all-targets --features e2e-control,debug-remote,update-drill
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
