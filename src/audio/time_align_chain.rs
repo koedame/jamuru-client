@@ -45,7 +45,11 @@ fn player(mix: &PeerMix, n: u128, click: f32, arrives_ms: usize) -> Player {
     receive.follow_peer_channels(2);
     let gain = Arc::new(PeerGain::default());
     let voice = mix
-        .add(receive.clone(), gain.clone(), Arc::new(PeerMeter::default()))
+        .add(
+            receive.clone(),
+            gain.clone(),
+            Arc::new(PeerMeter::default()),
+        )
         .expect("a free place");
     Player {
         id: Uuid::from_u128(n),
@@ -142,7 +146,10 @@ fn run(line_up: bool, facts_of: &[VoiceFacts], total_ms: usize) -> Run {
         }
         let samples = source(&mut out);
         played.extend(out[..samples].iter().step_by(2));
-        for (consumer, into) in [(&mut c_consumer, &mut recorded), (&mut b_consumer, &mut recorded_dry)] {
+        for (consumer, into) in [
+            (&mut c_consumer, &mut recorded),
+            (&mut b_consumer, &mut recorded_dry),
+        ] {
             let queued = consumer.slots();
             let chunk = consumer.read_chunk(queued).expect("what the tap was given");
             let (first, second) = chunk.as_slices();
@@ -178,7 +185,11 @@ const TOLERANCE_SAMPLES: usize = 1;
 
 fn three_players() -> Vec<VoiceFacts> {
     // 10 + 20 + 12 = 42; 30 + 5 + 28 = 63; 4 + 6 + 10 = 20
-    vec![facts(10.0, 20.0, 12.0), facts(30.0, 5.0, 28.0), facts(4.0, 6.0, 10.0)]
+    vec![
+        facts(10.0, 20.0, 12.0),
+        facts(30.0, 5.0, 28.0),
+        facts(4.0, 6.0, 10.0),
+    ]
 }
 
 #[test]
@@ -189,7 +200,11 @@ fn when_three_players_whose_delays_differ_play_one_beat_the_recording_has_the_cl
 
     let apart = clicks(&as_played.recorded);
     assert_eq!(apart.len(), 3, "three clicks: {apart:?}");
-    assert_eq!(spread(&apart), (63 - 20) * FRAMES_PER_MS, "as they arrive: {apart:?}");
+    assert_eq!(
+        spread(&apart),
+        (63 - 20) * FRAMES_PER_MS,
+        "as they arrive: {apart:?}"
+    );
 
     let together = clicks(&lined_up.recorded);
     assert!(
@@ -198,7 +213,10 @@ fn when_three_players_whose_delays_differ_play_one_beat_the_recording_has_the_cl
         spread(&together)
     );
     let energy: f32 = lined_up.recorded.iter().map(|s| s.abs()).sum();
-    assert!((energy - 0.9).abs() < 1e-4, "nothing lost or added: {energy}");
+    assert!(
+        (energy - 0.9).abs() < 1e-4,
+        "nothing lost or added: {energy}"
+    );
 }
 
 #[test]

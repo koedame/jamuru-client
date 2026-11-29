@@ -1206,7 +1206,7 @@ pub async fn signaling_poll_events(
                     state.forget_recording_peers();
                     state.forget_peer_delays();
                     alignment::left_room(&state);
-    alignment::left_room(&state);
+                    alignment::left_room(&state);
                     // Before the loss: the window stops reading the batch there.
                     events.extend(help_events(lock_help(&state).reset()));
                     events.extend(buffer_asks::end_all(&state, &streaming));

@@ -155,7 +155,13 @@ impl PeerMix {
         frame_size: u32,
         underruns: Arc<AtomicU64>,
     ) -> Self {
-        Self::with_alignment(capacity, sample_rate, frame_size, underruns, Alignment::new())
+        Self::with_alignment(
+            capacity,
+            sample_rate,
+            frame_size,
+            underruns,
+            Alignment::new(),
+        )
     }
 
     /// Like [`PeerMix::new`], with the switch of the recording and streaming path that someone
@@ -311,7 +317,8 @@ impl PeerMix {
                 path.was_fed = true;
                 let wanted_us = voice.gain.align_delay_us.load(Ordering::Relaxed);
                 if path.set_us != Some(wanted_us) {
-                    path.delay.set_target_ms(sample_rate, wanted_us as f64 / 1000.0);
+                    path.delay
+                        .set_target_ms(sample_rate, wanted_us as f64 / 1000.0);
                     path.set_us = Some(wanted_us);
                 }
                 path.delay.process(theirs, &mut path.held_back[..samples]);

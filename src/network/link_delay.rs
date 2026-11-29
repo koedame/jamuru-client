@@ -309,7 +309,10 @@ mod tests {
         let (me, a) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let mut reported = Reported::new();
         let from_a_liar = LinkDelayNotice {
-            links: vec![LinkDelay { peer: me, ms: 1.0e9 }],
+            links: vec![LinkDelay {
+                peer: me,
+                ms: 1.0e9,
+            }],
         };
 
         reported.received(base, a, &from_a_liar);

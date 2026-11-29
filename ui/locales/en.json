@@ -213,7 +213,7 @@
     "on": "Line up the voices in the recording and the stream",
     "reference": "Line up to",
     "referenceSelf": "Me",
-    "referenceNobody": "No one (only hold back)",
+    "referenceNobody": "No one (nothing is held back)",
     "extra": "Hold back by",
     "ownDelay": "Your own voice is held back by {{value}}",
     "note": "What you hear does not change. Only the file and the stream get the voices lined up, so a beat played together falls in the same place."

@@ -360,14 +360,13 @@ pub fn plan(room: &Room) -> Plan {
         );
     }
 
-    let latest = arrivals
-        .values()
-        .flatten()
-        .copied()
-        .chain(own)
-        .fold(None, |latest: Option<f64>, arrival| {
-            Some(latest.map_or(arrival, |latest| latest.max(arrival)))
-        });
+    let latest =
+        arrivals.values().flatten().copied().chain(own).fold(
+            None,
+            |latest: Option<f64>, arrival| {
+                Some(latest.map_or(arrival, |latest| latest.max(arrival)))
+            },
+        );
     let Some(latest) = latest else {
         return Plan {
             extra_ms: extra,
@@ -415,7 +414,11 @@ mod tests {
         line.process(&input, &mut out);
 
         for frame in 0..64 {
-            let expected = if frame < 10 { 0.0 } else { (frame - 10 + 1) as f32 };
+            let expected = if frame < 10 {
+                0.0
+            } else {
+                (frame - 10 + 1) as f32
+            };
             assert_eq!(out[frame * 2], expected, "frame {frame}");
             assert_eq!(out[frame * 2 + 1], -expected, "frame {frame}");
         }
@@ -546,20 +549,27 @@ mod tests {
 
     #[test]
     fn when_nobody_is_the_reference_nobody_is_held_back() {
-        let plan = plan(&room(Reference::Nobody, 10.0, &[(id(1), voice(20.0, 20.0, 5.0))]));
+        let plan = plan(&room(
+            Reference::Nobody,
+            10.0,
+            &[(id(1), voice(20.0, 20.0, 5.0))],
+        ));
 
         assert_eq!(plan, Plan::none());
     }
 
     #[test]
-    fn when_this_app_is_the_reference_each_other_voice_arrives_after_a_round_trip_and_their_devices()
-    {
+    fn when_this_app_is_the_reference_each_other_voice_arrives_after_a_round_trip_and_their_devices(
+    ) {
         // Me → a 10, a → me 12, a's devices 20: a's answer to my beat reaches me at 42.
         // Me → b 30, b → me 28, b's devices 5: 63. My own: my devices 8.
         let plan = plan(&room(
             Reference::Myself,
             8.0,
-            &[(id(1), voice(12.0, 10.0, 20.0)), (id(2), voice(28.0, 30.0, 5.0))],
+            &[
+                (id(1), voice(12.0, 10.0, 20.0)),
+                (id(2), voice(28.0, 30.0, 5.0)),
+            ],
         ));
 
         assert_eq!(plan.latest_ms, Some(63.0));
@@ -591,7 +601,11 @@ mod tests {
     fn when_a_voice_is_not_measured_yet_it_is_left_out_and_held_back_by_the_headroom_only() {
         let mut facts = voice(20.0, 20.0, 5.0);
         facts.device_ms = None;
-        let mut asked = room(Reference::Myself, 8.0, &[(id(1), facts), (id(2), voice(10.0, 10.0, 5.0))]);
+        let mut asked = room(
+            Reference::Myself,
+            8.0,
+            &[(id(1), facts), (id(2), voice(10.0, 10.0, 5.0))],
+        );
         asked.extra_ms = 7.0;
 
         let plan = plan(&asked);
@@ -606,7 +620,10 @@ mod tests {
         let plan = plan(&room(
             Reference::Myself,
             8.0,
-            &[(id(1), voice(900.0, 900.0, 5.0)), (id(2), voice(10.0, 10.0, 5.0))],
+            &[
+                (id(1), voice(900.0, 900.0, 5.0)),
+                (id(2), voice(10.0, 10.0, 5.0)),
+            ],
         ));
 
         assert_eq!(plan.voices[&id(1)], None);
@@ -618,7 +635,11 @@ mod tests {
     fn when_a_voice_is_corrected_by_hand_it_is_held_back_as_if_it_arrived_that_much_later() {
         let mut late = voice(10.0, 10.0, 0.0);
         late.manual_ms = 30.0;
-        let plan = plan(&room(Reference::Myself, 0.0, &[(id(1), late), (id(2), voice(20.0, 20.0, 0.0))]));
+        let plan = plan(&room(
+            Reference::Myself,
+            0.0,
+            &[(id(1), late), (id(2), voice(20.0, 20.0, 0.0))],
+        ));
 
         // Arrivals: 1 → 20 + 30 = 50; 2 → 40; mine → 0
         assert_eq!(plan.voices[&id(1)], Some(0.0));

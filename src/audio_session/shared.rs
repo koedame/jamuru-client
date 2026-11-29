@@ -13,8 +13,8 @@ use std::sync::{Arc, RwLock};
 use uuid::Uuid;
 
 use crate::audio::{
-    DeviceProblem, FlightRecorder, PeerBufferControl, PeerGain, PeerMeter, PlayoutStats,
-    time_align::Alignment, RoomRecorder,
+    time_align::Alignment, DeviceProblem, FlightRecorder, PeerBufferControl, PeerGain, PeerMeter,
+    PlayoutStats, RoomRecorder,
 };
 use crate::network::{
     BandwidthStatus, ConnectionStats, LinkClaim, LinkFacts, LinkHealth, LinkIdentity,

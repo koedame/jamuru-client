@@ -99,11 +99,10 @@ impl Book {
             .retain(|peer, _| inputs.links.iter().any(|link| link.peer == *peer));
         for link in inputs.links {
             if let Some(rtt) = link.round_trip_ms {
-                self.estimators.entry(link.peer).or_default().push(
-                    inputs.now,
-                    rtt,
-                    link.buffer_ms,
-                );
+                self.estimators
+                    .entry(link.peer)
+                    .or_default()
+                    .push(inputs.now, rtt, link.buffer_ms);
             }
         }
         true
@@ -118,7 +117,7 @@ impl Book {
     }
 
     /// The notice for the room, when it is time to tell it and there is something to tell
-    fn to_tell(&mut self, now: Instant) -> Option<LinkDelayNotice> {
+    fn notice_due(&mut self, now: Instant) -> Option<LinkDelayNotice> {
         if self
             .told_at
             .is_some_and(|at| now.saturating_duration_since(at) < TELL_EVERY)
@@ -337,7 +336,7 @@ pub(super) async fn tick(
             peer_devices: &peer_devices,
             links: &links,
         });
-        let notice = if sampled { book.to_tell(now) } else { None };
+        let notice = if sampled { book.notice_due(now) } else { None };
         (sampled, notice)
     };
     if !sampled {
@@ -353,7 +352,10 @@ async fn send_notice(conn: &mut SignalingConnection, notice: LinkDelayNotice) {
     let body = match serde_json::to_value(PeerBody::LinkDelay(notice)) {
         Ok(serde_json::Value::Object(body)) => body,
         other => {
-            tracing::error!("A link delay notice did not encode as an object: {:?}", other);
+            tracing::error!(
+                "A link delay notice did not encode as an object: {:?}",
+                other
+            );
             return;
         }
     };
@@ -366,7 +368,10 @@ async fn send_notice(conn: &mut SignalingConnection, notice: LinkDelayNotice) {
         })
         .await;
     if let Err(e) = sent {
-        tracing::warn!("Could not tell the room how long its sound takes to arrive: {}", e);
+        tracing::warn!(
+            "Could not tell the room how long its sound takes to arrive: {}",
+            e
+        );
     }
 }
 
@@ -472,9 +477,7 @@ pub async fn alignment_set(
 
 /// How the voices are lined up now, and what that rests on.
 #[tauri::command]
-pub async fn alignment_status(
-    state: tauri::State<'_, SignalingState>,
-) -> Result<Status, String> {
+pub async fn alignment_status(state: tauri::State<'_, SignalingState>) -> Result<Status, String> {
     Ok(lock(&state).status())
 }
 
@@ -516,7 +519,7 @@ mod tests {
         let links = [link(1, 40.0, 5.0), link(2, 10.0, 5.0)];
         let now = steady(&mut book, Instant::now(), &links, 5);
 
-        let notice = book.to_tell(now).expect("it is time to tell");
+        let notice = book.notice_due(now).expect("it is time to tell");
 
         let told: HashMap<Uuid, f64> = notice.links.iter().map(|l| (l.peer, l.ms)).collect();
         assert_eq!(told[&id(1)], 25.0);
@@ -528,10 +531,10 @@ mod tests {
         let mut book = Book::default();
         let links = [link(1, 40.0, 5.0)];
         let now = steady(&mut book, Instant::now(), &links, 5);
-        assert!(book.to_tell(now).is_some());
+        assert!(book.notice_due(now).is_some());
 
-        assert!(book.to_tell(now + Duration::from_secs(1)).is_none());
-        assert!(book.to_tell(now + TELL_EVERY).is_some());
+        assert!(book.notice_due(now + Duration::from_secs(1)).is_none());
+        assert!(book.notice_due(now + TELL_EVERY).is_some());
     }
 
     #[test]
@@ -544,7 +547,7 @@ mod tests {
         }];
         let now = steady(&mut book, Instant::now(), &links, 5);
 
-        assert!(book.to_tell(now).is_none());
+        assert!(book.notice_due(now).is_none());
     }
 
     #[test]

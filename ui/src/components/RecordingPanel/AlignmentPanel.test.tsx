@@ -70,7 +70,7 @@ describe("the card that lines up the voices", () => {
       ["self", "Me"],
       ["peer:a", "Aki"],
       ["peer:b", "Ben"],
-      ["nobody", "No one (only hold back)"],
+      ["nobody", "No one (nothing is held back)"],
     ]);
   });
 
