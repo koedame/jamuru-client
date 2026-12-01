@@ -6,7 +6,9 @@
 //! - **What is sent** is defined by `schema.json`: seven events (`app_start`,
 //!   `audio_env`, `session_start`, `session_end`, `error`, `crash`, `hang`),
 //!   each a line of JSON with the same envelope. Totals only; no audio, no
-//!   chat, no room names or codes, no addresses, no paths, no error messages.
+//!   chat, no room names or codes, no paths, no error messages. The user's own
+//!   addresses (`local_ips`, `public_ip` of `session_end`) are sent; the
+//!   peer's never are.
 //! - **`hang` is different from the rest**: a watchdog notices a launch that
 //!   did not end cleanly *before* the user has said anything, and the record
 //!   is kept on disk regardless of the `usage_reporting` setting (`hang.rs`).
