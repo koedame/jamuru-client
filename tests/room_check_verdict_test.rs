@@ -135,9 +135,15 @@ fn a_runner_that_never_got_a_machine_does_not_hide_a_failure_between_the_runners
 #[test]
 fn a_runner_with_no_results_but_no_sign_that_github_withheld_its_machine_fails() {
     // The job list is empty (or could not be had), or the job started (it has steps): the missing runner is a failure.
-    assert_eq!(with_jobs(&[0, 1], "{}", 1.0), r#"{"rc": 1, "verdict": "FAIL"}"#);
+    assert_eq!(
+        with_jobs(&[0, 1], "{}", 1.0),
+        r#"{"rc": 1, "verdict": "FAIL"}"#
+    );
     let started = r#"{"jobs": [{"name": "Runner 2 (macos)", "conclusion": "cancelled", "runner_name": "GitHub Actions 3", "steps": [{}]}]}"#;
-    assert_eq!(with_jobs(&[0, 1], started, 1.0), r#"{"rc": 1, "verdict": "FAIL"}"#);
+    assert_eq!(
+        with_jobs(&[0, 1], started, 1.0),
+        r#"{"rc": 1, "verdict": "FAIL"}"#
+    );
 }
 
 #[test]
