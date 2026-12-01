@@ -119,11 +119,11 @@ function getPresetDisplayName(preset: RecommendedPreset, t: TFunction): string {
 function categoryLabel(category: string, t: TFunction): string {
   switch (category) {
     case "network":
-      return t("settings.diagnostics.network", "Network");
+      return t("settings.diagnostics.network");
     case "audio":
-      return t("settings.diagnostics.audio", "Audio");
+      return t("settings.diagnostics.audio");
     case "cpu":
-      return t("settings.diagnostics.cpu", "CPU");
+      return t("settings.diagnostics.cpu");
     default:
       return category;
   }
@@ -135,11 +135,11 @@ function deviceValueWithSource(
   source: DeviceSource,
   t: TFunction
 ): string {
-  if (!device) return t("settings.diagnostics.no", "None");
+  if (!device) return t("settings.diagnostics.no");
   const sourceLabel =
     source === "Configured"
-      ? t("settings.diagnostics.deviceSourceConfigured", "your setting")
-      : t("settings.diagnostics.deviceSourceOsDefault", "OS default");
+      ? t("settings.diagnostics.deviceSourceConfigured")
+      : t("settings.diagnostics.deviceSourceOsDefault");
   return `${device.name} (${sourceLabel})`;
 }
 
@@ -320,13 +320,10 @@ function LogFileSection({
   return (
     <div className="diagnostics-tab__log-file" data-testid="diagnostics-log-file">
       <span className="diagnostics-tab__problems-title">
-        {t("settings.diagnostics.logTitle", "Log file")}
+        {t("settings.diagnostics.logTitle")}
       </span>
       <p className="diagnostics-tab__description">
-        {t(
-          "settings.diagnostics.logDescription",
-          "If something does not work, attach jamuru.log from this folder when you report it."
-        )}
+        {t("settings.diagnostics.logDescription")}
       </p>
       <div>
         <button
@@ -335,7 +332,7 @@ function LogFileSection({
           type="button"
           data-testid="diagnostics-open-log-folder"
         >
-          {t("settings.diagnostics.openLogFolder", "Open log folder")}
+          {t("settings.diagnostics.openLogFolder")}
         </button>
       </div>
       {logFolder && <p className="diagnostics-tab__log-path">{logFolder}</p>}
@@ -374,7 +371,7 @@ function ReportProblemSection({
 
   const title = (
     <span className="diagnostics-tab__problems-title">
-      {t("settings.diagnostics.reportProblem.title", "Report a problem")}
+      {t("settings.diagnostics.reportProblem.title")}
     </span>
   );
 
@@ -383,10 +380,7 @@ function ReportProblemSection({
       <div className="diagnostics-tab__usage" data-testid="diagnostics-report-problem">
         {title}
         <p className="diagnostics-tab__description">
-          {t(
-            "settings.diagnostics.reportProblem.description",
-            "Send the current jamuru.log and a short comment about what is going wrong right now."
-          )}
+          {t("settings.diagnostics.reportProblem.description")}
         </p>
         <div>
           <button
@@ -395,7 +389,7 @@ function ReportProblemSection({
             type="button"
             data-testid="diagnostics-report-problem-start"
           >
-            {t("settings.diagnostics.reportProblem.start", "Report a problem")}
+            {t("settings.diagnostics.reportProblem.start")}
           </button>
         </div>
       </div>
@@ -407,7 +401,7 @@ function ReportProblemSection({
       <div className="diagnostics-tab__usage" data-testid="diagnostics-report-problem">
         {title}
         <p className="diagnostics-tab__description">
-          {t("settings.diagnostics.reportProblem.loading", "Loading...")}
+          {t("settings.diagnostics.reportProblem.loading")}
         </p>
       </div>
     );
@@ -418,7 +412,7 @@ function ReportProblemSection({
       <div className="diagnostics-tab__usage" data-testid="diagnostics-report-problem">
         {title}
         <p className="diagnostics-tab__description">
-          {t("settings.diagnostics.reportProblem.sent", "Sent. Thank you.")}
+          {t("settings.diagnostics.reportProblem.sent")}
         </p>
         <div>
           <button
@@ -427,7 +421,7 @@ function ReportProblemSection({
             type="button"
             data-testid="diagnostics-report-problem-close"
           >
-            {t("settings.diagnostics.reportProblem.sentClose", "Close")}
+            {t("settings.diagnostics.reportProblem.sentClose")}
           </button>
         </div>
       </div>
@@ -449,10 +443,7 @@ function ReportProblemSection({
         value={reportProblemComment}
         onChange={(e) => onReportProblemCommentChange?.(e.target.value)}
         maxLength={REPORT_PROBLEM_COMMENT_MAX}
-        placeholder={t(
-          "settings.diagnostics.reportProblem.commentPlaceholder",
-          "What happened? (optional)"
-        )}
+        placeholder={t("settings.diagnostics.reportProblem.commentPlaceholder")}
         disabled={sending}
         data-testid="diagnostics-report-problem-comment"
       />
@@ -465,10 +456,10 @@ function ReportProblemSection({
           data-testid="diagnostics-report-problem-send"
         >
           {sending
-            ? t("settings.diagnostics.reportProblem.sending", "Sending...")
+            ? t("settings.diagnostics.reportProblem.sending")
             : reportProblemState === "error"
-              ? t("settings.diagnostics.reportProblem.retry", "Try again")
-              : t("settings.diagnostics.reportProblem.send", "Send")}
+              ? t("settings.diagnostics.reportProblem.retry")
+              : t("settings.diagnostics.reportProblem.send")}
         </button>
         <button
           className="diagnostics-tab__rerun-btn"
@@ -477,7 +468,7 @@ function ReportProblemSection({
           disabled={sending}
           data-testid="diagnostics-report-problem-cancel"
         >
-          {t("settings.diagnostics.reportProblem.cancel", "Cancel")}
+          {t("settings.diagnostics.reportProblem.cancel")}
         </button>
       </div>
       {reportProblemError && (
@@ -534,12 +525,9 @@ export function DiagnosticsTab({
   if (state === "idle") {
     return (
       <div className="tab-content">
-        <h2 className="tab-content__title">{t("settings.diagnostics.title", "System Diagnostics")}</h2>
+        <h2 className="tab-content__title">{t("settings.diagnostics.title")}</h2>
         <p className="diagnostics-tab__description">
-          {t(
-            "settings.diagnostics.description",
-            "Diagnose network, audio, and CPU performance to recommend optimal settings."
-          )}
+          {t("settings.diagnostics.description")}
         </p>
         <button
           className="tab-content__primary-button"
@@ -547,7 +535,7 @@ export function DiagnosticsTab({
           type="button"
         >
           <PlayIcon />
-          {t("settings.diagnostics.run", "Run Diagnostics")}
+          {t("settings.diagnostics.run")}
         </button>
         {support}
       </div>
@@ -557,9 +545,9 @@ export function DiagnosticsTab({
   // Running state
   if (state === "running") {
     const steps = [
-      t("settings.diagnostics.stepNetwork", "Checking network connection"),
-      t("settings.diagnostics.stepAudio", "Checking audio devices"),
-      t("settings.diagnostics.stepCpu", "Testing CPU performance"),
+      t("settings.diagnostics.stepNetwork"),
+      t("settings.diagnostics.stepAudio"),
+      t("settings.diagnostics.stepCpu"),
     ];
 
     return (
@@ -568,9 +556,9 @@ export function DiagnosticsTab({
           <LoaderIcon size={48} className="diagnostics-tab__spin" />
         </div>
         <div className="diagnostics-tab__running-text">
-          <h2 className="tab-content__title">{t("settings.diagnostics.running", "Running diagnostics...")}</h2>
+          <h2 className="tab-content__title">{t("settings.diagnostics.running")}</h2>
           <p className="diagnostics-tab__description">
-            {t("settings.diagnostics.runningDesc", "Checking system status")}
+            {t("settings.diagnostics.runningDesc")}
           </p>
         </div>
 
@@ -604,7 +592,7 @@ export function DiagnosticsTab({
             onClick={onCancelDiagnostics}
             type="button"
           >
-            {t("settings.diagnostics.cancel", "Cancel")}
+            {t("settings.diagnostics.cancel")}
           </button>
         )}
       </div>
@@ -628,40 +616,40 @@ export function DiagnosticsTab({
             type="button"
           >
             <RefreshIcon />
-            {t("settings.diagnostics.rerun", "Run Again")}
+            {t("settings.diagnostics.rerun")}
           </button>
         </div>
 
         <Card
           icon={<WifiIcon />}
-          title={t("settings.diagnostics.network", "Network")}
+          title={t("settings.diagnostics.network")}
           grade={network.connection_stability}
         >
           <Row
-            label={t("settings.diagnostics.reachLabel", "Reachability")}
+            label={t("settings.diagnostics.reachLabel")}
             value={formatReach(network.peer_reach, t)}
             tone={reachTone(network.peer_reach)}
           />
           <Row
-            label={t("settings.diagnostics.publicIp", "Public IP")}
+            label={t("settings.diagnostics.publicIp")}
             value={network.ip_support.public_ipv4 || t("settings.diagnostics.notAvailable")}
           />
           <Row
-            label={t("settings.diagnostics.natType", "NAT")}
+            label={t("settings.diagnostics.natType")}
             value={formatNatType(network.nat_type, t)}
           />
           <Row
-            label={t("settings.diagnostics.ipv6", "IPv6")}
+            label={t("settings.diagnostics.ipv6")}
             value={formatIpv6(network.ipv6, t)}
             tone={network.ipv6 === "Usable" ? "good" : "default"}
           />
           <Row
-            label={t("settings.diagnostics.upnp", "UPnP")}
+            label={t("settings.diagnostics.upnp")}
             value={formatUpnp(network.upnp, t)}
             tone={network.upnp === "Answers" ? "good" : "default"}
           />
           <Row
-            label={t("settings.diagnostics.rtt", "RTT")}
+            label={t("settings.diagnostics.rtt")}
             value={
               network.stability_metrics.avg_rtt_ms !== null
                 ? `${Math.round(network.stability_metrics.avg_rtt_ms)} ms`
@@ -675,12 +663,12 @@ export function DiagnosticsTab({
             }
           />
           <Row
-            label={t("settings.diagnostics.jitter", "Jitter")}
+            label={t("settings.diagnostics.jitter")}
             value={network.jitter_ms !== null ? `${Math.round(network.jitter_ms)} ms` : t("settings.diagnostics.notAvailable")}
             tone={network.jitter_ms !== null && network.jitter_ms <= 10 ? "good" : "default"}
           />
           <Row
-            label={t("settings.diagnostics.packetLoss", "Packet Loss")}
+            label={t("settings.diagnostics.packetLoss")}
             value={`${(network.stability_metrics.packet_loss_rate * 100).toFixed(1)}%`}
             tone={network.stability_metrics.packet_loss_rate < 0.01 ? "good" : "default"}
           />
@@ -688,23 +676,23 @@ export function DiagnosticsTab({
 
         <Card
           icon={<HeadphonesIcon />}
-          title={t("settings.diagnostics.audio", "Audio")}
+          title={t("settings.diagnostics.audio")}
           grade={audio.overall_grade}
         >
           <Row
-            label={t("settings.diagnostics.inputDevice", "Input")}
+            label={t("settings.diagnostics.inputDevice")}
             value={deviceValueWithSource(audio.selected_input, audio.input_source, t)}
           />
           <Row
-            label={t("settings.diagnostics.outputDevice", "Output")}
+            label={t("settings.diagnostics.outputDevice")}
             value={deviceValueWithSource(audio.selected_output, audio.output_source, t)}
           />
           <Row
-            label={t("settings.diagnostics.supports48khz", "48 kHz")}
-            value={audio.selected_input?.supports_48khz ? t("settings.diagnostics.yes", "Yes") : t("settings.diagnostics.no", "No")}
+            label={t("settings.diagnostics.supports48khz")}
+            value={audio.selected_input?.supports_48khz ? t("settings.diagnostics.yes") : t("settings.diagnostics.no")}
           />
           <Row
-            label={t("settings.diagnostics.minBuffer", "Min Buffer (guide)")}
+            label={t("settings.diagnostics.minBuffer")}
             value={
               audio.low_latency_support.min_buffer_size !== null
                 ? t("settings.diagnostics.samples", { count: audio.low_latency_support.min_buffer_size })
@@ -712,7 +700,7 @@ export function DiagnosticsTab({
             }
           />
           <Row
-            label={t("settings.diagnostics.estimatedLatency", "Est. Latency")}
+            label={t("settings.diagnostics.estimatedLatency")}
             value={
               audio.low_latency_support.estimated_min_latency_ms !== null
                 ? `${audio.low_latency_support.estimated_min_latency_ms.toFixed(1)} ms`
@@ -721,38 +709,38 @@ export function DiagnosticsTab({
           />
         </Card>
 
-        <Card icon={<CpuIcon />} title={t("settings.diagnostics.cpu", "CPU")} grade={cpu.grade}>
+        <Card icon={<CpuIcon />} title={t("settings.diagnostics.cpu")} grade={cpu.grade}>
           <Row
-            label={t("settings.diagnostics.cores", "Cores")}
+            label={t("settings.diagnostics.cores")}
             value={String(cpu.system.cpu_cores)}
           />
           <Row
-            label={t("settings.diagnostics.realtime", "Realtime")}
-            value={cpu.realtime_capable ? t("settings.diagnostics.yes", "Yes") : t("settings.diagnostics.no", "No")}
+            label={t("settings.diagnostics.realtime")}
+            value={cpu.realtime_capable ? t("settings.diagnostics.yes") : t("settings.diagnostics.no")}
             tone={cpu.realtime_capable ? "good" : "warn"}
           />
           {(() => {
             const bench = cpu.benchmarks.find((b) => b.buffer_size === 64);
             return bench ? (
               <Row
-                label={t("settings.diagnostics.processingTime", "Processing")}
+                label={t("settings.diagnostics.processingTime")}
                 value={`${bench.processing_time_us} µs`}
               />
             ) : null;
           })()}
         </Card>
 
-        <Card icon={<PlayIcon />} title={t("settings.diagnostics.recommendation", "Recommendation")}>
+        <Card icon={<PlayIcon />} title={t("settings.diagnostics.recommendation")}>
           <Row
-            label={t("settings.diagnostics.recommendedPreset", "Preset")}
+            label={t("settings.diagnostics.recommendedPreset")}
             value={getPresetDisplayName(result.recommended_preset, t)}
           />
           <Row
-            label={t("settings.diagnostics.zeroLatency", "Zero Latency")}
+            label={t("settings.diagnostics.zeroLatency")}
             value={
               result.zero_latency_compatible
-                ? t("settings.diagnostics.compatible", "Compatible")
-                : t("settings.diagnostics.notCompatible", "Not Compatible")
+                ? t("settings.diagnostics.compatible")
+                : t("settings.diagnostics.notCompatible")
             }
             tone={result.zero_latency_compatible ? "good" : "warn"}
           />
@@ -762,7 +750,7 @@ export function DiagnosticsTab({
               onClick={() => onApplyPreset(result.recommended_preset)}
               type="button"
             >
-              {t("settings.diagnostics.applyPreset", "Apply Preset")}
+              {t("settings.diagnostics.applyPreset")}
             </button>
           )}
         </Card>
@@ -782,11 +770,11 @@ function ProblemsSection({ problems }: { problems: DiagnosticProblem[] }) {
   const severityLabel = (severity: string): string => {
     switch (severity) {
       case "Error":
-        return t("settings.diagnostics.severity.error", "Error");
+        return t("settings.diagnostics.severity.error");
       case "Warning":
-        return t("settings.diagnostics.severity.warning", "Warning");
+        return t("settings.diagnostics.severity.warning");
       default:
-        return t("settings.diagnostics.severity.info", "Info");
+        return t("settings.diagnostics.severity.info");
     }
   };
 
@@ -794,7 +782,7 @@ function ProblemsSection({ problems }: { problems: DiagnosticProblem[] }) {
     <div className="diagnostics-tab__problems">
       <div className="diagnostics-tab__problems-header">
         <span className="diagnostics-tab__problems-title">
-          {t("settings.diagnostics.problems", "Problems")}
+          {t("settings.diagnostics.problems")}
         </span>
         {problems.length > 0 && (
           <span className="diagnostics-tab__problems-count">{problems.length}</span>
@@ -803,7 +791,7 @@ function ProblemsSection({ problems }: { problems: DiagnosticProblem[] }) {
 
       {problems.length === 0 ? (
         <p className="diagnostics-tab__no-problems">
-          {t("settings.diagnostics.noProblems", "No problems detected")}
+          {t("settings.diagnostics.noProblems")}
         </p>
       ) : (
         <div className="diagnostics-tab__problems-list">

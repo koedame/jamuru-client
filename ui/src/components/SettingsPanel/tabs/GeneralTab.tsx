@@ -79,12 +79,12 @@ export function GeneralTab({
 
   return (
     <div className="tab-content">
-      <h2 className="tab-content__title">{t("settings.profile.title", "Profile")}</h2>
+      <h2 className="tab-content__title">{t("settings.profile.title")}</h2>
 
       <FormField
-        label={t("settings.profile.name", "Display Name")}
+        label={t("settings.profile.name")}
         htmlFor="display-name"
-        hint={t("settings.profile.nameHint", "This name is shown to other participants")}
+        hint={t("settings.profile.nameHint")}
         error={displayNameError}
       >
         <Input
@@ -108,12 +108,9 @@ export function GeneralTab({
             data-testid="general-ask-name-toggle"
           />
           <span>
-            {t("settings.profile.askOnEntry", "Confirm my name before entering a room")}
+            {t("settings.profile.askOnEntry")}
             <span className="tab-content__switch-hint">
-              {t(
-                "settings.profile.askOnEntryHint",
-                "Asks which name to use each time you create or join a room"
-              )}
+              {t("settings.profile.askOnEntryHint")}
             </span>
           </span>
         </label>
@@ -145,10 +142,10 @@ export function GeneralTab({
 
       <div className="tab-content__divider" />
 
-      <h2 className="tab-content__title">{t("settings.general.display", "Display")}</h2>
+      <h2 className="tab-content__title">{t("settings.general.display")}</h2>
 
       <FormField
-        label={t("settings.display.language", "Language")}
+        label={t("settings.display.language")}
         htmlFor="language-select"
       >
         <Select
@@ -161,7 +158,7 @@ export function GeneralTab({
 
       <div className="tab-content__divider" />
 
-      <h2 className="tab-content__title">{t("settings.general.connection", "Connection")}</h2>
+      <h2 className="tab-content__title">{t("settings.general.connection")}</h2>
 
       <FormField
         label={t("signaling.server.label")}
@@ -192,12 +189,9 @@ export function GeneralTab({
             data-testid="general-open-router-port-toggle"
           />
           <span>
-            {t("settings.general.openRouterPort", "Open a router port automatically")}
+            {t("settings.general.openRouterPort")}
             <span className="tab-content__switch-hint">
-              {t(
-                "settings.general.openRouterPortHint",
-                "While you are in a room, asks the router through UPnP to open one UDP port so others can reach you directly. It is closed when you leave or quit. Nothing happens if the router does not support UPnP or has it off. Applies the next time you enter a room"
-              )}
+              {t("settings.general.openRouterPortHint")}
             </span>
           </span>
         </label>
@@ -213,12 +207,9 @@ export function GeneralTab({
             data-testid="general-voice-priority-toggle"
           />
           <span>
-            {t("settings.general.voicePriority", "Send audio with priority")}
+            {t("settings.general.voicePriority")}
             <span className="tab-content__switch-hint">
-              {t(
-                "settings.general.voicePriorityHint",
-                "Marks audio packets so a Wi-Fi router sends them ahead of other traffic. On by default; turn it off if audio gets worse. Not available on macOS. Applies from the next session"
-              )}
+              {t("settings.general.voicePriorityHint")}
             </span>
           </span>
         </label>

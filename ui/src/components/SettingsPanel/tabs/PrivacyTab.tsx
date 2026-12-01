@@ -37,15 +37,15 @@ export interface PrivacyTabProps {
 function stageLabel(stage: HangStage, t: TFunction): string {
   switch (stage) {
     case "app_exit":
-      return t("settings.privacy.previousHang.stageAppExit", "closing");
+      return t("settings.privacy.previousHang.stageAppExit");
     case "restart":
-      return t("settings.privacy.previousHang.stageRestart", "restarting");
+      return t("settings.privacy.previousHang.stageRestart");
     case "update_apply":
-      return t("settings.privacy.previousHang.stageUpdateApply", "installing an update");
+      return t("settings.privacy.previousHang.stageUpdateApply");
     case "device_open":
-      return t("settings.privacy.previousHang.stageDeviceOpen", "opening an audio device");
+      return t("settings.privacy.previousHang.stageDeviceOpen");
     case "unknown":
-      return t("settings.privacy.previousHang.stageUnknown", "running");
+      return t("settings.privacy.previousHang.stageUnknown");
   }
 }
 
@@ -66,7 +66,7 @@ function PreviousHangSection({
     return (
       <div className="diagnostics-tab__usage" data-testid="privacy-previous-hang">
         <p className="diagnostics-tab__description">
-          {t("settings.privacy.previousHang.thanks", "Okay.")}
+          {t("settings.privacy.previousHang.thanks")}
         </p>
       </div>
     );
@@ -75,18 +75,16 @@ function PreviousHangSection({
   return (
     <div className="diagnostics-tab__usage" data-testid="privacy-previous-hang">
       <span className="diagnostics-tab__problems-title">
-        {t("settings.privacy.previousHang.title", "Last time")}
+        {t("settings.privacy.previousHang.title")}
       </span>
       <p className="diagnostics-tab__description">
         {previousHangAttachesLog
           ? t(
               "settings.privacy.previousHang.descriptionWithLog",
-              "jamuru did not close normally last time - it seems to have been stuck while {{stage}}. Send a small report, together with the current jamuru.log, so this can be found and fixed? The log can include the server address and your audio device names. The room ID and other participants' identifiers are cut down to their first characters, and their names are replaced by numbers.",
               { stage: stageLabel(previousHang.stage, t) }
             )
           : t(
               "settings.privacy.previousHang.description",
-              "jamuru did not close normally last time - it seems to have been stuck while {{stage}}. Send a small report (nothing about your audio, chat or rooms) so this can be found and fixed?",
               { stage: stageLabel(previousHang.stage, t) }
             )}
       </p>
@@ -97,7 +95,7 @@ function PreviousHangSection({
           type="button"
           data-testid="privacy-previous-hang-send"
         >
-          {t("settings.privacy.previousHang.send", "Send report")}
+          {t("settings.privacy.previousHang.send")}
         </button>
         <button
           className="diagnostics-tab__rerun-btn"
@@ -105,7 +103,7 @@ function PreviousHangSection({
           type="button"
           data-testid="privacy-previous-hang-dismiss"
         >
-          {t("settings.privacy.previousHang.dismiss", "Don't send")}
+          {t("settings.privacy.previousHang.dismiss")}
         </button>
       </div>
     </div>
@@ -135,7 +133,7 @@ function UsageReportingSection({
   return (
     <div className="diagnostics-tab__usage" data-testid="privacy-usage">
       <span className="diagnostics-tab__problems-title">
-        {t("settings.privacy.usageTitle", "Usage data")}
+        {t("settings.privacy.usageTitle")}
       </span>
       <label className="diagnostics-tab__switch">
         <input
@@ -146,37 +144,22 @@ function UsageReportingSection({
           data-testid="privacy-usage-toggle"
           data-checked={usageReporting}
         />
-        <span>{t("settings.privacy.usageToggle", "Send usage data")}</span>
+        <span>{t("settings.privacy.usageToggle")}</span>
       </label>
       <p className="diagnostics-tab__description">
-        {t(
-          "settings.privacy.usageDescription",
-          "Off by default. When you turn it on, jamuru sends how it runs on your machine to the jamuru server, so that problems on particular machines and connections can be found and fixed."
-        )}
+        {t("settings.privacy.usageDescription")}
       </p>
       <p className="diagnostics-tab__description">
-        {t(
-          "settings.privacy.usageSent",
-          "Sent: app version, OS, CPU and memory, audio device names, IDs and what they support, your settings (a custom server URL only as far as its host and port), totals for each session (length, latency, packet loss, what kind of route the audio took and how long it took to connect), your own IP addresses (on your networks and the public one), the kind of each error, and where a crash happened."
-        )}
+        {t("settings.privacy.usageSent")}
       </p>
       <p className="diagnostics-tab__description">
-        {t(
-          "settings.privacy.usageNotSent",
-          "Never sent: display name, room history, machine identifier, anything about the other people in the room (their IP addresses included), audio, chat."
-        )}
+        {t("settings.privacy.usageNotSent")}
       </p>
       <p className="diagnostics-tab__description">
-        {t(
-          "settings.privacy.usageDeviceNames",
-          "Device names are sent as your system reports them. If a name contains your own name, such as \"Taro's AirPods\", it is sent too. Check the exact text with \"Show what is sent\"."
-        )}
+        {t("settings.privacy.usageDeviceNames")}
       </p>
       <p className="diagnostics-tab__description">
-        {t(
-          "settings.privacy.usageIdNote",
-          "Turning it on creates a random install ID that ties your reports together. Turning it off discards the ID and anything not yet sent."
-        )}
+        {t("settings.privacy.usageIdNote")}
       </p>
       <div>
         <button
@@ -185,7 +168,7 @@ function UsageReportingSection({
           type="button"
           data-testid="privacy-usage-show"
         >
-          {t("settings.privacy.usageShow", "Show what is sent")}
+          {t("settings.privacy.usageShow")}
         </button>
       </div>
       {previewShown && (
@@ -193,11 +176,8 @@ function UsageReportingSection({
           {usagePreview.trim() === "" ? (
             <p className="diagnostics-tab__description">
               {usageReporting
-                ? t("settings.privacy.usagePreviewEmpty", "Nothing is waiting to be sent yet.")
-                : t(
-                    "settings.privacy.usagePreviewOff",
-                    "Off: nothing is collected or sent, and there is no install ID."
-                  )}
+                ? t("settings.privacy.usagePreviewEmpty")
+                : t("settings.privacy.usagePreviewOff")}
             </p>
           ) : (
             <pre className="diagnostics-tab__usage-lines">{usagePreview}</pre>

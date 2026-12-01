@@ -317,5 +317,14 @@ jobs:
           pattern: room-result-*
           path: results
 
+      # Hosted macOS machines are scarce: GitHub sometimes gives up on a job after waiting for one. The list of the run's
+      # jobs tells the verdict which runners never got a machine, so that it says "not measured" for them, not "failed".
+      - name: List the jobs of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" > jobs.json || echo '{}' > jobs.json
+
       - name: Verdict
-        run: python3 scripts/room-check.py summary --results results --total "${{ needs.plan.outputs.total }}" --min-heard "$MIN_HEARD"
+        run: >
+          python3 scripts/room-check.py summary --results results --total "${{ needs.plan.outputs.total }}"
+          --layout "${{ needs.plan.outputs.layout }}" --jobs jobs.json --min-heard "$MIN_HEARD"
