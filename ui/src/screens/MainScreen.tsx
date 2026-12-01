@@ -988,7 +988,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
           rawErrorMessage={failure ?? undefined}
           serverUrl={serverUrl}
           connected={connectionId !== null}
-          notConnectedReason={t("session.notConnected.reason", "Not connected to the server yet")}
+          notConnectedReason={t("session.notConnected.reason")}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onCodeChange={setInviteCode}
@@ -1001,17 +1001,17 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
           welcomeSubtitle={t("session.welcome.subtitle")}
           createRoomText={t("session.create.button")}
           orText={t("common.label.or")}
-          codeLabel={t("session.invite.joinByCode", "Invite Code")}
+          codeLabel={t("session.invite.joinByCode")}
           codePlaceholder={t("session.join.placeholder")}
           joinText={t("session.join.button")}
           connectingText={
             phase === "connecting_server"
-              ? t("signaling.connecting", "Connecting to server...")
+              ? t("signaling.connecting")
               : phase === "creating"
                 ? t("session.create.loading")
                 : t("session.join.loading")
           }
-          cancelText={t("common.button.cancel", "Cancel")}
+          cancelText={t("common.button.cancel")}
           testRoomCode={session?.test_room_invite_code ?? undefined}
           testRoomTitle={t("session.testRoom.title")}
           testRoomDescription={t("session.testRoom.description")}

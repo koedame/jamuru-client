@@ -2,17 +2,14 @@
  * SettingsPanel tabs: which item lives in which tab
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { SettingsPanel, type SettingsPanelProps } from './SettingsPanel';
+import i18n from '../../i18n';
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, defaultValue?: string | object) =>
-      typeof defaultValue === 'string' ? defaultValue : key,
-  }),
-}));
+// The real translations, so the tests read the same English as the screen.
+beforeAll(() => i18n.changeLanguage('en'));
 
 const noop = () => {};
 

@@ -115,8 +115,8 @@ export function useAudioSettingsTab(
     })),
     selectedBufferSize: String(audio?.buffer_size ?? ""),
     transmitChannelOptions: [
-      { value: "1", label: t("settings.devices.mono", "Mono") },
-      { value: "2", label: t("settings.devices.stereo", "Stereo") },
+      { value: "1", label: t("settings.devices.mono") },
+      { value: "2", label: t("settings.devices.stereo") },
     ],
     selectedTransmitChannels: String(audio?.transmit_channels ?? 2),
     wasapi: audio?.wasapi ?? null,

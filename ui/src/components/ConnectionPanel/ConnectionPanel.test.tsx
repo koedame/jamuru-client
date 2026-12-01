@@ -2,16 +2,14 @@
  * ConnectionPanel: the way into the connection and device check before joining
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { ConnectionPanel } from './ConnectionPanel';
+import i18n from '../../i18n';
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, defaultValue?: string) => defaultValue ?? key,
-  }),
-}));
+// The real translations, so the tests read the same English as the screen.
+beforeAll(() => i18n.changeLanguage('en'));
 
 describe('ConnectionPanel connection check link', () => {
   it('the person presses the link, the check is asked for', () => {
