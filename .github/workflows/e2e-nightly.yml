@@ -103,11 +103,16 @@ jobs:
 
       - name: Run loopback tests for preset
         working-directory: tests/e2e
+        # The tests read E2E_PRESET to pick the preset. The name filter must
+        # match real test names (`cargo test` passes when it matches none), and
+        # the log is checked so a drifted filter fails the job instead.
         run: |
+          set -o pipefail
           cargo test --features loopback -- \
             --test-threads=1 \
             --nocapture \
-            ${{ matrix.preset }}
+            loopback_tests 2>&1 | tee test.log
+          ./scripts/require-tests-ran.sh test.log 2
         env:
           RUST_LOG: info
           E2E_PRESET: ${{ matrix.preset }}
@@ -151,9 +156,11 @@ jobs:
       - name: Run two-node tests
         working-directory: tests/e2e
         run: |
+          set -o pipefail
           cargo test --features network-local two_node -- \
             --test-threads=1 \
-            --nocapture
+            --nocapture 2>&1 | tee test.log
+          ./scripts/require-tests-ran.sh test.log 1
         env:
           RUST_LOG: info
 
