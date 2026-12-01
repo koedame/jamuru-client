@@ -490,8 +490,25 @@ pub fn load_config_from(path: &Path) -> Result<AppConfig, ConfigError> {
         }
     };
 
-    let config: AppConfig = toml::from_str(&content)
-        .map_err(|e| ConfigError::Broken(format!("Failed to parse config file: {}", e)))?;
+    // Not `e` itself: its text quotes the offending line of the file, which can hold a secret
+    // (an old build's token), and this reason goes to the log and the terminal.
+    let config: AppConfig = toml::from_str(&content).map_err(|e| {
+        let line = e.span().map(|span| {
+            content[..span.start.min(content.len())]
+                .bytes()
+                .filter(|b| *b == b'\n')
+                .count()
+                + 1
+        });
+        ConfigError::Broken(match line {
+            Some(line) => format!(
+                "Failed to parse config file: {} (line {})",
+                e.message(),
+                line
+            ),
+            None => format!("Failed to parse config file: {}", e.message()),
+        })
+    })?;
 
     // `signaling_server_url` (a ws:// URL) became `server_url` (the server the app asks for its
     // signaling server). The value cannot carry over, as its meaning changed, so say that the
@@ -564,7 +581,9 @@ pub fn load_config_or_set_aside_from(path: &Path) -> Result<LoadedConfig, String
         }),
         Err(ConfigError::NoDirectory) => Err(ConfigError::NoDirectory.to_string()),
         Err(ConfigError::Broken(reason)) => {
-            let to = free_backup_path(path);
+            let to = reserve_backup_path(path).map_err(|e| {
+                format!("{reason}; and no name for the backup could be reserved: {e}")
+            })?;
             fs::rename(path, &to)
                 .map_err(|e| format!("{reason}; and it could not be moved aside to {to:?}: {e}"))?;
             let set_aside = SetAside {
@@ -581,22 +600,33 @@ pub fn load_config_or_set_aside_from(path: &Path) -> Result<LoadedConfig, String
     }
 }
 
-/// `config.toml.bak`, or the first of `config.toml.bak2`, `.bak3`, ... that
-/// does not exist, so an earlier backup is never replaced.
-fn free_backup_path(path: &Path) -> PathBuf {
+/// Reserves `config.toml.bak`, or the first of `config.toml.bak2`, `.bak3`, ... that does not
+/// exist, by creating it empty (`create_new` fails if it is there, so two processes setting a
+/// file aside at once cannot pick the same name); the rename then replaces the empty file.
+/// An earlier backup is never replaced.
+fn reserve_backup_path(path: &Path) -> std::io::Result<PathBuf> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "config.toml".to_string());
-    let beside = |suffix: String| path.with_file_name(format!("{name}{suffix}"));
-    let first = beside(".bak".to_string());
-    if !first.exists() {
-        return first;
+    for n in 1u32.. {
+        let suffix = if n == 1 {
+            ".bak".to_string()
+        } else {
+            format!(".bak{n}")
+        };
+        let candidate = path.with_file_name(format!("{name}{suffix}"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(_) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
     }
-    (2..)
-        .map(|n| beside(format!(".bak{n}")))
-        .find(|candidate| !candidate.exists())
-        .expect("an unbounded range has a free name")
+    unreachable!("an unbounded range has a free name")
 }
 
 /// Save configuration to the config file
@@ -1142,5 +1172,23 @@ mod tests {
         assert_eq!(loaded.config.peer_name, "Ann");
         assert_eq!(loaded.set_aside, None);
         assert!(path.exists());
+    }
+
+    #[test]
+    fn when_the_file_is_broken_the_reason_names_the_line_but_does_not_quote_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "peer_name = \"Ann\"\naccount_token = \"s3cret-value\" [\n",
+        )
+        .unwrap();
+
+        let Err(ConfigError::Broken(reason)) = load_config_from(&path) else {
+            panic!("expected a broken file");
+        };
+
+        assert!(reason.contains("line 2"), "{reason}");
+        assert!(!reason.contains("s3cret-value"), "{reason}");
     }
 }
