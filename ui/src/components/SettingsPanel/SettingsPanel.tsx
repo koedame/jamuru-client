@@ -290,11 +290,11 @@ export function SettingsPanel({
   }, [tabRequest]);
 
   const tabs: Tab[] = [
-    { id: "general", label: t("settings.tabs.general", "General"), icon: <SlidersIcon /> },
-    { id: "devices", label: t("settings.tabs.devices", "Audio"), icon: <MicIcon /> },
-    { id: "privacy", label: t("settings.tabs.privacy", "Privacy"), icon: <ShieldIcon /> },
-    { id: "diagnostics", label: t("settings.tabs.diagnostics", "Troubleshooting"), icon: <ActivityIcon /> },
-    ...(legal ? [{ id: "about", label: t("settings.tabs.about", "About"), icon: <InfoIcon /> }] : []),
+    { id: "general", label: t("settings.tabs.general"), icon: <SlidersIcon /> },
+    { id: "devices", label: t("settings.tabs.devices"), icon: <MicIcon /> },
+    { id: "privacy", label: t("settings.tabs.privacy"), icon: <ShieldIcon /> },
+    { id: "diagnostics", label: t("settings.tabs.diagnostics"), icon: <ActivityIcon /> },
+    ...(legal ? [{ id: "about", label: t("settings.tabs.about"), icon: <InfoIcon /> }] : []),
   ];
 
   const handleTabSelect = useCallback((id: string) => {
@@ -409,7 +409,7 @@ export function SettingsPanel({
   return (
     <div className="settings-panel" data-testid="settings-panel">
       <header className="settings-panel__header">
-        <span className="settings-panel__title">{title ?? t("settings.title", "Settings")}</span>
+        <span className="settings-panel__title">{title ?? t("settings.title")}</span>
       </header>
       <div className="settings-panel__body">
         <VerticalTabs
