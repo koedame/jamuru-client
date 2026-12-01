@@ -6,6 +6,7 @@
 import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { audioSettings } from "../components/SettingsPanel/audioSettingsFixture";
 import { withBackend } from "../stories/fakeBackend";
+import { snapshot } from "../stories/mainFixtures";
 import { SettingsScreen } from "./SettingsScreen";
 
 const meta = {
@@ -39,7 +40,7 @@ const backend = withBackend({
   config_get_peer_name: "Yuki",
   update_status: { current: "0.9.0", support: "install" },
   update_check: { kind: "up_to_date" },
-  window_is_in_session: false,
+  session_get: snapshot(),
   delay_measure_status: {
     session_running: false,
     running: false,

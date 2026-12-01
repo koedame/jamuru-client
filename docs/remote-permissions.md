@@ -128,9 +128,6 @@
 | `window_toggle_chat` | チャットウィンドウを開閉する |
 | `window_show_chat` | チャットウィンドウを出す |
 | `window_hide_chat` | チャットウィンドウを隠す |
-| `window_session_connected` | セッション中のウィンドウ構成に切り替える |
-| `window_session_disconnected` | セッション前のウィンドウ構成に戻す |
-| `window_is_in_session` | セッション中かを読む |
 | `window_focus` | ウィンドウを前面に出す |
 | `window_resize_main` | メインウィンドウの大きさを変える |
 | `log_frontend` | 画面のログを診断ログに書く |

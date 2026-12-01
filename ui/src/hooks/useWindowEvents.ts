@@ -1,69 +1,13 @@
 /**
  * Hook for listening to Tauri window events
  *
- * Provides unified access to session state change events from the Rust backend.
+ * Provides unified access to events from the Rust backend.
  */
 
-import { useEffect, useCallback, useState } from "react";
+import { useEffect, useCallback } from "react";
 import { listenEvent } from "../lib/backend";
 
 type UnlistenFn = () => void;
-
-/**
- * Session event types
- */
-export type SessionEvent =
-  | { type: "connected" }
-  | { type: "disconnected"; reason?: string };
-
-/**
- * Hook to listen for session state changes
- *
- * @param onConnect Callback when session connects
- * @param onDisconnect Callback when session disconnects
- * @returns Object with isInSession state
- *
- * @example
- * ```tsx
- * function MyComponent() {
- *   const { isInSession } = useSessionEvents(
- *     () => console.log("Connected!"),
- *     (reason) => console.log("Disconnected:", reason)
- *   );
- *
- *   return <div>{isInSession ? "In Session" : "Not Connected"}</div>;
- * }
- * ```
- */
-export function useSessionEvents(
-  onConnect?: () => void,
-  onDisconnect?: (reason?: string) => void
-) {
-  const [isInSession, setIsInSession] = useState(false);
-
-  useEffect(() => {
-    const unlistenFns: UnlistenFn[] = [];
-
-    // Listen for connection event
-    listenEvent<void>("session:connected", () => {
-      setIsInSession(true);
-      onConnect?.();
-    }).then((unlisten) => unlistenFns.push(unlisten));
-
-    // Listen for disconnection event
-    listenEvent<string>("session:disconnected", (reason) => {
-      setIsInSession(false);
-      onDisconnect?.(reason);
-    }).then((unlisten) => unlistenFns.push(unlisten));
-
-    // Cleanup listeners on unmount
-    return () => {
-      unlistenFns.forEach((unlisten) => unlisten());
-    };
-  }, [onConnect, onDisconnect]);
-
-  return { isInSession };
-}
 
 /**
  * Hook to listen for any window event

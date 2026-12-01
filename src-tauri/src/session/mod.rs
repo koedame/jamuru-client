@@ -75,6 +75,18 @@ impl Default for SessionState {
     }
 }
 
+/// Whether the snapshot is of a session in a room: the one thing an update,
+/// the menu and the windows ask of the session before they act.
+pub fn is_in_room(snapshot: &Snapshot) -> bool {
+    snapshot.phase == jamjam::network::room_session::Phase::Connected
+}
+
+/// Whether the app is in a room now.
+pub fn in_room<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<SessionState>()
+        .is_some_and(|state| is_in_room(&state.snapshot()))
+}
+
 /// The steps of the session, run against the app.
 fn driver<R: Runtime>(app: &AppHandle<R>) -> Driver<AppBackend<R>> {
     Driver::new(
@@ -911,6 +923,23 @@ mod tests {
 
     async fn session_connect_for_test(app: &tauri::App<MockRuntime>) -> Result<Snapshot, String> {
         driver(app.handle()).connect_afresh().await
+    }
+
+    #[tokio::test]
+    async fn the_app_is_in_a_room_makes_the_updater_see_a_session_and_leaving_ends_it() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = connected_to_the_server(&server, &dir).await;
+        assert!(!crate::updater::in_session_now(app.handle()));
+
+        driver(app.handle())
+            .join("ABC234XYZ".to_string())
+            .await
+            .unwrap();
+        assert!(crate::updater::in_session_now(app.handle()));
+
+        driver(app.handle()).leave().await.unwrap();
+        assert!(!crate::updater::in_session_now(app.handle()));
     }
 
     #[tokio::test]
