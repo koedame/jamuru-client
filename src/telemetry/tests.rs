@@ -1156,6 +1156,38 @@ fn when_no_session_is_open_ending_one_records_nothing() {
     assert_eq!(reporter.pending_count(), 0);
 }
 
+#[test]
+fn when_two_threads_end_the_same_session_it_is_closed_once() {
+    // The race is a narrow window, so repeat it until it would show up.
+    for _ in 0..300 {
+        let dir = tempfile::tempdir().unwrap();
+        let (reporter, _) = reporter(dir.path(), true);
+        reporter.begin_session(SessionMode::Create);
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let reporter = reporter.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    reporter.end_session(EndReason::Left);
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let ends = lines(&reporter.preview_ndjson())
+            .iter()
+            .filter(|line| line["event"] == "session_end")
+            .count();
+        assert_eq!(ends, 1, "session_end must be recorded exactly once");
+        assert_eq!(reporter.session_id(), None);
+    }
+}
+
 // -- crash --------------------------------------------------------------
 
 fn saved_crash(dir: &Path, launch_id: &str, file: &str) {
