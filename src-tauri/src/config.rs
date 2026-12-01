@@ -11,8 +11,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 pub use jamjam::config::{
-    config_path, load_config_or_set_aside, save_config_to, AppConfig,
-    AudioPreset,
+    config_path, load_config_or_set_aside, save_config_to, AppConfig, AudioPreset,
     DEFAULT_SAMPLE_RATE, DEFAULT_SERVER_URL, VALID_SAMPLE_RATES,
 };
 
@@ -26,7 +25,10 @@ pub fn saved_or_default() -> AppConfig {
     match load_config_or_set_aside() {
         Ok(loaded) => loaded.config,
         Err(e) => {
-            tracing::warn!("Could not read the saved settings, using the defaults: {}", e);
+            tracing::warn!(
+                "Could not read the saved settings, using the defaults: {}",
+                e
+            );
             AppConfig::default()
         }
     }
