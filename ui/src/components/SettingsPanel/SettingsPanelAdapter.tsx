@@ -312,7 +312,7 @@ export function SettingsPanelAdapter({
     diagnosticsCancelledRef.current = false;
     setDiagnosticsState("running");
     setDiagnosticsProgress(0);
-    setDiagnosticsProgressMessage(t("settings.diagnostics.stepNetwork", "Checking network connection"));
+    setDiagnosticsProgressMessage(t("settings.diagnostics.stepNetwork"));
     setDiagnosticsResult(undefined);
 
     try {
@@ -322,11 +322,11 @@ export function SettingsPanelAdapter({
           if (prev < 90) {
             const newProgress = prev + Math.random() * 15;
             if (newProgress < 33) {
-              setDiagnosticsProgressMessage(t("settings.diagnostics.stepNetwork", "Checking network connection"));
+              setDiagnosticsProgressMessage(t("settings.diagnostics.stepNetwork"));
             } else if (newProgress < 66) {
-              setDiagnosticsProgressMessage(t("settings.diagnostics.stepAudio", "Checking audio devices"));
+              setDiagnosticsProgressMessage(t("settings.diagnostics.stepAudio"));
             } else {
-              setDiagnosticsProgressMessage(t("settings.diagnostics.stepCpu", "Testing CPU performance"));
+              setDiagnosticsProgressMessage(t("settings.diagnostics.stepCpu"));
             }
             return Math.min(newProgress, 90);
           }
