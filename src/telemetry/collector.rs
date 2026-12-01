@@ -167,12 +167,7 @@ impl UsageReporter {
 
     /// `push` for a caller that already holds the state lock and has more to
     /// do under it.
-    fn push_locked(
-        &self,
-        state: &mut State,
-        body: EventBody,
-        from_launch: Option<(&str, &str)>,
-    ) {
+    fn push_locked(&self, state: &mut State, body: EventBody, from_launch: Option<(&str, &str)>) {
         if !self.is_enabled() {
             return;
         }

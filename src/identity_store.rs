@@ -62,7 +62,10 @@ pub fn load_or_create_at(path: &Path) -> Result<DeviceIdentity, String> {
         Ok(Some(identity)) => return Ok(identity),
         Ok(None) => {}
         Err(ReadError::Io(e)) => {
-            return Err(format!("Could not read the device identity {:?}: {}", path, e));
+            return Err(format!(
+                "Could not read the device identity {:?}: {}",
+                path, e
+            ));
         }
         Err(ReadError::Unusable(e)) => warn!(
             "Discarding unusable device identity at {:?} and generating a new one: {}",
@@ -90,8 +93,8 @@ fn read_identity(path: &Path) -> Result<Option<DeviceIdentity>, ReadError> {
         Err(e) => return Err(ReadError::Io(e.to_string())),
     };
     let unusable = ReadError::Unusable;
-    let stored: StoredIdentity = serde_json::from_str(&content)
-        .map_err(|e| unusable(format!("parse failed: {}", e)))?;
+    let stored: StoredIdentity =
+        serde_json::from_str(&content).map_err(|e| unusable(format!("parse failed: {}", e)))?;
 
     if stored.version != IDENTITY_VERSION {
         return Err(unusable(format!("unsupported version {}", stored.version)));
