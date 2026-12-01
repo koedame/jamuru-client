@@ -79,7 +79,9 @@ jobs:
       - name: Run E2E loopback tests
         working-directory: tests/e2e
         run: |
-          cargo test --features loopback -- --test-threads=1 --nocapture
+          set -o pipefail
+          cargo test --features loopback -- --test-threads=1 --nocapture 2>&1 | tee test.log
+          ./scripts/require-tests-ran.sh test.log 2
         env:
           RUST_LOG: info
           RUST_BACKTRACE: 1
