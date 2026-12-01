@@ -1268,14 +1268,12 @@ impl CliBackend {
         } else {
             println!("\nJoined room: {}", entered.room_id);
         }
-        if let Some(invite_code) = &entered.invite_code {
-            println!("Invite code:  {}", invite_code);
-            if entered.created {
-                println!(
-                    "Others join with:\n  jamuru join-room --server {} --room {}",
-                    self.server, invite_code
-                );
-            }
+        println!("Invite code:  {}", entered.invite_code);
+        if entered.created {
+            println!(
+                "Others join with:\n  jamuru join-room --server {} --room {}",
+                self.server, entered.invite_code
+            );
         }
         println!("Your peer ID: {}", entered.peer_id);
         if !entered.created {
@@ -1283,7 +1281,9 @@ impl CliBackend {
             for peer in &entered.peers {
                 println!(
                     "  - {} (id: {}, addr: {:?})",
-                    peer.name, peer.id, peer.public_addr
+                    peer.name,
+                    peer.id,
+                    peer.get_sorted_candidates().first()
                 );
             }
         }
@@ -1489,7 +1489,7 @@ impl Backend for CliBackend {
         _conn: u32,
         peer: Uuid,
         candidates: Vec<SocketAddr>,
-        link_key: Option<String>,
+        link_key: String,
         advertised_just_now: bool,
     ) -> Result<(), String> {
         let name = named(&self.names(), peer);
@@ -1588,8 +1588,6 @@ struct AudioSession {
     settings: AudioSettings,
     /// Our key in the room, which each peer's key exchange is checked against
     identity: LinkIdentity,
-    /// What the room is told of the audio socket
-    local_addr: SocketAddr,
     /// The candidates the room was told, with the addresses STUN saw the socket at since
     candidates: std::sync::Mutex<Vec<AddressCandidate>>,
     /// How many times the room was told an address it had not been told
@@ -1681,7 +1679,6 @@ impl AudioSession {
             thread,
             settings: settings.clone(),
             identity,
-            local_addr,
             candidates: std::sync::Mutex::new(candidates),
             told_again: std::sync::atomic::AtomicU32::new(0),
             port_mapping,
@@ -1712,7 +1709,6 @@ impl AudioSession {
         SignalingMessage::UpdatePeerInfo {
             candidates: told.clone(),
             public_addr: told.first().map(|c| c.address),
-            local_addr: Some(self.local_addr),
         }
     }
 
@@ -1730,7 +1726,7 @@ impl AudioSession {
         peer: Uuid,
         name: &str,
         candidates: Vec<SocketAddr>,
-        link_key: Option<String>,
+        link_key: String,
         advertised_just_now: bool,
     ) -> Result<()> {
         self.names.insert(peer, name.to_string());

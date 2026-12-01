@@ -382,7 +382,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
         conn: u32,
         peer: Uuid,
         candidates: Vec<std::net::SocketAddr>,
-        link_key: Option<String>,
+        link_key: String,
         mut advertised_just_now: bool,
     ) -> Result<(), String> {
         let app = &self.app;
@@ -516,8 +516,9 @@ mod tests {
 
     fn peer_json(id: u128, name: &str) -> String {
         format!(
-            r#"{{"id":"{}","name":"{name}","candidates":[],"public_addr":null,"local_addr":null,"joined_at":0,"features":["peer_message"]}}"#,
-            Uuid::from_u128(id)
+            r#"{{"id":"{}","name":"{name}","candidates":[],"joined_at":0,"features":["peer_message"],"link_key":"{}"}}"#,
+            Uuid::from_u128(id),
+            jamjam::network::LinkIdentity::generate().public_key()
         )
     }
 
@@ -1176,11 +1177,9 @@ mod tests {
             candidates: vec![jamjam::network::AddressCandidate::host(
                 addr.parse().unwrap(),
             )],
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: vec![],
-            link_key: None,
+            link_key: jamjam::network::LinkIdentity::generate().public_key(),
         };
         format!(
             r#"{{"type":"PeerUpdated","data":{{"peer":{}}}}}"#,

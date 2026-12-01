@@ -12,7 +12,6 @@ import { act, render, screen, waitFor, fireEvent, within } from '@testing-librar
 
 import i18n from '../i18n';
 import { MainScreen } from './MainScreen';
-import { PEER_APP_TOO_OLD } from '../lib/tauri';
 import type {
   AudioEncryption,
   AudioQuality,
@@ -477,60 +476,6 @@ describe('MainScreen の受信バッファ調整の知らせ', () => {
   });
 });
 
-describe('MainScreen の古い版の相手の表示', () => {
-  const tooOld = (peerId: string) => link(peerId, 'failed', undefined, PEER_APP_TOO_OLD);
-
-  it('相手のアプリが古くて鍵を渡さないとき、この相手とは繋げないと知らせること', async () => {
-    current = inRoom();
-    statusLinks = [tooOld('b')];
-
-    render(<MainScreen />);
-
-    expect(await screen.findByText(/Cannot connect to this peer/)).toBeInTheDocument();
-  });
-
-  it('知らせが出るとき、フッターの外の上中央の置き場に出て、フッターの接続表示を動かさないこと', async () => {
-    current = inRoom();
-    statusLinks = [tooOld('b')];
-
-    const { container } = render(<MainScreen />);
-
-    const toast = (await screen.findByText(/Cannot connect to this peer/)).closest('.toast');
-    expect(toast?.closest('.toast-stack')).not.toBeNull();
-    expect(container.querySelector('.main-footer')?.querySelector('.toast')).toBeNull();
-  });
-
-  it('相手のアプリが古いとき、やり直しは促さないこと', async () => {
-    current = inRoom();
-    statusLinks = [tooOld('b')];
-
-    render(<MainScreen />);
-
-    await screen.findByText(/Cannot connect to this peer/);
-    expect(screen.queryByText(/Reconnect/i)).not.toBeInTheDocument();
-  });
-
-  it('相手との音声が暗号化されているとき、古い版の知らせは出さないこと', async () => {
-    current = inRoom();
-    statusEncryption = 'encrypted';
-
-    render(<MainScreen />);
-
-    await waitFor(() => expect(callsTo('streaming_status').length).toBeGreaterThan(0));
-    expect(screen.queryByText(/older version/)).not.toBeInTheDocument();
-  });
-
-  it('鍵を合わせている最中のとき、古い版の知らせは出さないこと', async () => {
-    current = inRoom();
-    statusEncryption = 'negotiating';
-
-    render(<MainScreen />);
-
-    await waitFor(() => expect(callsTo('streaming_status').length).toBeGreaterThan(0));
-    expect(screen.queryByText(/older version/)).not.toBeInTheDocument();
-  });
-});
-
 describe('MainScreen の参加者ごとの接続の表示', () => {
   const row = (name: string) =>
     screen.getByText(name, { selector: '.participant__name' }).closest('li')!;
@@ -812,18 +757,6 @@ describe('MainScreen の参加者ごとの接続の表示', () => {
         .getAttribute('data-peak');
     await waitFor(() => expect(peak('c')).toBe('70'));
     expect(peak('b')).toBe('30');
-  });
-
-  it('3 人のルームで 1 人のアプリが古いとき、誰とは繋げないかを知らせること', async () => {
-    current = roomOfThree();
-    statusLinks = [
-      link('b', 'connected', { up: 4, down: 6 }),
-      link('c', 'failed', undefined, PEER_APP_TOO_OLD),
-    ];
-
-    render(<MainScreen />);
-
-    expect(await screen.findByText(/Cannot connect to Ben/)).toBeInTheDocument();
   });
 });
 
