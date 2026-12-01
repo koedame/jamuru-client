@@ -273,8 +273,8 @@ export function DevicesTab({
 
   const deviceOption = (d: DeviceInfo): SelectOption => {
     const marks = [
-      d.isDefault ? t("common.default", "Default") : null,
-      d.isBluetooth ? t("settings.devices.bluetoothMark", "Bluetooth") : null,
+      d.isDefault ? t("common.default") : null,
+      d.isBluetooth ? t("settings.devices.bluetoothMark") : null,
     ].filter(Boolean);
     return { value: d.id, label: marks.length > 0 ? `${d.name} (${marks.join(", ")})` : d.name };
   };
@@ -284,14 +284,11 @@ export function DevicesTab({
   // A Bluetooth device is warned about, never refused.
   const bluetoothWarning = (devices: DeviceInfo[], selectedId: string | null) =>
     devices.find((d) => d.id === selectedId)?.isBluetooth
-      ? t(
-          "settings.devices.bluetoothWarning",
-          "Bluetooth devices add delay of their own, and their sound quality drops while the microphone is in use. For the lowest latency and the best sound, use wired headphones or an audio interface."
-        )
+      ? t("settings.devices.bluetoothWarning")
       : undefined;
 
   // Add "None" option for R channel (makes it mono)
-  const noneOption: SelectOption = { value: "", label: t("common.none", "None") };
+  const noneOption: SelectOption = { value: "", label: t("common.none") };
   const inputRChannelOptions: SelectOption[] = [noneOption, ...inputChannelOptions];
   const outputRChannelOptions: SelectOption[] = [noneOption, ...outputChannelOptions];
 
@@ -310,10 +307,10 @@ export function DevicesTab({
 
   return (
     <div className="tab-content">
-      <h2 className="tab-content__title">{t("settings.devices.title", "Audio Devices")}</h2>
+      <h2 className="tab-content__title">{t("settings.devices.title")}</h2>
 
       <FormField
-        label={t("settings.devices.inputDevice", "Input Device")}
+        label={t("settings.devices.inputDevice")}
         htmlFor="input-device"
         warning={bluetoothWarning(inputDevices, selectedInputId)}
       >
@@ -324,12 +321,12 @@ export function DevicesTab({
           value={selectedInputId ?? ""}
           onChange={onInputDeviceChange}
           disabled={isLoading}
-          placeholder={t("settings.devices.selectDevice", "Select device")}
+          placeholder={t("settings.devices.selectDevice")}
         />
       </FormField>
 
       <FormField
-        label={t("settings.devices.outputDevice", "Output Device")}
+        label={t("settings.devices.outputDevice")}
         htmlFor="output-device"
         warning={bluetoothWarning(outputDevices, selectedOutputId)}
       >
@@ -340,20 +337,20 @@ export function DevicesTab({
           value={selectedOutputId ?? ""}
           onChange={onOutputDeviceChange}
           disabled={isLoading}
-          placeholder={t("settings.devices.selectDevice", "Select device")}
+          placeholder={t("settings.devices.selectDevice")}
         />
       </FormField>
 
       <FormField
-        label={t("settings.devices.inputChannels", "Input Channels")}
+        label={t("settings.devices.inputChannels")}
         htmlFor="input-channel-l"
       >
         <div className="channel-pair">
           <Select
             id="input-channel-l"
             variant="channel"
-            prefixLabel={t("settings.devices.channelL", "L/MONO")}
-            aria-label={`${t("settings.devices.inputChannels", "Input Channels")} ${t("settings.devices.channelL", "L/MONO")}`}
+            prefixLabel={t("settings.devices.channelL")}
+            aria-label={`${t("settings.devices.inputChannels")} ${t("settings.devices.channelL")}`}
             options={inputChannelOptions}
             value={selectedInputChannelL}
             onChange={onInputChannelLChange}
@@ -362,8 +359,8 @@ export function DevicesTab({
           <Select
             id="input-channel-r"
             variant="channel"
-            prefixLabel={t("settings.devices.channelR", "R")}
-            aria-label={`${t("settings.devices.inputChannels", "Input Channels")} ${t("settings.devices.channelR", "R")}`}
+            prefixLabel={t("settings.devices.channelR")}
+            aria-label={`${t("settings.devices.inputChannels")} ${t("settings.devices.channelR")}`}
             options={inputRChannelOptions}
             value={selectedInputChannelR ?? ""}
             onChange={onInputChannelRChange}
@@ -373,15 +370,15 @@ export function DevicesTab({
       </FormField>
 
       <FormField
-        label={t("settings.devices.outputChannels", "Output Channels")}
+        label={t("settings.devices.outputChannels")}
         htmlFor="output-channel-l"
       >
         <div className="channel-pair">
           <Select
             id="output-channel-l"
             variant="channel"
-            prefixLabel={t("settings.devices.channelL", "L/MONO")}
-            aria-label={`${t("settings.devices.outputChannels", "Output Channels")} ${t("settings.devices.channelL", "L/MONO")}`}
+            prefixLabel={t("settings.devices.channelL")}
+            aria-label={`${t("settings.devices.outputChannels")} ${t("settings.devices.channelL")}`}
             options={outputChannelOptions}
             value={selectedOutputChannelL}
             onChange={onOutputChannelLChange}
@@ -390,8 +387,8 @@ export function DevicesTab({
           <Select
             id="output-channel-r"
             variant="channel"
-            prefixLabel={t("settings.devices.channelR", "R")}
-            aria-label={`${t("settings.devices.outputChannels", "Output Channels")} ${t("settings.devices.channelR", "R")}`}
+            prefixLabel={t("settings.devices.channelR")}
+            aria-label={`${t("settings.devices.outputChannels")} ${t("settings.devices.channelR")}`}
             options={outputRChannelOptions}
             value={selectedOutputChannelR ?? ""}
             onChange={onOutputChannelRChange}
@@ -402,17 +399,17 @@ export function DevicesTab({
 
       <div className="tab-content__divider" />
 
-      <h2 className="tab-content__title">{t("settings.devices.audioSettings", "Audio Settings")}</h2>
+      <h2 className="tab-content__title">{t("settings.devices.audioSettings")}</h2>
 
       <FormField
-        label={t("settings.devices.transmitChannels", "Transmit Channels")}
-        description={t("settings.devices.transmitChannelsDesc", "Number of audio channels to transmit")}
+        label={t("settings.devices.transmitChannels")}
+        description={t("settings.devices.transmitChannelsDesc")}
         orientation="row"
       >
         <div
           className="segmented"
           role="group"
-          aria-label={t("settings.devices.transmitChannels", "Transmit Channels")}
+          aria-label={t("settings.devices.transmitChannels")}
         >
           {transmitChannelOptions.map((option) => {
             const active = selectedTransmitChannels === option.value;
@@ -433,8 +430,8 @@ export function DevicesTab({
       </FormField>
 
       <FormField
-        label={t("settings.devices.sampleRate", "Sample Rate")}
-        description={t("settings.devices.sampleRateDesc", "Higher gives better quality but uses more bandwidth")}
+        label={t("settings.devices.sampleRate")}
+        description={t("settings.devices.sampleRateDesc")}
         orientation="row"
         htmlFor="sample-rate"
       >
@@ -449,8 +446,8 @@ export function DevicesTab({
       </FormField>
 
       <FormField
-        label={t("settings.devices.buffer", "Buffer Size")}
-        description={t("settings.devices.bufferDesc", "Smaller = lower latency, higher CPU usage")}
+        label={t("settings.devices.buffer")}
+        description={t("settings.devices.bufferDesc")}
         orientation="row"
         htmlFor="buffer-size"
       >
@@ -468,15 +465,15 @@ export function DevicesTab({
 
       <div className="latency-card">
         <div className="latency-card__item">
-          <span className="latency-card__label">{t("settings.devices.latencyInput", "Input Latency")}</span>
+          <span className="latency-card__label">{t("settings.devices.latencyInput")}</span>
           <span className={`latency-card__value ${latencyTone(inputDisp)}`}>{inputDisp.toFixed(1)}ms</span>
         </div>
         <div className="latency-card__item">
-          <span className="latency-card__label">{t("settings.devices.latencyOutput", "Output Latency")}</span>
+          <span className="latency-card__label">{t("settings.devices.latencyOutput")}</span>
           <span className={`latency-card__value ${latencyTone(outputDisp)}`}>{outputDisp.toFixed(1)}ms</span>
         </div>
         <div className="latency-card__item">
-          <span className="latency-card__label">{t("settings.devices.latencyTotal", "Total Latency")}</span>
+          <span className="latency-card__label">{t("settings.devices.latencyTotal")}</span>
           <span className="latency-card__value latency-card__value--total">{totalDisp.toFixed(1)}ms</span>
         </div>
       </div>
@@ -492,7 +489,7 @@ export function DevicesTab({
         <>
           <div className="tab-content__divider" />
 
-          <h2 className="tab-content__title">{t("settings.devices.limiter.title", "Limiter")}</h2>
+          <h2 className="tab-content__title">{t("settings.devices.limiter.title")}</h2>
 
           <label className="tab-content__switch">
             <input
@@ -504,12 +501,9 @@ export function DevicesTab({
               data-testid="devices-input-limiter-toggle"
             />
             <span>
-              {t("settings.devices.limiter.input", "Input limiter")}
+              {t("settings.devices.limiter.input")}
               <span className="tab-content__switch-hint">
-                {t(
-                  "settings.devices.limiter.inputHint",
-                  "Keeps the sound you send from going over 0 dBFS. Adds no delay"
-                )}
+                {t("settings.devices.limiter.inputHint")}
               </span>
             </span>
           </label>
@@ -524,12 +518,9 @@ export function DevicesTab({
               data-testid="devices-output-limiter-toggle"
             />
             <span>
-              {t("settings.devices.limiter.output", "Output limiter")}
+              {t("settings.devices.limiter.output")}
               <span className="tab-content__switch-hint">
-                {t(
-                  "settings.devices.limiter.outputHint",
-                  "Keeps the sound you hear from going over 0 dBFS, even when everyone plays at once. Adds no delay"
-                )}
+                {t("settings.devices.limiter.outputHint")}
               </span>
             </span>
           </label>

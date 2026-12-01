@@ -2,17 +2,15 @@
  * DiagnosticsTab log file and report-a-problem sections
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { DiagnosticsTab } from './DiagnosticsTab';
 import type { CompleteDiagnosticsResult } from '../../../lib/tauri';
+import i18n from '../../../i18n';
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (_key: string, defaultValue?: string) => defaultValue ?? _key,
-  }),
-}));
+// The real translations, so the tests read the same English as the screen.
+beforeAll(() => i18n.changeLanguage('en'));
 
 describe('DiagnosticsTab log file section', () => {
   it('the user presses the button, the handler runs', () => {
@@ -224,7 +222,7 @@ describe('DiagnosticsTab connection summary', () => {
     (reach, key) => {
       render(<DiagnosticsTab state='complete' result={result(reach)} />);
 
-      expect(screen.getByText(key)).toBeInTheDocument();
+      expect(screen.getByText(i18n.t(key))).toBeInTheDocument();
     },
   );
 
@@ -232,10 +230,10 @@ describe('DiagnosticsTab connection summary', () => {
     render(<DiagnosticsTab state='complete' result={result('Narrow')} />);
 
     expect(
-      screen.getByText('settings.diagnostics.ipv6Status.noAddress'),
+      screen.getByText(i18n.t('settings.diagnostics.ipv6Status.noAddress')),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('settings.diagnostics.upnpStatus.off'),
+      screen.getByText(i18n.t('settings.diagnostics.upnpStatus.off')),
     ).toBeInTheDocument();
   });
 });

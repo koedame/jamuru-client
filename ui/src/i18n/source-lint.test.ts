@@ -9,8 +9,10 @@
  *    `title`, `placeholder` or `alt`). English is the fallback language, so
  *    it looks right in English and stays English when the UI is Japanese.
  *  - A `t("some.key")` whose key is missing from a bundle. i18next then falls
- *    back to English (or, with a default value, to that default), so the
- *    screen silently shows the wrong language.
+ *    back to English, so the screen silently shows the wrong language.
+ *  - A `t("some.key", "default text")` (or `{ defaultValue }`). The English
+ *    text would then live in two places, the component and `en.json`, and
+ *    drift apart. `en.json` is the one place for it.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -217,6 +219,48 @@ function extractTranslationKeys(source: string): string[] {
   return keys;
 }
 
+/**
+ * Where a `t(...)` call carries its own English text: a string (or template)
+ * as the second argument, or a `defaultValue` in the options. `t("key", {...})`
+ * with only interpolation values is fine.
+ */
+function findTranslationDefaults(source: string): { line: number; text: string }[] {
+  const sourceFile = ts.createSourceFile(
+    'component.tsx',
+    source,
+    ts.ScriptTarget.ES2020,
+    true,
+    ts.ScriptKind.TSX
+  );
+  const found: { line: number; text: string }[] = [];
+  const report = (node: ts.Node, text: string) => {
+    const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+    found.push({ line, text });
+  };
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 't' &&
+      node.arguments.length >= 2
+    ) {
+      const second = node.arguments[1];
+      if (ts.isStringLiteralLike(second) || ts.isTemplateExpression(second)) {
+        report(second, second.getText(sourceFile));
+      } else if (ts.isObjectLiteralExpression(second)) {
+        for (const prop of second.properties) {
+          if (prop.name && prop.name.getText(sourceFile) === 'defaultValue') {
+            report(prop, prop.getText(sourceFile));
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return found;
+}
+
 describe('i18n source lint', () => {
   // Given a component under ui/src
   // When its source is read
@@ -267,6 +311,19 @@ describe('i18n source lint', () => {
     expect(missing).toEqual([]);
   });
 
+  // Given a component calls t("some.key")
+  // When the call carries its own English text as a default value
+  // Then this fails, so the English text has one home, en.json
+  it('has no default values in t() calls', () => {
+    const found: string[] = [];
+    for (const [file, source] of runtimeSources) {
+      for (const { line, text } of findTranslationDefaults(source)) {
+        found.push(`${file}:${line}: ${text}`);
+      }
+    }
+    expect(found).toEqual([]);
+  });
+
   // Given a key exists in one bundle
   // When the other bundle lacks it
   // Then this fails, since that language would show English for the key
@@ -292,6 +349,25 @@ describe('i18n source lint', () => {
     it('skips dynamic keys', () => {
       expect(extractTranslationKeys('t(`chat.emoji.${category}`)')).toEqual([]);
       expect(extractTranslationKeys('t(key)')).toEqual([]);
+    });
+  });
+
+  describe('findTranslationDefaults', () => {
+    const texts = (source: string) => findTranslationDefaults(source).map((f) => f.text);
+
+    it('finds a string default, also when options follow it', () => {
+      expect(texts('t("a.b", "Close")')).toEqual(['"Close"']);
+      expect(texts('t("a.b", "Hi {{n}}", { n: 1 })')).toEqual(['"Hi {{n}}"']);
+    });
+
+    it('finds a defaultValue in the options', () => {
+      expect(texts('t("a.b", { n: 1, defaultValue: `in ${x}` })')).toEqual([
+        'defaultValue: `in ${x}`',
+      ]);
+    });
+
+    it('ignores a key alone and interpolation options', () => {
+      expect(texts('t("a.b") + t("a.c", { n: 1 }) + t("a.d", opts)')).toEqual([]);
     });
   });
 

@@ -123,14 +123,13 @@ export function ConnectionIndicator({
     deviceLatencyText = t('status.deviceLatency', {
       input: Math.round(inputLatencyMs),
       output: Math.round(outputLatencyMs),
-      defaultValue: `in ${Math.round(inputLatencyMs)}ms / out ${Math.round(outputLatencyMs)}ms`,
     });
   }
 
   // Build aria-label for screen readers
   const ariaLabelParts = [statusText];
   if (quality) {
-    ariaLabelParts.push(t(`quality.${quality}`, { defaultValue: quality }));
+    ariaLabelParts.push(t(`quality.${quality}`));
   }
   if (latencyText) {
     ariaLabelParts.push(latencyText);
