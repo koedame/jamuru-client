@@ -73,6 +73,12 @@ pub struct Method {
     pub name: &'static str,
     pub access: Access,
     pub kind: Kind,
+    /// Whether it starts talking to the network on its own (opens a
+    /// connection or sends a request), as opposed to using one a gated command
+    /// opened. The app does not talk to the network before the user has agreed
+    /// to the terms of use, so every such command must refuse until then (see
+    /// `a_command_that_starts_talking_to_the_network_refuses_before_the_terms`).
+    pub network: bool,
     /// What it does, in the words of the public document.
     pub summary: &'static str,
 }
@@ -87,16 +93,28 @@ macro_rules! last_ident {
     };
 }
 
+/// Reads the optional `network` mark of a row: `[Access::ALL, network]`.
+macro_rules! network_mark {
+    () => {
+        false
+    };
+    (network) => {
+        true
+    };
+}
+
 /// Declares the app's commands: builds [`APP_METHODS`] and [`invoke_handler`]
-/// from one list, so the two cannot disagree.
+/// from one list, so the two cannot disagree. A row marked `network` starts
+/// talking to the network on its own.
 macro_rules! app_commands {
-    ($( [$access:expr] $summary:literal $($seg:ident)::+ ; )*) => {
+    ($( [$access:expr $(, $network:ident)?] $summary:literal $($seg:ident)::+ ; )*) => {
         /// The app's Tauri commands with who may call them.
         pub const APP_METHODS: &[Method] = &[
             $( Method {
                 name: last_ident!($($seg)::+),
                 access: $access,
                 kind: Kind::App,
+                network: network_mark!($($network)?),
                 summary: $summary,
             } ),*
         ];
@@ -115,11 +133,11 @@ app_commands! {
     // is open to a helper - the room is theirs to see - but
     // they may not move or speak for the person.
     [Access::ALL] "接続・入室の状態を読む" crate::session::session_get;
-    [Access::NO_HELP] "サーバーへの接続を最初からやり直す" crate::session::session_connect;
-    [Access::NO_HELP] "ルームを作って入る" crate::session::session_create;
-    [Access::NO_HELP] "ルームに参加する" crate::session::session_join;
-    [Access::NO_HELP] "ルームから退室する" crate::session::session_leave;
-    [Access::NO_HELP] "切れたシグナリングを繋ぎ直して、ルームに入り直す" crate::session::session_reconnect;
+    [Access::NO_HELP, network] "サーバーへの接続を最初からやり直す" crate::session::session_connect;
+    [Access::NO_HELP, network] "ルームを作って入る" crate::session::session_create;
+    [Access::NO_HELP, network] "ルームに参加する" crate::session::session_join;
+    [Access::NO_HELP, network] "ルームから退室する" crate::session::session_leave;
+    [Access::NO_HELP, network] "切れたシグナリングを繋ぎ直して、ルームに入り直す" crate::session::session_reconnect;
 
     [Access::NO_HELP] "チャットを送る" crate::signaling::signaling_send_chat;
     [Access::ALL] "チャットの履歴を読む" crate::signaling::signaling_get_chat_messages;
@@ -229,12 +247,12 @@ app_commands! {
     [Access::SCREEN_ONLY] "利用規約に同意する" crate::terms::terms_accept;
     [Access::NO_HELP] "プライバシーの説明・お知らせのページをブラウザで開く" crate::terms::terms_open_page;
 
-    [Access::ALL] "診断を全部走らせる" crate::diagnostics::diagnostics_run_complete;
-    [Access::ALL] "ネットワークの診断を走らせる" crate::diagnostics::diagnostics_run_network;
+    [Access::ALL, network] "診断を全部走らせる" crate::diagnostics::diagnostics_run_complete;
+    [Access::ALL, network] "ネットワークの診断を走らせる" crate::diagnostics::diagnostics_run_network;
     [Access::ALL] "音声の診断を走らせる" crate::diagnostics::diagnostics_run_audio;
     [Access::ALL] "CPU の診断を走らせる" crate::diagnostics::diagnostics_run_cpu;
-    [Access::ALL] "診断からおすすめのプリセットを読む" crate::diagnostics::diagnostics_get_recommended_preset;
-    [Access::ALL] "ゼロレイテンシーモードが使えるかを調べる" crate::diagnostics::diagnostics_check_zero_latency;
+    [Access::ALL, network] "診断からおすすめのプリセットを読む" crate::diagnostics::diagnostics_get_recommended_preset;
+    [Access::ALL, network] "ゼロレイテンシーモードが使えるかを調べる" crate::diagnostics::diagnostics_check_zero_latency;
 
     // Only a version number, and only for the person's own screen: a helper's
     // screen is the helped app's, and a newer release is not theirs to act on.
@@ -242,8 +260,8 @@ app_commands! {
     // Looking is the person's own, like the notice above. Installing is too,
     // and only from the app's own screen: it restarts the app.
     [Access::NO_HELP] "実行中の版と、このビルドで更新について何ができるかを読む" crate::updater::update_status;
-    [Access::NO_HELP] "新しい版が出ているかを、いま確かめる" crate::updater::update_check;
-    [Access::SCREEN_ONLY] "新しい版を入れて再起動する（セッション中は断る）" crate::updater::update_install;
+    [Access::NO_HELP, network] "新しい版が出ているかを、いま確かめる" crate::updater::update_check;
+    [Access::SCREEN_ONLY, network] "新しい版を入れて再起動する（セッション中は断る）" crate::updater::update_install;
     // Before the app opens there is only the app's own screen. The
     // main screen saying it is up is what keeps a version just installed, so
     // nothing else may say it.
@@ -269,11 +287,11 @@ app_commands! {
     [Access::ALL] "前回終了できなかった記録が残っているかを読む" crate::usage::usage_previous_hang;
     [Access::ALL] "その記録を送るとき診断ログも添えるかを読む" crate::usage::usage_previous_hang_attaches_log;
     // Consent to send this one report is the person's own, like the toggle.
-    [Access::NO_HELP] "前回終了できなかった記録を送る・捨てる" crate::usage::usage_send_previous_hang;
+    [Access::NO_HELP, network] "前回終了できなかった記録を送る・捨てる" crate::usage::usage_send_previous_hang;
     // The log can carry a room ID and other participants' identifiers,
     // which a helper may not read (see the fixed "できない操作" text below).
     [Access::NO_HELP] "問題の報告として送る診断ログの見本を読む" crate::report_problem::report_problem_preview;
-    [Access::NO_HELP] "問題を報告する（診断ログとコメントを送る）" crate::report_problem::report_problem_send;
+    [Access::NO_HELP, network] "問題を報告する（診断ログとコメントを送る）" crate::report_problem::report_problem_send;
 
     // The screen's own answer to a call a portal started (see `webview`).
     [Access::SCREEN_ONLY] "遠隔の呼び出しの結果を返す" crate::rpc::rpc_settle;
@@ -399,6 +417,95 @@ mod tests {
             }
         }
         std::fs::write(out, table).unwrap();
+    }
+
+    /// Every `.rs` file under `dir`, with its text.
+    fn sources_under(dir: &std::path::Path, found: &mut Vec<(std::path::PathBuf, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources_under(&path, found);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                found.push((path, text));
+            }
+        }
+    }
+
+    /// The text of the top-level function `name` (from its `fn` to the closing
+    /// brace in the first column), looked up in every source file.
+    fn body_of(name: &str) -> String {
+        let mut files = Vec::new();
+        sources_under(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut found = Vec::new();
+        for (_, text) in &files {
+            for opener in [format!("fn {name}("), format!("fn {name}<")] {
+                for (at, _) in text.match_indices(&opener) {
+                    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+                    let before = &text[line_start..at];
+                    // A top-level item: nothing but `pub`, `pub(crate)` and `async` before `fn`.
+                    if before.starts_with(' ') || before.starts_with('\t') {
+                        continue;
+                    }
+                    let end = text[at..].find("\n}\n").map_or(text.len(), |i| at + i);
+                    found.push(text[at..end].to_string());
+                }
+            }
+        }
+        assert_eq!(
+            found.len(),
+            1,
+            "the function `{name}` named by the table was found {} times in src/",
+            found.len()
+        );
+        found.remove(0)
+    }
+
+    /// The functions a network command may call to get through the gate; each
+    /// one is itself checked to call `require_accepted`.
+    const GATE_HELPERS: [&str; 5] = [
+        "connect_on_request",
+        "leave_on_request",
+        "signaling_client",
+        "send_previous_hang",
+        "send_log_report",
+    ];
+
+    #[test]
+    fn a_command_that_starts_talking_to_the_network_refuses_before_the_terms() {
+        let marked: Vec<&Method> = all_methods().filter(|m| m.network).collect();
+        assert!(
+            marked.len() >= 12,
+            "the table marks only {} commands as talking to the network",
+            marked.len()
+        );
+        for method in marked {
+            let function = method.name.rsplit('.').next().unwrap();
+            let body = body_of(function);
+            let gated = body.contains("require_accepted(")
+                || GATE_HELPERS
+                    .iter()
+                    .any(|helper| body.contains(&format!("{helper}(")));
+            assert!(
+                gated,
+                "`{}` is marked as talking to the network but does not pass the terms-of-use gate \
+                 (`terms::require_accepted`) at its start",
+                method.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_gate_helper_calls_require_accepted() {
+        for helper in GATE_HELPERS {
+            assert!(
+                body_of(helper).contains("require_accepted("),
+                "`{helper}` is a gate helper but does not call `terms::require_accepted`"
+            );
+        }
     }
 
     #[test]
