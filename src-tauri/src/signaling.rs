@@ -491,10 +491,7 @@ async fn enter_room<R: Runtime>(
         })?;
 
     let peer_id = entered.peer_id.to_string();
-    crate::logging::register_room(
-        &entered.room_id,
-        entered.invite_code.as_ref().map(|c| c.as_str()),
-    );
+    crate::logging::register_room(&entered.room_id, entered.invite_code.as_str());
     crate::logging::register_participant_name(&peer_name);
     for peer in &entered.peers {
         crate::logging::register_participant_name(&peer.name);
@@ -570,11 +567,6 @@ pub async fn signaling_publish_local_candidates(
     conn.send(SignalingMessage::UpdatePeerInfo {
         candidates: candidates.clone(),
         public_addr: candidates.first().map(|c| c.address),
-        local_addr: Some(
-            format!("0.0.0.0:{}", local_port)
-                .parse()
-                .map_err(|e| format!("Invalid local port {}: {}", local_port, e))?,
-        ),
     })
     .await
     .map_err(|e| e.to_string())?;

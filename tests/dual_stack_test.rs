@@ -201,43 +201,17 @@ async fn test_connect_with_candidates_selects_working() {
     assert!(conn1.is_connected());
 }
 
-/// Test: PeerInfo backward compatibility - old format without candidates
-#[test]
-fn test_peer_info_backward_compat_no_candidates() {
-    // Simulate old PeerInfo JSON without candidates field
-    let json = r#"{
-        "id": "550e8400-e29b-41d4-a716-446655440000",
-        "name": "LegacyPeer",
-        "public_addr": "192.168.1.100:5000",
-        "local_addr": "192.168.1.100:5000"
-    }"#;
-
-    let peer: PeerInfo = serde_json::from_str(json).expect("Should parse legacy format");
-
-    assert_eq!(peer.name, "LegacyPeer");
-    assert!(
-        peer.candidates.is_empty(),
-        "Candidates should default to empty"
-    );
-    assert!(
-        peer.public_addr.is_some(),
-        "Legacy public_addr should be present"
-    );
-}
-
 /// Test: PeerInfo with candidates serialization roundtrip
 #[test]
 fn test_peer_info_with_candidates_roundtrip() {
     let original = PeerInfo {
-        link_key: None,
+        link_key: "key".to_string(),
         id: Uuid::new_v4(),
         name: "NewPeer".to_string(),
         candidates: vec![
             AddressCandidate::host("192.168.1.100:5000".parse().unwrap()),
             AddressCandidate::server_reflexive("203.0.113.50:5000".parse().unwrap()),
         ],
-        public_addr: Some("203.0.113.50:5000".parse().unwrap()),
-        local_addr: Some("192.168.1.100:5000".parse().unwrap()),
         joined_at: 0,
         features: vec!["peer_message".to_string()],
     };
