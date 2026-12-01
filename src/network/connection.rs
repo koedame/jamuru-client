@@ -870,7 +870,7 @@ impl RttMeasurement {
         LatencyPing {
             sent_time_us: self.now_us(),
             ping_sequence: seq,
-            sent_wall_us: Some(now_unix_us()),
+            sent_wall_us: now_unix_us(),
         }
     }
 
@@ -900,9 +900,7 @@ impl RttMeasurement {
             };
             self.rtt_ms = Some(smoothed);
 
-            if let Some(wall) = pong.wall {
-                self.note_one_way(&wall, received_wall_us);
-            }
+            self.note_one_way(&pong.wall, received_wall_us);
 
             // Calculate jitter (RTT variation)
             let beta = 0.25;
@@ -2534,11 +2532,11 @@ impl Connection {
                             let pong = LatencyPong {
                                 original_sent_time_us: ping.sent_time_us,
                                 ping_sequence: ping.ping_sequence,
-                                wall: ping.sent_wall_us.map(|original_sent_wall_us| PongWall {
-                                    original_sent_wall_us,
+                                wall: PongWall {
+                                    original_sent_wall_us: ping.sent_wall_us,
                                     ping_received_wall_us,
                                     sent_wall_us: now_unix_us(),
-                                }),
+                                },
                             };
                             let pong_packet = Packet::latency_pong(
                                 sequence.fetch_add(1, Ordering::Relaxed),
@@ -4727,9 +4725,9 @@ mod tests {
         .expect("the id is said with the next keep-alive");
         let claim = b.peer_claim().unwrap();
         assert_eq!(claim.id(), ben);
-        assert!(claim.is_signed_by(Some(&bens_key.public_key())));
+        assert!(claim.is_signed_by(&bens_key.public_key()));
         assert!(
-            !claim.is_signed_by(Some(&LinkIdentity::generate().public_key())),
+            !claim.is_signed_by(&LinkIdentity::generate().public_key()),
             "another key did not sign it"
         );
         assert_eq!(a.peer_claim(), None, "the end that said it hears nothing");
@@ -5116,6 +5114,13 @@ mod tests {
 
     /// A ping sent before one that was answered was lost, and says nothing of how long an
     /// answer takes
+    /// A pong whose clock times are of no interest to the test: they are all the one instant
+    const ZERO_WALL: PongWall = PongWall {
+        original_sent_wall_us: 0,
+        ping_received_wall_us: 0,
+        sent_wall_us: 0,
+    };
+
     #[test]
     fn when_a_later_ping_was_answered_an_earlier_one_still_out_does_not_count() {
         let mut rtt = RttMeasurement::default();
@@ -5128,7 +5133,7 @@ mod tests {
             &LatencyPong {
                 original_sent_time_us: answered.sent_time_us,
                 ping_sequence: answered.ping_sequence,
-                wall: None,
+                wall: ZERO_WALL,
             },
             0,
         );
@@ -5220,7 +5225,7 @@ mod tests {
             &LatencyPong {
                 original_sent_time_us: ping.sent_time_us,
                 ping_sequence: ping.ping_sequence,
-                wall: None,
+                wall: ZERO_WALL,
             },
             0,
         );
@@ -5243,11 +5248,11 @@ mod tests {
             &LatencyPong {
                 original_sent_time_us: ping.sent_time_us,
                 ping_sequence: ping.ping_sequence,
-                wall: Some(PongWall {
+                wall: PongWall {
                     original_sent_wall_us: 1_000_000,
                     ping_received_wall_us: 1_031_000,
                     sent_wall_us: 1_031_500,
-                }),
+                },
             },
             1_059_500,
         );
@@ -5271,11 +5276,11 @@ mod tests {
             &LatencyPong {
                 original_sent_time_us: ping.sent_time_us,
                 ping_sequence: ping.ping_sequence,
-                wall: Some(PongWall {
+                wall: PongWall {
                     original_sent_wall_us: 1_000_000,
                     ping_received_wall_us: 1_020_000 + gap_us,
                     sent_wall_us: 1_020_000 + gap_us,
-                }),
+                },
             },
             1_040_000,
         );
@@ -5297,11 +5302,11 @@ mod tests {
             &LatencyPong {
                 original_sent_time_us: ping.sent_time_us,
                 ping_sequence: ping.ping_sequence,
-                wall: Some(PongWall {
+                wall: PongWall {
                     original_sent_wall_us: u64::MAX,
                     ping_received_wall_us: 0,
                     sent_wall_us: 0,
-                }),
+                },
             },
             u64::MAX,
         );
@@ -5312,24 +5317,6 @@ mod tests {
 
     /// A pong from a peer that sends no clock times leaves the round trip measured and the
     /// ways unknown.
-    #[test]
-    fn when_a_pong_carries_no_clock_times_the_ways_stay_unmeasured() {
-        let mut measurement = RttMeasurement::default();
-        let ping = measurement.create_ping();
-
-        measurement.process_pong(
-            &LatencyPong {
-                original_sent_time_us: ping.sent_time_us,
-                ping_sequence: ping.ping_sequence,
-                wall: None,
-            },
-            5,
-        );
-
-        assert!(measurement.rtt_ms.is_some());
-        assert_eq!(measurement.one_way, None);
-    }
-
     /// What the link carried counts the UDP and IP headers of every packet, or
     /// a stream at its preset's requirement (which counts them) would read as
     /// short of it.

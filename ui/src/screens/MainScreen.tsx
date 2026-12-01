@@ -79,7 +79,6 @@ import {
   windowResizeMain,
   type HelpEvent,
   PEER_MESSAGE_FEATURE,
-  PEER_APP_TOO_OLD,
   type PeerLinkStatus,
   type DeviceProblem,
   type StreamingStatus,
@@ -612,26 +611,10 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
     return t("session.bandwidth.marginal");
   }, [worstBandwidth, links, participants.length, namesOf, t]);
 
-  // A peer's app is older than the signed key exchange, so no audio link is made to it. The
-  // user is told why, rather than left with a participant who is never heard.
-  const oldApps = useMemo(
-    () => links.filter((link) => link.connection_error === PEER_APP_TOO_OLD),
-    [links]
-  );
-  const oldAppWarning = useMemo(() => {
-    if (oldApps.length === 0) return null;
-    return participants.length > 1
-      ? t("session.peerAppTooOldWith", { names: namesOf(oldApps) })
-      : t("session.peerAppTooOld");
-  }, [oldApps, participants.length, namesOf, t]);
-
   // The links automatic recovery gave up on. The person is asked whether to
   // try again; with several participants, told with whom.
   const reconnectPrompt = useMemo(() => {
-    // Trying again cannot help with a peer whose app is too old
-    const lost = links.filter(
-      (link) => link.connection_state === "failed" && link.connection_error !== PEER_APP_TOO_OLD
-    );
+    const lost = links.filter((link) => link.connection_state === "failed");
     if (lost.length === 0) return null;
     return participants.length > 1
       ? t("session.reconnect.promptWith", { names: namesOf(lost) })
@@ -1251,7 +1234,6 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
           {bufferRequests.toast}
           {recording.toast}
           {delayNoticeVisible && <Toast type="success" message={t("notification.delayAdjusted", { ms: Number(adjustedDelayMs.toFixed(1)) })} />}
-          {oldAppWarning && <Toast type="warning" message={oldAppWarning} />}
           {bandwidthWarning && <Toast type="warning" message={bandwidthWarning} />}
           {deviceProblems.map((problem) => (
             <Toast

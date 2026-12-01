@@ -2047,7 +2047,10 @@ mod tests {
             LinkTarget {
                 peer: peer(2),
                 candidates: vec!["192.0.2.2:5000".parse().unwrap()],
-                link: (jamjam::network::LinkIdentity::generate(), None),
+                link: (
+                    jamjam::network::LinkIdentity::generate(),
+                    jamjam::network::LinkIdentity::generate().public_key(),
+                ),
                 advertised_just_now: false,
             },
             app.state(),
@@ -2084,7 +2087,10 @@ mod tests {
             LinkTarget {
                 peer: peer(2),
                 candidates: Vec::new(),
-                link: (jamjam::network::LinkIdentity::generate(), None),
+                link: (
+                    jamjam::network::LinkIdentity::generate(),
+                    jamjam::network::LinkIdentity::generate().public_key(),
+                ),
                 advertised_just_now: false,
             },
             app.state(),

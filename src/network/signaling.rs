@@ -147,29 +147,16 @@ pub struct PeerInfo {
     pub id: Uuid,
     pub name: String,
     /// All address candidates for this peer (sorted by priority)
-    #[serde(default)]
     pub candidates: Vec<AddressCandidate>,
-    /// Legacy: single public address (for backward compatibility)
-    #[serde(default)]
-    pub public_addr: Option<SocketAddr>,
-    /// Legacy: single local address (for backward compatibility)
-    #[serde(default)]
-    pub local_addr: Option<SocketAddr>,
     /// Unix timestamp (seconds) when this peer joined the room.
-    /// Defaults to 0 for older clients/fixtures that predate this field.
-    #[serde(default)]
     pub joined_at: u64,
     /// What the peer's app announced it can do beyond the base protocol
-    /// (such as [`PEER_MESSAGE_FEATURE`]). Empty from a server or an app that
-    /// predates features.
-    #[serde(default)]
+    /// (such as [`PEER_MESSAGE_FEATURE`]). Empty from an app that announces none.
     pub features: Vec<String>,
     /// The key the peer signs its half of the audio link's key exchange with, as
     /// [`crate::network::LinkIdentity::public_key`] gives it. The server relays what the
-    /// peer told it. Absent from a server or an app that predates it, and then the link to
-    /// that peer is encrypted but not checked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link_key: Option<String>,
+    /// peer told it. A participant who told it none is not listed.
+    pub link_key: String,
 }
 
 impl PeerInfo {
@@ -183,21 +170,7 @@ impl PeerInfo {
         let mut candidates = self.candidates.clone();
         candidates.sort_by_key(|c| std::cmp::Reverse(c.priority));
 
-        let mut addrs: Vec<SocketAddr> = candidates.into_iter().map(|c| c.address).collect();
-
-        // Include legacy addresses if not already present
-        if let Some(addr) = self.public_addr {
-            if !addrs.contains(&addr) {
-                addrs.push(addr);
-            }
-        }
-        if let Some(addr) = self.local_addr {
-            if !addrs.contains(&addr) {
-                addrs.push(addr);
-            }
-        }
-
-        usable_candidates(addrs)
+        usable_candidates(candidates.into_iter().map(|c| c.address).collect())
     }
 }
 
@@ -208,9 +181,8 @@ fn is_sendable_candidate(addr: SocketAddr) -> bool {
     // An IPv4-mapped IPv6 address (`::ffff:224.0.0.1`) is sent to as the IPv4 one
     let ip = addr.ip().to_canonical();
     addr.port() != 0
-        // The app publishes its bind address (`0.0.0.0:port`) as `local_addr`.
-        // That names no host: macOS refuses the send (EHOSTUNREACH) and Linux
-        // delivers it to ourselves.
+        // A bind address (`0.0.0.0:port`) names no host: macOS refuses the send
+        // (EHOSTUNREACH) and Linux delivers it to ourselves.
         && !ip.is_unspecified()
         && !ip.is_multicast()
         && ip != IpAddr::V4(Ipv4Addr::BROADCAST)
@@ -359,9 +331,8 @@ pub enum SignalingMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_info: Option<ClientInfo>,
         /// The public key this app signs its key exchanges with for as long as it is in the
-        /// room, told to the others in its [`PeerInfo`]. Left out by an app that predates it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        link_key: Option<String>,
+        /// room, told to the others in its [`PeerInfo`].
+        link_key: String,
     },
     JoinRoom {
         room_id: String,
@@ -374,21 +345,18 @@ pub enum SignalingMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_info: Option<ClientInfo>,
         /// As [`SignalingMessage::CreateRoom`]'s.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        link_key: Option<String>,
+        link_key: String,
     },
     LeaveRoom,
     /// Update peer connection information with multiple candidates
     UpdatePeerInfo {
-        /// All address candidates (preferred)
+        /// All address candidates
         #[serde(default)]
         candidates: Vec<AddressCandidate>,
-        /// Legacy: single public address
+        /// The address the server checks against the connection it came in on (the room
+        /// check), the best candidate's. `None` when there is none yet
         #[serde(default)]
         public_addr: Option<SocketAddr>,
-        /// Legacy: single local address
-        #[serde(default)]
-        local_addr: Option<SocketAddr>,
     },
     ListRooms,
     /// Asks how long ago the server last heard from each of the other participants' connections.
@@ -408,12 +376,7 @@ pub enum SignalingMessage {
         /// The room's invite code, so every participant can share the room -
         /// not just whoever created it. Without it a client has nothing to
         /// show but the room's UUID, which is not a code anyone can join with.
-        ///
-        /// Defaulted so a client still parses the reply from a server that
-        /// predates this field; it then has no code to show, rather than
-        /// failing the join outright.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        invite_code: Option<InviteCode>,
+        invite_code: InviteCode,
         peers: Vec<PeerInfo>,
     },
     PeerJoined {
@@ -1430,7 +1393,7 @@ mod tests {
     #[test]
     fn an_app_that_announces_no_features_sends_no_features_field() {
         let json = serde_json::to_value(SignalingMessage::JoinRoom {
-            link_key: None,
+            link_key: KEY.to_string(),
             room_id: "ABC234XYZ".to_string(),
             password: None,
             peer_name: "Bob".to_string(),
@@ -1441,7 +1404,7 @@ mod tests {
         assert!(json["data"].get("features").is_none(), "{}", json);
 
         let json = serde_json::to_value(SignalingMessage::CreateRoom {
-            link_key: None,
+            link_key: KEY.to_string(),
             room_name: "Jam".to_string(),
             password: None,
             peer_name: "Alice".to_string(),
@@ -1483,7 +1446,7 @@ mod tests {
     #[test]
     fn the_app_information_is_sent_in_the_entering_message_and_left_out_when_there_is_none() {
         let json = serde_json::to_value(SignalingMessage::JoinRoom {
-            link_key: None,
+            link_key: KEY.to_string(),
             room_id: "ABC234XYZ".to_string(),
             password: None,
             peer_name: "Bob".to_string(),
@@ -1502,7 +1465,7 @@ mod tests {
         assert!(info.get("output_id").is_none(), "{}", info);
 
         let json = serde_json::to_value(SignalingMessage::CreateRoom {
-            link_key: None,
+            link_key: KEY.to_string(),
             room_name: "Jam".to_string(),
             password: None,
             peer_name: "Alice".to_string(),
@@ -1579,12 +1542,10 @@ mod tests {
     #[test]
     fn a_participant_as_the_others_receive_it_has_no_app_information() {
         let peer = PeerInfo {
-            link_key: None,
+            link_key: KEY.to_string(),
             id: Uuid::nil(),
             name: "Alice".to_string(),
             candidates: vec![],
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: vec![],
         };
@@ -1603,31 +1564,120 @@ mod tests {
                 "features",
                 "id",
                 "joined_at",
-                "local_addr",
-                "name",
-                "public_addr"
+                "link_key",
+                "name"
             ]
         );
     }
 
-    /// A participant listed by a server, or joined from an app, that predates
-    /// features takes no peer messages - so none is offered to it.
+    /// A participant who announces no features takes no peer messages - so none is offered to it.
     #[test]
     fn a_participant_listed_without_features_takes_no_peer_messages() {
-        let id = Uuid::new_v4();
-        let older: PeerInfo =
-            serde_json::from_str(&format!(r#"{{"id":"{id}","name":"Old"}}"#)).unwrap();
-        assert!(!older.takes_peer_messages());
-
-        let newer: PeerInfo = serde_json::from_str(&format!(
-            r#"{{"id":"{id}","name":"New","features":["something_else","peer_message"]}}"#
-        ))
-        .unwrap();
-        assert!(newer.takes_peer_messages());
+        let listed = |features: &str| -> PeerInfo {
+            serde_json::from_str(&format!(
+                r#"{{"id":"{ID}","name":"Peer","candidates":[],"joined_at":0,"features":{features},"link_key":"{KEY}"}}"#
+            ))
+            .unwrap()
+        };
+        assert!(!listed("[]").takes_peer_messages());
+        assert!(listed(r#"["something_else","peer_message"]"#).takes_peer_messages());
     }
 
     fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         value.as_object().expect("an object").clone()
+    }
+
+    const ID: &str = "11111111-1111-4111-8111-111111111111";
+    const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+    fn room_joined(invite_code: &str) -> String {
+        format!(
+            r#"{{"type":"RoomJoined","data":{{"room_id":"r1","peer_id":"{ID}",{invite_code}"peers":[{{"id":"{ID}","name":"Alice","candidates":[],"joined_at":0,"features":["peer_message"],"link_key":"{KEY}"}}]}}}}"#
+        )
+    }
+
+    /// The reply the current server gives to a join is what the app reads: the room's
+    /// code, and each participant with the key its link is checked against.
+    #[test]
+    fn a_join_reply_with_the_code_and_each_participants_key_is_read_whole() {
+        let json = room_joined(r#""invite_code":"ABC234XYZ","#);
+        let SignalingMessage::RoomJoined {
+            invite_code, peers, ..
+        } = serde_json::from_str(&json).unwrap()
+        else {
+            panic!("not a RoomJoined");
+        };
+        assert_eq!(invite_code.to_string(), "ABC234XYZ");
+        assert_eq!(peers[0].link_key, KEY);
+        assert!(peers[0].takes_peer_messages());
+    }
+
+    /// A server that does not give the room's code is not one this app joins through.
+    #[test]
+    fn a_join_reply_without_the_rooms_code_is_not_read() {
+        assert!(serde_json::from_str::<SignalingMessage>(&room_joined("")).is_err());
+    }
+
+    /// A participant without a key is one whose link cannot be checked: the server must not list it.
+    #[test]
+    fn a_listed_participant_without_a_link_key_is_not_read() {
+        let json =
+            format!(r#"{{"id":"{ID}","name":"Old","candidates":[],"joined_at":0,"features":[]}}"#);
+        assert!(serde_json::from_str::<PeerInfo>(&json).is_err());
+    }
+
+    /// The two addresses a participant used to be listed with are not part of it:
+    /// its places are its candidates. A server that still sends them is read all the same.
+    #[test]
+    fn a_listed_participant_with_the_old_address_fields_is_read_by_its_candidates() {
+        let json = format!(
+            r#"{{"id":"{ID}","name":"Mid","candidates":[{{"address":"203.0.113.7:5000","candidate_type":"ServerReflexive","priority":1}}],"public_addr":"203.0.113.7:5000","local_addr":"0.0.0.0:5000","joined_at":0,"features":[],"link_key":"{KEY}"}}"#
+        );
+        let peer: PeerInfo = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            peer.get_sorted_candidates(),
+            vec!["203.0.113.7:5000".parse::<SocketAddr>().unwrap()]
+        );
+    }
+
+    /// Entering a room always tells the server the key the others check this app's link against.
+    #[test]
+    fn entering_a_room_always_sends_the_link_key() {
+        let join = serde_json::to_value(SignalingMessage::JoinRoom {
+            room_id: "ABC234XYZ".to_string(),
+            password: None,
+            peer_name: "Bob".to_string(),
+            features: vec![],
+            client_info: None,
+            link_key: KEY.parse().unwrap(),
+        })
+        .unwrap();
+        assert_eq!(join["data"]["link_key"], KEY);
+        let create = serde_json::to_value(SignalingMessage::CreateRoom {
+            room_name: "Jam".to_string(),
+            password: None,
+            peer_name: "Alice".to_string(),
+            features: vec![],
+            client_info: None,
+            link_key: KEY.parse().unwrap(),
+        })
+        .unwrap();
+        assert_eq!(create["data"]["link_key"], KEY);
+    }
+
+    /// What the app tells the room about where it can be reached keeps its shape.
+    #[test]
+    fn the_candidates_an_app_publishes_are_sent_with_the_address_the_server_checks() {
+        let json = serde_json::to_value(SignalingMessage::UpdatePeerInfo {
+            candidates: vec![AddressCandidate::server_reflexive(
+                "203.0.113.7:5000".parse().unwrap(),
+            )],
+            public_addr: Some("203.0.113.7:5000".parse().unwrap()),
+        })
+        .unwrap();
+        assert_eq!(json["data"]["public_addr"], "203.0.113.7:5000");
+        assert!(json["data"].get("local_addr").is_none(), "{json}");
+        assert_eq!(json["data"]["candidates"].as_array().unwrap().len(), 1);
     }
 
     /// Sent, a peer message carries only the addressee and the body; relayed,
@@ -1681,7 +1731,7 @@ mod tests {
     #[test]
     fn test_signaling_message_serialize() {
         let msg = SignalingMessage::CreateRoom {
-            link_key: None,
+            link_key: KEY.to_string(),
             room_name: "Test Room".to_string(),
             password: None,
             peer_name: "Alice".to_string(),
@@ -1871,7 +1921,7 @@ mod tests {
     #[test]
     fn when_the_interfaces_are_listed_overlay_first_the_lan_candidate_is_still_probed_first() {
         let mut peer = PeerInfo {
-            link_key: None,
+            link_key: KEY.to_string(),
             id: Uuid::nil(),
             name: "peer".into(),
             candidates: vec![
@@ -1880,8 +1930,6 @@ mod tests {
                 AddressCandidate::host("192.168.1.20:5000".parse().unwrap()),
                 AddressCandidate::server_reflexive("203.0.113.50:5000".parse().unwrap()),
             ],
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: Vec::new(),
         };
@@ -1910,15 +1958,13 @@ mod tests {
 
     fn peer_with(addrs: &[&str]) -> PeerInfo {
         PeerInfo {
-            link_key: None,
+            link_key: KEY.to_string(),
             id: Uuid::nil(),
             name: "peer".into(),
             candidates: addrs
                 .iter()
                 .map(|a| AddressCandidate::host(a.parse().unwrap()))
                 .collect(),
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: Vec::new(),
         }
@@ -1970,13 +2016,11 @@ mod tests {
             priority: u32::MAX,
             ..best
         });
-        peer.public_addr = Some("203.0.113.10:1".parse().unwrap());
 
         let sorted = peer.get_sorted_candidates();
 
         assert_eq!(sorted.len(), MAX_PEER_CANDIDATES);
         assert_eq!(sorted[0], "203.0.113.9:1".parse::<SocketAddr>().unwrap());
-        assert!(!sorted.contains(&"203.0.113.10:1".parse().unwrap()));
     }
 
     #[test]
@@ -2014,38 +2058,18 @@ mod tests {
     #[test]
     fn test_peer_info_with_candidates() {
         let peer = PeerInfo {
-            link_key: None,
+            link_key: KEY.to_string(),
             id: uuid::Uuid::new_v4(),
             name: "TestPeer".to_string(),
             candidates: vec![AddressCandidate::host(
                 "192.168.1.100:5000".parse().unwrap(),
             )],
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: vec![],
         };
 
         assert_eq!(peer.candidates.len(), 1);
         assert_eq!(peer.candidates[0].candidate_type, CandidateType::Host);
-    }
-
-    #[test]
-    fn test_peer_info_backward_compatible_serialization() {
-        // Test that PeerInfo can be deserialized without candidates field (backward compat)
-        let json = r#"{"id":"550e8400-e29b-41d4-a716-446655440000","name":"OldPeer","public_addr":"192.168.1.1:5000","local_addr":"192.168.1.1:5000"}"#;
-        let peer: PeerInfo = serde_json::from_str(json).unwrap();
-
-        assert_eq!(peer.name, "OldPeer");
-        assert!(peer.candidates.is_empty()); // Default empty
-        assert!(peer.public_addr.is_some());
-    }
-
-    #[test]
-    fn test_peer_info_joined_at_defaults_to_zero_when_absent() {
-        let json = r#"{"id":"550e8400-e29b-41d4-a716-446655440000","name":"OldPeer"}"#;
-        let peer: PeerInfo = serde_json::from_str(json).unwrap();
-        assert_eq!(peer.joined_at, 0);
     }
 
     fn sock(text: &str) -> SocketAddr {

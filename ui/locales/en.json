@@ -112,8 +112,6 @@
       "title": "Test Room",
       "description": "Connect to a room for testing"
     },
-    "peerAppTooOld": "Cannot connect to this peer: their app is an older version",
-    "peerAppTooOldWith": "Cannot connect to {{names}}: their app is an older version",
     "bandwidth": {
       "insufficient": "Bandwidth is insufficient (up to about {{required}} Mbps needed)",
       "marginal": "Bandwidth headroom is running low",

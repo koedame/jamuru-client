@@ -580,9 +580,9 @@ fn known() -> std::sync::MutexGuard<'static, Known> {
 const MIN_KNOWN_CHARS: usize = 2;
 
 /// A room ID or an invite code that must not reach the file whole.
-pub fn register_room(room_id: &str, invite_code: Option<&str>) {
+pub fn register_room(room_id: &str, invite_code: &str) {
     let mut known = known();
-    for value in std::iter::once(room_id).chain(invite_code) {
+    for value in [room_id, invite_code] {
         if value.chars().count() >= MIN_KNOWN_CHARS && !known.rooms.iter().any(|r| r == value) {
             known.rooms.push(value.to_string());
         }
@@ -1293,7 +1293,7 @@ mod tests {
 
     #[test]
     fn a_registered_value_is_logged_the_line_in_the_file_does_not_hold_it() {
-        register_room("QWE789RTY", None);
+        register_room("QWE789RTY", "");
         register_participant_name("Registered Tester");
         register_device("coreaudio:Registered's Mic:99887766:1", "Registered's Mic");
 
