@@ -2333,7 +2333,7 @@ mod tests {
         let newcomer = Uuid::new_v4();
         let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
         let joined = format!(
-            r#"{{"type":"PeerJoined","data":{{"peer":{{"id":"{newcomer}","name":"Bo","candidates":[],"public_addr":null,"local_addr":null,"joined_at":0,"features":["peer_message"]}}}}}}"#
+            r#"{{"type":"PeerJoined","data":{{"peer":{{"id":"{newcomer}","name":"Bo","candidates":[],"joined_at":0,"features":["peer_message"],"link_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="}}}}}}"#
         );
         // Sent after the app has been told it records: the first poll comes before it
         let url = spawn_server_listening(vec![joined], tx).await;
@@ -2754,7 +2754,7 @@ mod tests {
         let newcomer = Uuid::new_v4();
         let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
         let joined = format!(
-            r#"{{"type":"PeerJoined","data":{{"peer":{{"id":"{newcomer}","name":"Bo","candidates":[],"public_addr":null,"local_addr":null,"joined_at":0,"features":["peer_message"]}}}}}}"#
+            r#"{{"type":"PeerJoined","data":{{"peer":{{"id":"{newcomer}","name":"Bo","candidates":[],"joined_at":0,"features":["peer_message"],"link_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="}}}}}}"#
         );
         let url = spawn_server_listening(vec![joined], tx).await;
         let identity = std::sync::Arc::new(jamjam::network::DeviceIdentity::generate());
