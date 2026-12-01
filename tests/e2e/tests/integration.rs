@@ -235,16 +235,34 @@ mod loopback_tests {
     use super::*;
     use jamjam_e2e_tests::scenarios::loopback::LoopbackTest;
 
-    #[test]
-    fn test_loopback_sine() {
-        let config = TestConfig {
+    /// Name of the preset the loopback tests run against
+    ///
+    /// The nightly workflow runs one job per preset and passes it in
+    /// `E2E_PRESET`. Without it the tests run `balanced`, the default preset.
+    /// An unknown name fails the test: a typo must not silently fall back to a
+    /// different preset and report a green run for the wrong one.
+    fn preset_under_test() -> String {
+        let name = std::env::var("E2E_PRESET").unwrap_or_else(|_| "balanced".to_string());
+        assert!(
+            AudioPreset::from_name(&name).is_some(),
+            "E2E_PRESET '{}' is not a known preset",
+            name
+        );
+        name
+    }
+
+    fn loopback_config() -> TestConfig {
+        TestConfig {
             sample_rate: 48000,
             frame_size: 128,
             duration_sec: 0.1,
-            preset: "balanced".to_string(),
-        };
+            preset: preset_under_test(),
+        }
+    }
 
-        let test = LoopbackTest::new(config);
+    #[test]
+    fn test_loopback_sine() {
+        let test = LoopbackTest::new(loopback_config());
         let result = test.run_sine_test(440.0);
 
         assert!(result.is_passed(), "Loopback sine test should pass");
@@ -252,14 +270,7 @@ mod loopback_tests {
 
     #[test]
     fn test_loopback_silence() {
-        let config = TestConfig {
-            sample_rate: 48000,
-            frame_size: 128,
-            duration_sec: 0.1,
-            preset: "balanced".to_string(),
-        };
-
-        let test = LoopbackTest::new(config);
+        let test = LoopbackTest::new(loopback_config());
         let result = test.run_silence_test();
 
         assert!(result.is_passed(), "Loopback silence test should pass");
