@@ -272,7 +272,11 @@ fn when_the_figures_say_a_voice_is_a_third_of_a_millisecond_later_it_is_held_bac
 
 /// One player whose click reaches this app at `arrives_ms`, held back by the delays asked for
 /// as the run goes on (`(at which ms, delay in ms)`), and where the recording has the click
-fn lone_click_recorded_at(asked: &[(usize, f64)], arrives_ms: usize, total_ms: usize) -> Vec<usize> {
+fn lone_click_recorded_at(
+    asked: &[(usize, f64)],
+    arrives_ms: usize,
+    total_ms: usize,
+) -> Vec<usize> {
     let mix = PeerMix::new(9, RATE, FRAME, Arc::new(AtomicU64::new(0)));
     let player = player(&mix, 1, 0.5, arrives_ms);
     mix.alignment().set_on(true);
@@ -303,7 +307,9 @@ fn lone_click_recorded_at(asked: &[(usize, f64)], arrives_ms: usize, total_ms: u
         assert!(player.receive.receive(ms as u32, &pcm(&frame)));
         source(&mut out);
         let queued = c_consumer.slots();
-        let chunk = c_consumer.read_chunk(queued).expect("what the tap was given");
+        let chunk = c_consumer
+            .read_chunk(queued)
+            .expect("what the tap was given");
         let (first, second) = chunk.as_slices();
         recorded.extend(first.iter().step_by(2));
         recorded.extend(second.iter().step_by(2));

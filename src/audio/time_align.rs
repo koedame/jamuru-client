@@ -742,7 +742,8 @@ mod tests {
     }
 
     #[test]
-    fn when_a_delay_was_asked_for_before_the_line_was_made_the_line_is_long_enough_from_the_start() {
+    fn when_a_delay_was_asked_for_before_the_line_was_made_the_line_is_long_enough_from_the_start()
+    {
         let slot = DelaySlot::default();
         slot.set_ms(700.0);
 
@@ -753,7 +754,8 @@ mod tests {
     }
 
     #[test]
-    fn when_the_delay_is_asked_for_again_and_again_the_line_left_behind_is_not_freed_by_the_taker() {
+    fn when_the_delay_is_asked_for_again_and_again_the_line_left_behind_is_not_freed_by_the_taker()
+    {
         // The line a taker leaves is kept in the slot and a second one is not taken until the
         // asker has had its turn, so the taker never frees a line
         let slot = DelaySlot::default();
@@ -764,7 +766,10 @@ mod tests {
 
         slot.set_ms(1000.0);
 
-        assert!(slot.state.lock().unwrap().left.is_none(), "freed by the asker");
+        assert!(
+            slot.state.lock().unwrap().left.is_none(),
+            "freed by the asker"
+        );
         assert!(slot.take_longer(&mut line));
     }
 

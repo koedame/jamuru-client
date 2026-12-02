@@ -108,7 +108,11 @@ fn when_the_voices_are_lined_up_and_longer_delays_are_asked_for_the_callback_all
     }
     // Asked for, off the callback: some stay short, some need the longest line
     for (i, gain) in gains.iter().enumerate() {
-        gain.set_align_delay_ms(if i % 3 == 0 { 2000.0 } else { 20.0 + 5.0 * i as f64 });
+        gain.set_align_delay_ms(if i % 3 == 0 {
+            2000.0
+        } else {
+            20.0 + 5.0 * i as f64
+        });
     }
     for _ in 0..2_000 {
         counted += callback(&paths);
