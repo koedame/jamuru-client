@@ -264,7 +264,9 @@ pub struct PlayoutStats {
 struct Slot {
     /// Sequence the samples belong to, or `None` when the slot is free.
     sequence: Option<u32>,
-    /// Preallocated to the slot size; only `len` samples are meaningful.
+    /// Allocated for one nominal frame and grown by [`PlayoutBuffer::store`]
+    /// the first time a longer (resampled) frame lands here, never past the
+    /// slot size. Only `len` samples are meaningful.
     samples: Vec<f32>,
     /// How many samples this frame actually holds - resampling makes that
     /// vary from frame to frame.
@@ -381,11 +383,14 @@ impl PlayoutBuffer {
             .min(ring_delay_frames);
         let capacity = PlayoutConfig::capacity_frames(ring_delay_frames);
         let frame_samples = config.frame_samples.max(1);
-        let slot_samples = config.slot_samples();
+        // A slot starts at the nominal frame length. Sizing every slot for the
+        // widest frame a conversion can produce would reserve three times the
+        // longest packet in all of them for every peer, although frames that
+        // long are rare; `store` grows a slot on first need instead.
         let slots = (0..capacity)
             .map(|_| Slot {
                 sequence: None,
-                samples: vec![0.0; slot_samples],
+                samples: vec![0.0; frame_samples],
                 len: 0,
             })
             .collect();
@@ -1001,9 +1006,16 @@ impl PlayoutBuffer {
 
     fn store(&mut self, sequence: u32, samples: &[f32]) {
         let slot = self.slot_for(sequence);
-        self.slots[slot].samples[..samples.len()].copy_from_slice(samples);
-        self.slots[slot].len = samples.len();
-        self.slots[slot].sequence = Some(sequence);
+        let slot = &mut self.slots[slot];
+        // Only `write` gets here, and it has already refused anything longer
+        // than the slot size, so this stays within it. It is the one place
+        // that allocates; the read side never grows a slot.
+        if slot.samples.len() < samples.len() {
+            slot.samples.resize(samples.len(), 0.0);
+        }
+        slot.samples[..samples.len()].copy_from_slice(samples);
+        slot.len = samples.len();
+        slot.sequence = Some(sequence);
     }
 
     fn resync_to(&mut self, sequence: u32) {
@@ -2430,6 +2442,47 @@ mod tests {
                 "no sample may be added or dropped"
             );
         }
+    }
+
+    /// Slots are sized for the frame a peer normally sends, not for the widest
+    /// one a conversion can make - the ring is long, and every peer has one.
+    #[test]
+    fn a_new_ring_holds_one_nominal_frame_per_slot_when_nothing_longer_has_come() {
+        let buffer = PlayoutBuffer::new(config(0));
+
+        assert!(buffer.slots.len() > 1);
+        assert!(buffer.slots.iter().all(|slot| slot.samples.len() == 4));
+        assert!(
+            4 < buffer.config.slot_samples(),
+            "the slot limit that write() enforces is still the wide one"
+        );
+    }
+
+    /// A slot grows when a longer frame lands in it, up to the widest the
+    /// buffer accepts, and a shorter frame after that reads back at its own
+    /// length with none of the longer frame's samples.
+    #[test]
+    fn a_slot_that_grew_for_a_long_frame_still_plays_a_short_one_exactly() {
+        let mut buffer = PlayoutBuffer::new(config(0));
+        let mut out = vec![0.0f32; widest_frame_samples(4)];
+        let widest = vec![0.25f32; widest_frame_samples(4)];
+        let ring = buffer.slots.len() as u32;
+
+        assert_eq!(buffer.write(0, &widest), WriteOutcome::Accepted);
+        let read = buffer.read_into(&mut out);
+        assert_eq!(read.samples, widest.len());
+        assert_eq!(&out[..read.samples], &widest[..]);
+
+        // The same slot again, a whole lap later, with a short frame
+        let short = [0.5f32, -0.5, 0.75];
+        let mut last = read;
+        for sequence in 1..=ring {
+            assert_eq!(buffer.write(sequence, &short), WriteOutcome::Accepted);
+            last = buffer.read_into(&mut out);
+        }
+        assert_eq!(last.result, PlayoutResult::Played { sequence: ring });
+        assert_eq!(last.samples, short.len());
+        assert_eq!(&out[..last.samples], &short[..]);
     }
 
     /// Concealment lasts as long as the frame it stands in for, so a loss does
