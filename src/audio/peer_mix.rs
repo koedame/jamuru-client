@@ -11,7 +11,7 @@
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::time_align::{ms_to_us, AlignDelay, Alignment};
+use super::time_align::{AlignDelay, Alignment, DelaySlot};
 use super::{pan_received, rms_level, GainRamp, PlayoutResult, ReceivePath, WIRE_CHANNELS};
 
 /// Where one participant's fader and pan stand. Shared with whoever moves
@@ -22,8 +22,8 @@ pub struct PeerGain {
     volume: AtomicU32,
     /// -100 (full left) to 100 (full right)
     pan: AtomicI32,
-    /// How long they are held back in what is recorded and streamed, in microseconds
-    align_delay_us: AtomicU32,
+    /// How long they are held back in what is recorded and streamed
+    align_delay: DelaySlot,
 }
 
 impl Default for PeerGain {
@@ -31,7 +31,7 @@ impl Default for PeerGain {
         Self {
             volume: AtomicU32::new(100),
             pan: AtomicI32::new(0),
-            align_delay_us: AtomicU32::new(0),
+            align_delay: DelaySlot::default(),
         }
     }
 }
@@ -56,11 +56,11 @@ impl PeerGain {
     /// How long they are to be held back in what is recorded and streamed, which the monitor
     /// path does not feel
     pub fn set_align_delay_ms(&self, ms: f64) {
-        self.align_delay_us.store(ms_to_us(ms), Ordering::Relaxed);
+        self.align_delay.set_ms(ms);
     }
 
     pub fn align_delay_ms(&self) -> f64 {
-        self.align_delay_us.load(Ordering::Relaxed) as f64 / 1000.0
+        self.align_delay.wanted_ms()
     }
 }
 
@@ -224,7 +224,7 @@ impl PeerMix {
             held: vec![0.0; frame_samples + receive.widest_frame_samples()],
             held_len: 0,
             align: AlignPath {
-                delay: AlignDelay::for_plan(self.inner.sample_rate),
+                delay: gain.align_delay.attach(self.inner.sample_rate),
                 ramp: GainRamp::new(self.inner.sample_rate),
                 set_us: None,
                 was_fed: false,
@@ -315,10 +315,17 @@ impl PeerMix {
                     path.set_us = None;
                 }
                 path.was_fed = true;
-                let wanted_us = voice.gain.align_delay_us.load(Ordering::Relaxed);
-                if path.set_us != Some(wanted_us) {
-                    path.delay
-                        .set_target_ms(sample_rate, wanted_us as f64 / 1000.0);
+                if voice.gain.align_delay.take_longer(&mut path.delay) {
+                    // What the longer line was asked for may now be there to follow
+                    path.set_us = None;
+                }
+                let wanted_us = voice.gain.align_delay.wanted_us();
+                let wanted_ms = wanted_us as f64 / 1000.0;
+                // A figure the line is too short for waits for the longer one, which is on its
+                // way (`DelaySlot::set_ms` made it)
+                if path.set_us != Some(wanted_us) && wanted_ms <= path.delay.longest_ms(sample_rate)
+                {
+                    path.delay.set_target_ms(sample_rate, wanted_ms);
                     path.set_us = Some(wanted_us);
                 }
                 path.delay.process(theirs, &mut path.held_back[..samples]);

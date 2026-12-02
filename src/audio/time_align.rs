@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 
@@ -33,6 +33,11 @@ pub const MAX_EXTRA_MS: f64 = 500.0;
 
 /// The longest a voice is held back, whatever the plan asks for
 pub const LONGEST_DELAY_MS: f64 = 2000.0;
+
+/// The length a delay line is made with, in milliseconds. A line is longer than the delay it
+/// holds back by only as much as the next step up, so a voice held back by a few tens of
+/// milliseconds does not keep seconds of memory.
+pub const FIRST_CAPACITY_MS: f64 = 128.0;
 
 /// A change of delay smaller than this is not followed (a figure that is only a little
 /// different is the measurement moving, not the room).
@@ -100,9 +105,45 @@ impl AlignDelay {
         }
     }
 
-    /// A line that holds back by up to the most [`plan`] can ask for.
-    pub fn for_plan(sample_rate: u32) -> Self {
-        Self::new(sample_rate, LONGEST_DELAY_MS)
+    /// How long a line has to be for it to hold back by `ms`: [`FIRST_CAPACITY_MS`], doubled
+    /// until it is enough, and never more than [`LONGEST_DELAY_MS`].
+    pub fn capacity_ms_for(ms: f64) -> f64 {
+        let mut capacity = FIRST_CAPACITY_MS;
+        while capacity < ms.min(LONGEST_DELAY_MS) {
+            capacity *= 2.0;
+        }
+        capacity.min(LONGEST_DELAY_MS)
+    }
+
+    /// A line long enough to hold back by `ms`, in audio at `sample_rate`. It is made longer
+    /// by [`DelaySlot`] when it is asked to hold back by more.
+    pub fn for_delay(sample_rate: u32, ms: f64) -> Self {
+        Self::new(sample_rate, Self::capacity_ms_for(ms))
+    }
+
+    /// The most the delay may be, in milliseconds
+    pub fn longest_ms(&self, sample_rate: u32) -> f64 {
+        self.longest * 1000.0 / sample_rate.max(1) as f64
+    }
+
+    /// Takes over what `old`, a shorter line, holds, so that the sound goes on from where it was:
+    /// what is held, the delay and where it is going. Copies at most the length of `old` and
+    /// allocates nothing.
+    fn adopt(&mut self, old: &AlignDelay) {
+        debug_assert!(old.frames <= self.frames);
+        let held = old.filled.min(old.frames);
+        // The held frames in the order they went in, the newest last
+        let tail = held.min(old.write);
+        let head = held - tail;
+        let first = &old.store[(old.frames - head) * WIRE_CHANNELS..old.frames * WIRE_CHANNELS];
+        let second = &old.store[(old.write - tail) * WIRE_CHANNELS..old.write * WIRE_CHANNELS];
+        self.store[..first.len()].copy_from_slice(first);
+        self.store[first.len()..first.len() + second.len()].copy_from_slice(second);
+        self.write = held;
+        self.delay = old.delay;
+        self.target = old.target;
+        self.set = old.set;
+        self.filled = held;
     }
 
     /// Where the delay is to be, in milliseconds.
@@ -191,13 +232,113 @@ impl AlignDelay {
     }
 }
 
+/// Where a delay is asked for and where a line made longer for it is handed over.
+///
+/// The one who decides the delay sets it here, off the audio callback. When it needs a longer
+/// line than the one in use, that line is made here, and the callback takes it over with
+/// [`DelaySlot::take_longer`] without allocating or waiting. The line it leaves is kept here until
+/// the next [`DelaySlot::set_ms`], which frees it off the callback.
+#[derive(Default)]
+pub struct DelaySlot {
+    wanted_us: AtomicU32,
+    has_longer: AtomicBool,
+    state: Mutex<SlotState>,
+}
+
+#[derive(Default)]
+struct SlotState {
+    /// Rate of the line in use. 0 until [`DelaySlot::attach`].
+    sample_rate: u32,
+    /// Length of the longest line made, in milliseconds
+    made_ms: f64,
+    longer: Option<AlignDelay>,
+    left: Option<AlignDelay>,
+}
+
+impl std::fmt::Debug for DelaySlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DelaySlot")
+            .field("wanted_us", &self.wanted_us.load(Ordering::Relaxed))
+            .finish()
+    }
+}
+
+impl DelaySlot {
+    /// Makes the line the callback starts with, long enough for what is asked for now, and
+    /// drops whatever was handed over for the line before it. Not for the audio callback.
+    pub fn attach(&self, sample_rate: u32) -> AlignDelay {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let line = AlignDelay::for_delay(sample_rate, self.wanted_ms());
+        state.sample_rate = sample_rate;
+        state.made_ms = line.longest_ms(sample_rate);
+        state.longer = None;
+        state.left = None;
+        self.has_longer.store(false, Ordering::Release);
+        line
+    }
+
+    /// How long the delay is asked to be, in microseconds
+    pub fn wanted_us(&self) -> u32 {
+        self.wanted_us.load(Ordering::Acquire)
+    }
+
+    pub fn wanted_ms(&self) -> f64 {
+        self.wanted_us() as f64 / 1000.0
+    }
+
+    /// Asks for the delay to be `ms` (within [`LONGEST_DELAY_MS`]), and makes the line longer
+    /// first when the one in use is too short. Not for the audio callback.
+    pub fn set_ms(&self, ms: f64) {
+        let us = ms_to_us(ms);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        // Freed here, off the callback
+        state.left = None;
+        let needed = AlignDelay::capacity_ms_for(us as f64 / 1000.0);
+        if state.sample_rate != 0 && needed > state.made_ms {
+            state.longer = Some(AlignDelay::new(state.sample_rate, needed));
+            state.made_ms = needed;
+            self.has_longer.store(true, Ordering::Release);
+        }
+        self.wanted_us.store(us, Ordering::Release);
+    }
+
+    /// For the audio callback: swaps `line` for the longer one if there is one, keeping what it
+    /// holds. Allocates nothing and does not wait; when the slot is being set it is left to the
+    /// next call. True when the line was changed.
+    pub fn take_longer(&self, line: &mut AlignDelay) -> bool {
+        if !self.has_longer.load(Ordering::Acquire) {
+            return false;
+        }
+        let Ok(mut state) = self.state.try_lock() else {
+            return false;
+        };
+        // The one left before is still to be freed; its owner does that on the next `set_ms`
+        if state.left.is_some() {
+            return false;
+        }
+        let Some(mut longer) = state.longer.take() else {
+            self.has_longer.store(false, Ordering::Release);
+            return false;
+        };
+        self.has_longer.store(false, Ordering::Release);
+        if longer.frames <= line.frames {
+            state.left = Some(longer);
+            return false;
+        }
+        longer.adopt(line);
+        std::mem::swap(line, &mut longer);
+        state.left = Some(longer);
+        true
+    }
+}
+
 /// The switch and the delay of this app's own voice, shared between whoever decides and the
 /// output callback that holds the voices back.
 #[derive(Debug, Default)]
 pub struct Alignment {
     on: AtomicBool,
-    /// How long this app's own voice is held back, in microseconds
-    own_us: AtomicU32,
+    /// How long this app's own voice is held back
+    own: DelaySlot,
 }
 
 impl Alignment {
@@ -214,11 +355,16 @@ impl Alignment {
     }
 
     pub fn set_own_delay_ms(&self, ms: f64) {
-        self.own_us.store(ms_to_us(ms), Ordering::Relaxed);
+        self.own.set_ms(ms);
     }
 
     pub fn own_delay_ms(&self) -> f64 {
-        self.own_us.load(Ordering::Relaxed) as f64 / 1000.0
+        self.own.wanted_ms()
+    }
+
+    /// Where this app's own voice is held back
+    pub fn own_slot(&self) -> &DelaySlot {
+        &self.own
     }
 }
 
@@ -526,6 +672,100 @@ mod tests {
             .fold(0.0f32, f32::max);
         // 440 Hz at full scale moves at most 2π·440/48000 ≈ 0.058 a sample
         assert!(biggest_step < 0.06, "the largest step was {biggest_step}");
+    }
+
+    /// What a line gives for a ramp of `frames` frames when it is asked for `delay_ms` and made
+    /// longer (as the slot does) after `grow_after` frames
+    fn ramp_through(start_ms: f64, grow_after: Option<usize>, frames: usize) -> Vec<f32> {
+        let slot = DelaySlot::default();
+        slot.set_ms(start_ms);
+        let mut line = slot.attach(RATE);
+        line.set_target_ms(RATE, start_ms);
+        let input = ramp(frames, 1);
+        let mut out = vec![0.0; input.len()];
+        let split = grow_after.unwrap_or(frames) * 2;
+        line.process(&input[..split], &mut out[..split]);
+        if grow_after.is_some() {
+            slot.set_ms(1500.0);
+            assert!(slot.take_longer(&mut line), "a longer line was taken");
+            line.set_target_ms(RATE, start_ms);
+        }
+        line.process(&input[split..], &mut out[split..]);
+        out
+    }
+
+    #[test]
+    fn when_the_line_is_made_longer_in_the_middle_of_the_sound_the_sound_goes_on_without_a_break() {
+        // The ring of 128 ms is 6147 frames: 20 000 frames in has wrapped it more than twice
+        let frames = 30_000;
+        let never_grown = ramp_through(100.0, None, frames);
+
+        let grown = ramp_through(100.0, Some(20_000), frames);
+
+        assert_eq!(grown, never_grown);
+    }
+
+    #[test]
+    fn when_the_line_is_made_longer_before_it_has_wrapped_the_sound_goes_on_without_a_break() {
+        let frames = 9_000;
+        let never_grown = ramp_through(100.0, None, frames);
+
+        let grown = ramp_through(100.0, Some(3_000), frames);
+
+        assert_eq!(grown, never_grown);
+    }
+
+    #[test]
+    fn when_the_delay_asked_for_fits_the_line_it_started_with_no_longer_line_is_made() {
+        let slot = DelaySlot::default();
+        let mut line = slot.attach(RATE);
+
+        slot.set_ms(FIRST_CAPACITY_MS);
+
+        assert!(!slot.take_longer(&mut line));
+        assert_eq!(line.longest_ms(RATE), FIRST_CAPACITY_MS);
+    }
+
+    #[test]
+    fn when_a_longer_delay_is_asked_for_the_line_grows_by_steps_up_to_the_longest() {
+        let slot = DelaySlot::default();
+        let mut line = slot.attach(RATE);
+
+        slot.set_ms(FIRST_CAPACITY_MS + 1.0);
+        assert!(slot.take_longer(&mut line));
+        assert_eq!(line.longest_ms(RATE), FIRST_CAPACITY_MS * 2.0);
+
+        slot.set_ms(10_000.0);
+        assert!(slot.take_longer(&mut line));
+        assert_eq!(line.longest_ms(RATE), LONGEST_DELAY_MS);
+        assert!(!slot.take_longer(&mut line), "nothing is left to take");
+    }
+
+    #[test]
+    fn when_a_delay_was_asked_for_before_the_line_was_made_the_line_is_long_enough_from_the_start() {
+        let slot = DelaySlot::default();
+        slot.set_ms(700.0);
+
+        let mut line = slot.attach(RATE);
+
+        assert!(line.longest_ms(RATE) >= 700.0);
+        assert!(!slot.take_longer(&mut line));
+    }
+
+    #[test]
+    fn when_the_delay_is_asked_for_again_and_again_the_line_left_behind_is_not_freed_by_the_taker() {
+        // The line a taker leaves is kept in the slot and a second one is not taken until the
+        // asker has had its turn, so the taker never frees a line
+        let slot = DelaySlot::default();
+        let mut line = slot.attach(RATE);
+        slot.set_ms(300.0);
+        assert!(slot.take_longer(&mut line));
+        assert!(slot.state.lock().unwrap().left.is_some());
+
+        slot.set_ms(1000.0);
+
+        assert!(slot.state.lock().unwrap().left.is_none(), "freed by the asker");
+        assert!(slot.take_longer(&mut line));
     }
 
     fn voice(to_me: f64, from_reference: f64, device: f64) -> VoiceFacts {

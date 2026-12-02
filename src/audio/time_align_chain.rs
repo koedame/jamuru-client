@@ -270,6 +270,65 @@ fn when_the_figures_say_a_voice_is_a_third_of_a_millisecond_later_it_is_held_bac
     );
 }
 
+/// One player whose click reaches this app at `arrives_ms`, held back by the delays asked for
+/// as the run goes on (`(at which ms, delay in ms)`), and where the recording has the click
+fn lone_click_recorded_at(asked: &[(usize, f64)], arrives_ms: usize, total_ms: usize) -> Vec<usize> {
+    let mix = PeerMix::new(9, RATE, FRAME, Arc::new(AtomicU64::new(0)));
+    let player = player(&mix, 1, 0.5, arrives_ms);
+    mix.alignment().set_on(true);
+    let (b_tap, _b_consumer) = RecordingTap::for_wiring_tests();
+    let (c_tap, mut c_consumer) = RecordingTap::for_wiring_tests();
+    let mut source = playout_source(
+        mix.clone(),
+        Arc::new(AtomicU32::new(100)),
+        Arc::new(AtomicU32::new(0)),
+        LocalMonitor::new(FRAME),
+        limiter(),
+        Some((b_tap, c_tap)),
+        None,
+    );
+    let mut out = vec![0.0f32; mix.frame_samples()];
+    let mut recorded = Vec::new();
+    for ms in 0..total_ms {
+        for (at, delay) in asked {
+            if *at == ms {
+                player.gain.set_align_delay_ms(*delay);
+            }
+        }
+        let mut frame = vec![0.0f32; FRAME as usize * 2];
+        if ms == arrives_ms {
+            frame[0] = player.click;
+            frame[1] = player.click;
+        }
+        assert!(player.receive.receive(ms as u32, &pcm(&frame)));
+        source(&mut out);
+        let queued = c_consumer.slots();
+        let chunk = c_consumer.read_chunk(queued).expect("what the tap was given");
+        let (first, second) = chunk.as_slices();
+        recorded.extend(first.iter().step_by(2));
+        recorded.extend(second.iter().step_by(2));
+        chunk.commit_all();
+    }
+    clicks(&recorded)
+}
+
+#[test]
+fn when_a_voice_is_asked_to_be_held_back_by_far_more_than_the_line_it_started_with_it_is_held_back_by_that_much(
+) {
+    // 1.5 s is asked for after the line was made, so it has to be made longer on the way
+    let positions = lone_click_recorded_at(&[(0, 1500.0)], 5, 1700);
+
+    assert_eq!(positions, vec![(5 + 1500) * FRAMES_PER_MS]);
+}
+
+#[test]
+fn when_a_voice_held_back_a_little_is_asked_for_two_seconds_in_the_middle_of_the_sound_it_comes_out_that_much_later(
+) {
+    let positions = lone_click_recorded_at(&[(0, 20.0), (300, 2000.0)], 305, 2400);
+
+    assert_eq!(positions, vec![(305 + 2000) * FRAMES_PER_MS]);
+}
+
 /// What lining up costs the output callback, measured:
 /// `cargo test --release --lib lining_up_cost -- --ignored --nocapture`.
 /// It runs the callback of the chain with three voices and the recording taps, one

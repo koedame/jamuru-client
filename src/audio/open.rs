@@ -281,7 +281,7 @@ impl LinedUp {
             heard: vec![0.0; frame],
             own: vec![0.0; frame],
             own_held_back: vec![0.0; frame],
-            own_delay: super::time_align::AlignDelay::for_plan(mix.sample_rate()),
+            own_delay: mix.alignment().own_slot().attach(mix.sample_rate()),
             own_set_us: None,
             sample_rate: mix.sample_rate(),
             limiter,
@@ -315,10 +315,16 @@ impl LinedUp {
         for (sum, own) in out.iter_mut().zip(&self.own[..samples]) {
             *sum += own;
         }
-        let wanted_us = super::time_align::ms_to_us(alignment.own_delay_ms());
-        if self.own_set_us != Some(wanted_us) {
-            self.own_delay
-                .set_target_ms(self.sample_rate, wanted_us as f64 / 1000.0);
+        if alignment.own_slot().take_longer(&mut self.own_delay) {
+            self.own_set_us = None;
+        }
+        let wanted_us = alignment.own_slot().wanted_us();
+        let wanted_ms = wanted_us as f64 / 1000.0;
+        // A figure the line is too short for waits for the longer one that is on its way
+        if self.own_set_us != Some(wanted_us)
+            && wanted_ms <= self.own_delay.longest_ms(self.sample_rate)
+        {
+            self.own_delay.set_target_ms(self.sample_rate, wanted_ms);
             self.own_set_us = Some(wanted_us);
         }
         self.own_delay
@@ -997,5 +1003,50 @@ mod tests {
         let out = monitored_output(false);
 
         assert!(out.iter().all(|s| *s == 0.0), "{out:?}");
+    }
+
+    /// What the recording has of this app's own voice, one millisecond at a time, when the voice
+    /// is asked to be held back by `delay_ms` after the line was made
+    fn own_voice_recorded(delay_ms: f64, total_ms: usize) -> Vec<f32> {
+        const FRAME: u32 = 48;
+        let mix = PeerMix::new(2, 48_000, FRAME, Arc::new(AtomicU64::new(0)));
+        let mut lined_up = LinedUp::new(&mix, limiter_off());
+        mix.alignment().set_own_delay_ms(delay_ms);
+        let monitor = LocalMonitor::new(FRAME);
+        let mut tap = monitor.tap();
+        monitor.set_enabled(true);
+        let alignment = mix.alignment();
+        let mut recorded = Vec::new();
+        for _ in 0..total_ms {
+            tap.push(&[0.25; FRAME as usize]);
+            let mut out = vec![0.0; mix.frame_samples()];
+            lined_up.heard[..out.len()].fill(0.0);
+            lined_up.add_monitor(&monitor, &alignment, &mut out);
+            recorded.push(lined_up.heard(out.len())[0]);
+        }
+        recorded
+    }
+
+    #[test]
+    fn when_this_apps_own_voice_is_asked_to_be_held_back_by_far_more_than_the_line_it_started_with_it_is_held_back_by_that_much(
+    ) {
+        let recorded = own_voice_recorded(1500.0, 1700);
+
+        let first = recorded.iter().position(|s| s.abs() > 0.1);
+        assert!(
+            first.is_some_and(|ms| (1500..1510).contains(&ms)),
+            "the voice first comes out at {first:?} ms"
+        );
+    }
+
+    #[test]
+    fn when_this_apps_own_voice_is_held_back_by_a_little_it_comes_out_soon() {
+        let recorded = own_voice_recorded(20.0, 200);
+
+        let first = recorded.iter().position(|s| s.abs() > 0.1);
+        assert!(
+            first.is_some_and(|ms| (20..40).contains(&ms)),
+            "the voice first comes out at {first:?} ms"
+        );
     }
 }
