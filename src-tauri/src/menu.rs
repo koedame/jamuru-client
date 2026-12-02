@@ -100,9 +100,7 @@ impl Context {
             test_room: snapshot
                 .as_ref()
                 .is_some_and(|s| s.test_room_invite_code.is_some()),
-            in_room: snapshot
-                .as_ref()
-                .is_some_and(|s| s.phase == Phase::Connected),
+            in_room: snapshot.as_ref().is_some_and(crate::session::is_in_room),
         }
     }
 }
@@ -740,7 +738,7 @@ pub const QUIT_ACTION: &str = "quit_requested";
 
 /// Whether the session is in a room.
 pub fn in_room(app: &AppHandle) -> bool {
-    Context::from_app(app, WindowKind::Main).in_room
+    crate::session::in_room(app)
 }
 
 /// Asks the main window's screen to do `action`, bringing the window to the

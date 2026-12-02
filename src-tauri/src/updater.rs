@@ -36,7 +36,6 @@ use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use crate::config;
 use crate::watchdog::Watchdog;
-use crate::windows;
 
 pub(crate) mod startup;
 pub(crate) mod trial;
@@ -558,7 +557,7 @@ async fn install_newer<R: Runtime>(
     app: &AppHandle<R>,
     in_session: InSession,
 ) -> Result<Option<String>, UpdateError> {
-    if in_session.refuses(windows::is_in_session()) {
+    if in_session.refuses(in_session_now(app)) {
         return Err(UpdateError::InSession);
     }
     let turn = GATE.begin()?;
@@ -598,7 +597,7 @@ async fn install_newer<R: Runtime>(
     let turn = match in_session {
         InSession::Wait => {
             drop(turn);
-            wait_until_no_session(windows::is_in_session, SESSION_POLL_INTERVAL).await;
+            wait_until_no_session(|| in_session_now(app), SESSION_POLL_INTERVAL).await;
             if !config::load_config().unwrap_or_default().auto_update {
                 tracing::info!("Self-update was turned off while downloading; not installing");
                 return Ok(None);
@@ -606,7 +605,7 @@ async fn install_newer<R: Runtime>(
             GATE.begin()?
         }
         InSession::Install | InSession::Refuse => {
-            if in_session.refuses(windows::is_in_session()) {
+            if in_session.refuses(in_session_now(app)) {
                 return Err(UpdateError::InSession);
             }
             turn
@@ -746,6 +745,12 @@ async fn blocking_within<T: Send + 'static>(
         )),
         Err(_) => Err(UpdateError::TimedOut(step)),
     }
+}
+
+/// Whether the user is in a room now: what an install that must not cut the
+/// audio is held back by.
+pub(crate) fn in_session_now<R: Runtime>(app: &AppHandle<R>) -> bool {
+    crate::session::in_room(app)
 }
 
 /// Returns once `in_session` is false. The install ends in a restart, so it
