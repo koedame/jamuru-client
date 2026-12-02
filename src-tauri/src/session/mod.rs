@@ -536,7 +536,21 @@ mod tests {
             self.log.lock().unwrap().connections.len()
         }
 
-        /// How many times connection `n` (from 0) sent a message of `kind`.
+        /// The connections (counted from 0 in the order they were accepted) that sent a message
+        /// of `kind`, one entry per message, oldest first. Tells a second try on the same
+        /// connection from a message on another one when `count` is not what it should be.
+        fn connections_that_sent(&self, kind: &str) -> Vec<usize> {
+            self.log
+                .lock()
+                .unwrap()
+                .received
+                .iter()
+                .filter(|(_, k)| k == kind)
+                .map(|(connection, _)| *connection)
+                .collect()
+        }
+
+        /// How many messages of `kind` were received, over all connections.
         fn count(&self, kind: &str) -> usize {
             self.log
                 .lock()
@@ -1326,7 +1340,13 @@ mod tests {
         })
         .await;
 
-        assert_eq!(server.count("JoinRoom"), 2);
+        assert_eq!(
+            server.count("JoinRoom"),
+            2,
+            "the room is entered again once; JoinRoom came from connections {:?}, the session is at {:?}",
+            server.connections_that_sent("JoinRoom"),
+            app.state::<SessionState>().snapshot()
+        );
         assert!(
             audio.is_active(),
             "the audio session goes on while the room is entered again"
