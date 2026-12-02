@@ -243,14 +243,7 @@ pub fn config_set_peer_name(
     name: String,
     state: tauri::State<'_, ConfigState>,
 ) -> Result<(), String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("Peer name cannot be empty".to_string());
-    }
-    if trimmed.len() > 32 {
-        return Err("Peer name cannot exceed 32 characters".to_string());
-    }
-
+    let trimmed = jamjam::config::validate_peer_name(&name)?;
     state.modify(|config| config.peer_name = trimmed.to_string())?;
     Ok(())
 }

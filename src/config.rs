@@ -118,6 +118,29 @@ pub use crate::audio::AudioPreset;
 /// Default peer name
 const DEFAULT_PEER_NAME: &str = "User";
 
+/// The longest peer name, in characters (not bytes: a Japanese name must get
+/// as many characters as an English one). The signaling server accepts up to
+/// 64, so this is the app's own limit; the settings and entry-name inputs use
+/// the same number.
+pub const MAX_PEER_NAME_CHARS: usize = 32;
+
+/// Check a peer name and return it without the spaces around it
+///
+/// The one place that decides what a peer name may be: the settings command
+/// and [`AppConfig::validate`] both go through it.
+pub fn validate_peer_name(name: &str) -> Result<&str, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Peer name cannot be empty".to_string());
+    }
+    if trimmed.chars().count() > MAX_PEER_NAME_CHARS {
+        return Err(format!(
+            "Peer name cannot exceed {MAX_PEER_NAME_CHARS} characters"
+        ));
+    }
+    Ok(trimmed)
+}
+
 fn default_sample_rate() -> u32 {
     DEFAULT_SAMPLE_RATE
 }
@@ -367,6 +390,8 @@ impl AppConfig {
     ///
     /// Returns an error message if any value is invalid.
     pub fn validate(&self) -> Result<(), String> {
+        validate_peer_name(&self.peer_name)?;
+
         // Validate buffer size
         if !VALID_BUFFER_SIZES.contains(&self.buffer_size) {
             return Err(format!(
@@ -378,8 +403,8 @@ impl AppConfig {
         // Validate sample rate
         if !VALID_SAMPLE_RATES.contains(&self.sample_rate) {
             return Err(format!(
-                "Invalid sample rate: {}. Valid values are 44100, 48000, 96000",
-                self.sample_rate
+                "Invalid sample rate: {}. Valid values are {:?}",
+                self.sample_rate, VALID_SAMPLE_RATES
             ));
         }
 
@@ -807,6 +832,56 @@ mod tests {
         assert_eq!(config.buffer_size, 64); // Default
         assert_eq!(config.server_url, None);
         assert_eq!(config.sample_rate, 48000); // Default
+    }
+
+    #[test]
+    fn peer_name_of_32_japanese_characters_is_accepted() {
+        // 32 characters but 96 bytes in UTF-8
+        let name = "あ".repeat(MAX_PEER_NAME_CHARS);
+        let config = AppConfig {
+            peer_name: name.clone(),
+            ..Default::default()
+        };
+        assert!(config.validate().is_ok());
+        assert_eq!(validate_peer_name(&name), Ok(name.as_str()));
+    }
+
+    #[test]
+    fn peer_name_of_33_characters_is_refused_whatever_their_width() {
+        for unit in ["a", "あ", "é"] {
+            let config = AppConfig {
+                peer_name: unit.repeat(MAX_PEER_NAME_CHARS + 1),
+                ..Default::default()
+            };
+            assert!(config.validate().is_err(), "33 x {unit} was accepted");
+        }
+    }
+
+    #[test]
+    fn peer_name_is_measured_without_the_spaces_around_it() {
+        let padded = format!("  {}  ", "a".repeat(MAX_PEER_NAME_CHARS));
+        assert_eq!(
+            validate_peer_name(&padded),
+            Ok("a".repeat(MAX_PEER_NAME_CHARS).as_str())
+        );
+    }
+
+    #[test]
+    fn peer_name_of_only_spaces_is_refused() {
+        assert!(validate_peer_name("   ").is_err());
+        assert!(validate_peer_name("").is_err());
+    }
+
+    #[test]
+    fn sample_rate_error_lists_every_valid_rate() {
+        let config = AppConfig {
+            sample_rate: 22050,
+            ..Default::default()
+        };
+        let message = config.validate().unwrap_err();
+        for rate in VALID_SAMPLE_RATES {
+            assert!(message.contains(&rate.to_string()), "{message}");
+        }
     }
 
     #[test]
