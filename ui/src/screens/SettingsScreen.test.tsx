@@ -42,8 +42,8 @@ beforeEach(() => {
         return { current: '0.1.0-128', support: 'install' };
       case 'update_check':
         return { kind: 'up_to_date' };
-      case 'window_is_in_session':
-        return false;
+      case 'session_get':
+        return { phase: 'server_connected' };
       default:
         return undefined;
     }

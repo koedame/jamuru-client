@@ -24,7 +24,15 @@ use crate::config::AppConfig;
 /// - `peer_name`: the user's display name
 /// - `input_device_id` / `output_device_id`: sent in `audio_env` instead, so
 ///   that choosing a device is one change and one line, not two
-pub const LEFT_OUT: [&str; 3] = ["peer_name", "input_device_id", "output_device_id"];
+/// - `terms_version` / `terms_accepted_at`: which terms the user agreed to and
+///   when. Kept on the device only; it is never sent anywhere
+pub const LEFT_OUT: [&str; 5] = [
+    "peer_name",
+    "input_device_id",
+    "output_device_id",
+    "terms_version",
+    "terms_accepted_at",
+];
 
 /// The setting that holds a URL. It is sent as [`origin_of`] its value.
 const SERVER_URL: &str = "server_url";

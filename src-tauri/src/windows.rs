@@ -1,12 +1,11 @@
 //! Window management for Tauri multi-window application
 //!
 //! Provides programmatic window creation and management for:
-//! - Connection Window: Session join/create UI (shown when disconnected)
-//! - Mixer Window: DAW-style mixing console (shown when connected)
-//! - Chat Window: Text communication (shown when connected)
+//! - Chat Window: Text communication (shown when in a room)
 //! - Settings Window: Audio/display settings (modal, on-demand)
-
-use std::sync::atomic::{AtomicBool, Ordering};
+//!
+//! Whether the app is in a room is not kept here: it is the session's
+//! (`session::in_room`).
 
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
 use tracing::{debug, info, warn};
@@ -14,80 +13,10 @@ use tracing::{debug, info, warn};
 /// Window labels (used as unique identifiers)
 pub mod labels {
     pub const MAIN: &str = "main";
-    pub const CONNECTION: &str = "connection";
-    pub const MIXER: &str = "mixer";
     pub const CHAT: &str = "chat";
     pub const SETTINGS: &str = "settings";
     /// Shown while the app updates before it opens.
     pub const UPDATING: &str = "updating";
-}
-
-/// Global state to track if we're in a connected session
-static IN_SESSION: AtomicBool = AtomicBool::new(false);
-
-/// Check if currently in a session
-pub fn is_in_session() -> bool {
-    IN_SESSION.load(Ordering::Relaxed)
-}
-
-/// Set session state
-fn set_session_state(in_session: bool) {
-    IN_SESSION.store(in_session, Ordering::Relaxed);
-}
-
-/// Create the connection window
-///
-/// This is the initial window shown when the app starts.
-/// Fixed size, non-resizable.
-pub fn create_connection_window(app: &AppHandle) -> tauri::Result<()> {
-    // Check if window already exists
-    if app.get_webview_window(labels::CONNECTION).is_some() {
-        debug!("Connection window already exists");
-        return Ok(());
-    }
-
-    info!("Creating connection window");
-
-    WebviewWindowBuilder::new(
-        app,
-        labels::CONNECTION,
-        WebviewUrl::App("index.html".into()),
-    )
-    .title("jamuru")
-    .inner_size(400.0, 300.0)
-    .min_inner_size(320.0, 280.0)
-    .resizable(false)
-    .center()
-    .build()?;
-
-    Ok(())
-}
-
-/// Create the mixer window
-///
-/// DAW-style mixing console for volume/pan control.
-/// Resizable with minimum size constraints.
-pub fn create_mixer_window(app: &AppHandle) -> tauri::Result<()> {
-    // Check if window already exists
-    if app.get_webview_window(labels::MIXER).is_some() {
-        debug!("Mixer window already exists");
-        return Ok(());
-    }
-
-    info!("Creating mixer window");
-
-    WebviewWindowBuilder::new(
-        app,
-        labels::MIXER,
-        WebviewUrl::App("index.html#/mixer".into()),
-    )
-    .title("jamuru - Mixer")
-    .inner_size(800.0, 600.0)
-    .min_inner_size(600.0, 400.0)
-    .resizable(true)
-    .build()?;
-
-    Ok(())
 }
 
 /// Create the chat window
@@ -189,64 +118,6 @@ fn open_settings(app: &AppHandle, tab: Option<&str>, check_update: bool) -> taur
     Ok(())
 }
 
-/// Transition to connected state
-///
-/// - Closes the connection window
-/// - Opens mixer and chat windows
-pub fn transition_to_connected(app: &AppHandle) -> tauri::Result<()> {
-    info!("Transitioning to connected state");
-    set_session_state(true);
-
-    // Close connection window
-    if let Some(window) = app.get_webview_window(labels::CONNECTION) {
-        debug!("Closing connection window");
-        window.close()?;
-    }
-
-    // Create session windows
-    create_mixer_window(app)?;
-    create_chat_window(app)?;
-
-    // Emit event to notify all windows
-    app.emit("session:connected", ())?;
-
-    Ok(())
-}
-
-/// Transition to disconnected state
-///
-/// - Closes mixer and chat windows
-/// - Opens the connection window
-pub fn transition_to_disconnected(app: &AppHandle, reason: Option<&str>) -> tauri::Result<()> {
-    info!("Transitioning to disconnected state: {:?}", reason);
-    set_session_state(false);
-
-    // Emit event to notify all windows before closing
-    app.emit(
-        "session:disconnected",
-        reason.unwrap_or("User left the session"),
-    )?;
-
-    // Close session windows
-    if let Some(window) = app.get_webview_window(labels::MIXER) {
-        debug!("Closing mixer window");
-        let _ = window.close();
-    }
-    if let Some(window) = app.get_webview_window(labels::CHAT) {
-        debug!("Closing chat window");
-        let _ = window.close();
-    }
-    if let Some(window) = app.get_webview_window(labels::SETTINGS) {
-        debug!("Closing settings window");
-        let _ = window.close();
-    }
-
-    // Create connection window
-    create_connection_window(app)?;
-
-    Ok(())
-}
-
 /// Toggle settings window visibility
 #[allow(dead_code)]
 pub fn toggle_settings_window(app: &AppHandle) -> tauri::Result<()> {
@@ -263,7 +134,7 @@ pub fn toggle_settings_window(app: &AppHandle) -> tauri::Result<()> {
 
 /// Toggle chat window visibility (for session state only)
 pub fn toggle_chat_window(app: &AppHandle) -> tauri::Result<()> {
-    if !is_in_session() {
+    if !crate::session::in_room(app) {
         warn!("Cannot toggle chat window: not in session");
         return Ok(());
     }
@@ -315,7 +186,7 @@ pub async fn window_toggle_chat(app: AppHandle) -> Result<(), String> {
 /// Show chat window
 #[tauri::command]
 pub async fn window_show_chat(app: AppHandle) -> Result<(), String> {
-    if !is_in_session() {
+    if !crate::session::in_room(&app) {
         return Err("Not in session".to_string());
     }
 
@@ -335,27 +206,6 @@ pub fn window_hide_chat(app: AppHandle) -> Result<(), String> {
     } else {
         Ok(())
     }
-}
-
-/// Transition to connected state (called when session starts)
-#[tauri::command]
-pub async fn window_session_connected(app: AppHandle) -> Result<(), String> {
-    transition_to_connected(&app).map_err(|e| e.to_string())
-}
-
-/// Transition to disconnected state (called when session ends)
-#[tauri::command]
-pub async fn window_session_disconnected(
-    app: AppHandle,
-    reason: Option<String>,
-) -> Result<(), String> {
-    transition_to_disconnected(&app, reason.as_deref()).map_err(|e| e.to_string())
-}
-
-/// Get current session state
-#[tauri::command]
-pub fn window_is_in_session() -> bool {
-    is_in_session()
 }
 
 /// Focus a specific window by label
@@ -511,18 +361,5 @@ mod tests {
         ] {
             assert!(granted(label), "{} may not listen", label);
         }
-    }
-
-    #[test]
-    fn test_session_state() {
-        // Reset state
-        set_session_state(false);
-        assert!(!is_in_session());
-
-        set_session_state(true);
-        assert!(is_in_session());
-
-        set_session_state(false);
-        assert!(!is_in_session());
     }
 }

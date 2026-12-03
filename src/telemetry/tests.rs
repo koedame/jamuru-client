@@ -513,11 +513,44 @@ fn when_settings_are_sent_the_name_is_not_in_the_line() {
 }
 
 #[test]
-fn when_the_left_out_list_is_read_it_is_exactly_the_three_named_items() {
+fn when_the_terms_were_agreed_to_neither_the_version_nor_the_time_is_in_the_line() {
+    // The agreement is kept on the device only and never sent anywhere.
+    let config = AppConfig {
+        terms_version: Some(1),
+        terms_accepted_at: Some(1_790_000_000),
+        ..AppConfig::default()
+    };
+
+    let (body, line) = settings_line_for(&config);
+
+    for name in ["terms_version", "terms_accepted_at"] {
+        assert!(
+            line["settings"].get(name).is_none(),
+            "{name} is in the settings: {body}"
+        );
+    }
+    assert!(
+        !body.contains("1790000000"),
+        "the time of the agreement reached the line: {body}"
+    );
+    assert_valid(&line);
+}
+
+#[test]
+fn when_the_left_out_list_is_read_it_is_exactly_the_five_named_items() {
     let mut names = settings::LEFT_OUT.to_vec();
     names.sort_unstable();
 
-    assert_eq!(names, ["input_device_id", "output_device_id", "peer_name"]);
+    assert_eq!(
+        names,
+        [
+            "input_device_id",
+            "output_device_id",
+            "peer_name",
+            "terms_accepted_at",
+            "terms_version"
+        ]
+    );
 }
 
 #[test]
