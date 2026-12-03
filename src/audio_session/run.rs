@@ -59,6 +59,7 @@ pub(super) async fn run(
         input_limiter,
         output_limiter,
         voice_priority,
+        wifi_media_streaming,
         mut input_channels,
         mut output_channels,
         input_signal,
@@ -117,6 +118,10 @@ pub(super) async fn run(
     if voice_priority {
         mark_voice(&prepared_socket);
     }
+    // Held until this function returns, which is when the session ends
+    let _wifi_mode = wifi_media_streaming
+        .then(crate::network::MediaStreamingMode::enter)
+        .flatten();
     enlarge_socket_buffers(&prepared_socket);
     let mux = UdpMux::from_std(prepared_socket)
         .map_err(|e| format!("Failed to adopt the prepared audio socket: {}", e))?;
