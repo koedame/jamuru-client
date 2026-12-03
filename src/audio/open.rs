@@ -14,8 +14,8 @@ use serde::Serialize;
 use super::mic_access::{MicAccess, MicSystem};
 use super::taps::taps;
 use super::{
-    capture_attempts, input_devices, output_devices, pair_in_use, rms_level, AudioEngine,
-    AudioError, BurstProbe, DeviceId, Devices, LocalMonitor, MonitorTap, OutputRoute, PeerMix,
+    capture_attempts, input_devices, output_devices, pair_in_use, rms_level, AudioDeviceId,
+    AudioEngine, AudioError, BurstProbe, Devices, LocalMonitor, MonitorTap, OutputRoute, PeerMix,
     RecordingFeed, RecordingTap, SwitchedLimiter,
 };
 #[cfg(target_os = "windows")]
@@ -71,7 +71,7 @@ pub struct DeviceProblem {
 pub fn note_device_problem(
     problems: &RwLock<Vec<DeviceProblem>>,
     side: DeviceSide,
-    device: Option<&DeviceId>,
+    device: Option<&AudioDeviceId>,
     sample_rate: u32,
     error: &AudioError,
 ) {
@@ -88,7 +88,7 @@ pub fn note_device_problem(
 pub fn note_trouble(
     problems: &RwLock<Vec<DeviceProblem>>,
     side: DeviceSide,
-    device: Option<&DeviceId>,
+    device: Option<&AudioDeviceId>,
     sample_rate: u32,
     trouble: DeviceTrouble,
 ) {
@@ -346,7 +346,7 @@ impl LinedUp {
 /// The saved pair is not touched.
 pub fn start_playout<S>(
     engine: &mut AudioEngine,
-    device_id: Option<&DeviceId>,
+    device_id: Option<&AudioDeviceId>,
     saved: (u32, Option<u32>),
     frame_samples: usize,
     make_source: impl Fn() -> S,
@@ -459,7 +459,7 @@ pub fn on_captured_frame(
 #[allow(clippy::too_many_arguments)]
 pub fn start_capture_ring(
     engine: &mut AudioEngine,
-    device_id: Option<&DeviceId>,
+    device_id: Option<&AudioDeviceId>,
     wanted: u16,
     selected: (u32, Option<u32>),
     frame_size: usize,
@@ -530,7 +530,7 @@ pub fn capture_or_silence(
     opened: Result<CaptureRing, AudioError>,
     wanted_channels: u16,
     device_problems: &RwLock<Vec<DeviceProblem>>,
-    device: Option<&DeviceId>,
+    device: Option<&AudioDeviceId>,
     sample_rate: u32,
 ) -> CaptureRing {
     match opened {
@@ -558,8 +558,8 @@ pub fn capture_or_silence(
 #[allow(clippy::too_many_arguments)]
 pub fn open_asio(
     driver_name: &str,
-    input_id: Option<&DeviceId>,
-    output_id: Option<&DeviceId>,
+    input_id: Option<&AudioDeviceId>,
+    output_id: Option<&AudioDeviceId>,
     sample_rate: u32,
     frame_size: u32,
     frame_samples: usize,

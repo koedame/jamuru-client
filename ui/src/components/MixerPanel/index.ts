@@ -4,7 +4,7 @@
 
 // Main component
 export { MixerPanel, default } from "./MixerPanel";
-export type { MixerPanelProps, Channel } from "./MixerPanel";
+export type { MixerPanelProps, MixerChannel } from "./MixerPanel";
 
 // Sub-components
 export { ChannelStrip } from "./ChannelStrip";

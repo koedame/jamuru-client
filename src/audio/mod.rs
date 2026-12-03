@@ -61,7 +61,7 @@ pub use conceal::Concealer;
 pub use device::{
     choose_device, device_in_use, driver_name_of, find_device, is_asio_id, list_input_devices,
     list_output_devices, resolve_input_device, resolve_output_device, shared_asio_driver,
-    AudioDevice, ChooseDeviceError, DeviceId,
+    AudioDevice, AudioDeviceId, ChooseDeviceError,
 };
 pub(crate) use device::{is_bluetooth, stable_device_id};
 pub use driver::{bounded, LIST_TIMEOUT, OPEN_TIMEOUT};
