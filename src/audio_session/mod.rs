@@ -130,6 +130,8 @@ pub struct Params {
     pub output_limiter: bool,
     /// Whether the audio packets are marked as voice
     pub voice_priority: bool,
+    /// Whether Windows' Wi-Fi media streaming mode is held for the session (ignored elsewhere)
+    pub wifi_media_streaming: bool,
     /// Which channels of a multi-channel interface are read (1-based)
     pub input_channels: (u32, Option<u32>),
     /// Which channels of a multi-channel interface are played on (1-based)
