@@ -265,7 +265,15 @@ jobs:
         # A beta (a tag with a `-`) also gets remote debugging, its
         # own place to look for updates and its own version; a
         # release and a rehearsal (no tag) do not.
-        run: cargo tauri build --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json ${{ contains(needs.prepare.outputs.tag, '-') && format('--config src-tauri/tauri.updater.beta.conf.json --config {0}/build-version.conf.json --features debug-remote', runner.temp) || '' }}
+        #
+        # Tauri fetches the Windows installer's tools (NSIS) itself, and GitHub's
+        # download servers answer 504 for minutes at a time. The script runs the
+        # build again, after a wait, only when its output shows such a failure
+        # (a build that passes is not slowed down, any other failure stops at
+        # once). `shell: bash` so the same call works on every runner; the
+        # path is quoted because a Windows one has backslashes.
+        shell: bash
+        run: scripts/retry-transient.sh cargo tauri build --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json ${{ contains(needs.prepare.outputs.tag, '-') && format('--config src-tauri/tauri.updater.beta.conf.json --config "{0}/build-version.conf.json" --features debug-remote', runner.temp) || '' }}
 
       # The point of the fixed certificate is a requirement that does not
       # change between builds. Stops the build if the app came out ad-hoc
