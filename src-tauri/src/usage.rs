@@ -333,6 +333,20 @@ impl UsageState {
         self.flush_in_background();
     }
 
+    /// The room was told `candidates` as the user's addresses, found with the router asked
+    /// (or not) as `streaming` last did: the session keeps the addresses and how that went.
+    pub fn addresses_told(
+        &self,
+        streaming: &StreamingState,
+        candidates: &[jamjam::network::AddressCandidate],
+    ) {
+        let router_result = streaming.router_result();
+        self.reporter.with_session(|tally| {
+            tally.set_local_candidates(candidates);
+            tally.set_upnp(router_result);
+        });
+    }
+
     pub fn participant_joined(&self) {
         self.reporter
             .with_session(|tally| tally.participant_joined());
@@ -500,6 +514,7 @@ fn read_link(streaming: &StreamingState, reporter: &UsageReporter) {
     let readings = streaming.link_readings();
     let (underruns, reconnects) = (streaming.underruns(), streaming.reconnects());
     let (link, giveups) = (streaming.link_snapshot(), streaming.silence_giveups());
+    let link_failures = streaming.link_failures();
     let mut new_giveups = 0;
     reporter.with_session(|tally| {
         for (rtt_ms, loss_rate, _) in &readings {
@@ -512,6 +527,7 @@ fn read_link(streaming: &StreamingState, reporter: &UsageReporter) {
         tally.add_xruns_total(underruns);
         tally.add_reconnects_total(reconnects);
         tally.set_link(link);
+        tally.add_link_failures_total(link_failures);
         new_giveups = tally.new_silence_giveups(giveups);
     });
     for _ in 0..new_giveups {
@@ -720,6 +736,72 @@ mod tests {
         assert_eq!(end["route_confirmed"], false);
         assert!(end["connect_ms"].is_u64(), "{end}");
         assert!(end["first_audio_ms"].is_u64(), "{end}");
+    }
+
+    /// A link whose check ended in an error is a failure the session end counts, once however
+    /// often the sampler reads the total, even though no link ever came up to describe.
+    #[tokio::test]
+    async fn when_a_link_could_not_be_set_up_the_session_end_counts_one_failure_and_no_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let reporter = UsageReporter::new(
+            Some(dir.path().to_path_buf()),
+            "test",
+            Arc::new(NoTransport),
+            true,
+        );
+        let app = tauri::test::mock_app();
+        app.manage(UsageState::with_reporter(reporter.clone()));
+        app.manage(StreamingState::new());
+        let usage = app.state::<UsageState>();
+        let streaming = app.state::<StreamingState>();
+
+        usage.session_started(app.handle(), SessionMode::Join, 2);
+        streaming.add_link_failure_for_test();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        usage.session_ended(&streaming, EndReason::Disconnected);
+
+        let lines = reported_lines(&reporter);
+        let end = lines.iter().find(|l| l["event"] == "session_end").unwrap();
+        assert_eq!(end["link_failures"], 1, "{end}");
+        assert_eq!(end["peers_max"], 2);
+        assert!(end.get("route").is_none(), "{end}");
+    }
+
+    /// What asking the router came to is what the session end says, for each way it can go.
+    #[tokio::test]
+    async fn when_the_room_was_told_its_addresses_the_session_end_says_how_the_router_answered() {
+        use jamjam::network::UpnpResult;
+        let cases = [
+            (UpnpResult::Opened, "opened"),
+            (UpnpResult::Off, "off"),
+            (UpnpResult::NoRouter, "no_router"),
+            (UpnpResult::NotPublic, "not_public"),
+            (UpnpResult::Refused, "refused"),
+            (UpnpResult::TimedOut, "timed_out"),
+        ];
+        for (result, word) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let reporter = UsageReporter::new(
+                Some(dir.path().to_path_buf()),
+                "test",
+                Arc::new(NoTransport),
+                true,
+            );
+            let app = tauri::test::mock_app();
+            app.manage(UsageState::with_reporter(reporter.clone()));
+            app.manage(StreamingState::new());
+            let usage = app.state::<UsageState>();
+            let streaming = app.state::<StreamingState>();
+            streaming.set_router_result_for_test(Some(result));
+
+            usage.session_started(app.handle(), SessionMode::Join, 2);
+            usage.addresses_told(&streaming, &[]);
+            usage.session_ended(&streaming, EndReason::Left);
+
+            let lines = reported_lines(&reporter);
+            let end = lines.iter().find(|l| l["event"] == "session_end").unwrap();
+            assert_eq!(end["upnp"], word, "{end}");
+        }
     }
 
     #[tokio::test]

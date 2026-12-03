@@ -29,7 +29,7 @@ use std::thread::JoinHandle;
 use uuid::Uuid;
 
 use crate::audio::{AudioPreset, BurstProbe, WasapiMode};
-use crate::network::LinkIdentity;
+use crate::network::{CandidateOrigins, LinkIdentity};
 
 pub use shared::{BandwidthSnapshot, Flights, LinkReport, LinkReports, Shared, MAX_LINKS};
 
@@ -44,6 +44,9 @@ pub struct LinkTarget {
     /// Their addresses, best first. All are raced, so one on the same network
     /// is reached directly instead of only through its public address.
     pub candidates: Vec<SocketAddr>,
+    /// How each of them came to be published (a host address, what STUN saw, a port their router
+    /// forwards). Says what the link rests on once it is up; not part of which link this is.
+    pub origins: CandidateOrigins,
     /// Our key in the room and the key the server gave for them: with them
     /// the link is checked to be theirs (`Connection::verify_peer`). A peer
     /// the server gave no key for is not linked to.

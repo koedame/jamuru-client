@@ -65,6 +65,37 @@ pub enum PortMappingError {
     TimedOut,
 }
 
+impl PortMappingError {
+    /// The kind of answer this is, as the usage log words it.
+    pub fn result(&self) -> UpnpResult {
+        match self {
+            Self::NoRouter(_) => UpnpResult::NoRouter,
+            Self::NotPublic(_) => UpnpResult::NotPublic,
+            Self::Refused(_) => UpnpResult::Refused,
+            Self::TimedOut => UpnpResult::TimedOut,
+        }
+    }
+}
+
+/// How asking the router to open the audio port went, in a word. Only the kind of answer: no
+/// address, no port, no make of router. It is what the usage log reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpnpResult {
+    /// The router forwards the audio port
+    Opened,
+    /// The setting "Open the router's port automatically" is off: the router was not asked
+    Off,
+    /// Nothing answered the search, or what answered is not a router that maps ports
+    NoRouter,
+    /// The router's outside address is not a public one (the router is behind another NAT)
+    NotPublic,
+    /// The router answered and did not map the port
+    Refused,
+    /// The router did not answer in time
+    TimedOut,
+}
+
 /// A port the router forwards to the audio socket, kept alive until closed or dropped
 pub struct PortMapping {
     external: SocketAddr,

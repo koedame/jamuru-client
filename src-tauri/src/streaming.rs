@@ -60,6 +60,9 @@ pub struct StreamingState {
     /// until the audio session stops, so the address the room was told stays open for as long
     /// as the socket is in use.
     port_mapping: std::sync::Mutex<Option<jamjam::network::PortMapping>>,
+    /// How the latest asking of STUN (and the router) for the audio socket's address went, as
+    /// far as the router is concerned. `None` before any, and when no socket could be asked through.
+    router_result: std::sync::Mutex<Option<jamjam::network::UpnpResult>>,
     /// While the microphone is held muted behind a question put to the person,
     /// what lifting the hold goes back to. `None` when nothing
     /// holds it.
@@ -110,6 +113,7 @@ impl StreamingState {
             told_candidates: std::sync::Mutex::new(None),
             audio_families: std::sync::Mutex::new(jamjam::network::IpFamilies::V4_ONLY),
             port_mapping: std::sync::Mutex::new(None),
+            router_result: std::sync::Mutex::new(None),
             mute_hold: std::sync::Mutex::new(None),
             standing: std::sync::Mutex::new(HashMap::new()),
             #[cfg(test)]
@@ -478,10 +482,12 @@ impl StreamingState {
         &self,
         ask_router: bool,
     ) -> Option<Vec<jamjam::network::AddressCandidate>> {
+        *self.router_result.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let gathered = {
             let prepared = self.prepared_socket.lock().await;
             jamjam::network::gather_candidates_on(prepared.as_ref()?, ask_router).await?
         };
+        *self.router_result.lock().unwrap_or_else(|e| e.into_inner()) = Some(gathered.router);
         let previous = std::mem::replace(
             &mut *self.port_mapping.lock().unwrap_or_else(|e| e.into_inner()),
             gathered.port_mapping,
@@ -490,6 +496,12 @@ impl StreamingState {
             previous.close().await;
         }
         Some(gathered.candidates)
+    }
+
+    /// How asking the router to forward the audio port went the last time the room's address
+    /// was gathered. `None` when no socket was there to ask through.
+    pub(crate) fn router_result(&self) -> Option<jamjam::network::UpnpResult> {
+        *self.router_result.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Takes the router's forward of the audio port away, when there is one
@@ -650,6 +662,12 @@ impl StreamingState {
         self.shared.silence_giveups.load(Ordering::Relaxed)
     }
 
+    /// Times a link never came up since streaming last started: the check of the peer's
+    /// addresses ended in an error.
+    pub(crate) fn link_failures(&self) -> u64 {
+        self.shared.link_failures.load(Ordering::Relaxed)
+    }
+
     /// How the session's first link came up. Empty before there is one.
     pub(crate) fn link_snapshot(&self) -> LinkSnapshot {
         self.shared
@@ -701,6 +719,18 @@ impl StreamingState {
     #[cfg(test)]
     pub(crate) fn set_link_facts_for_test(&self, facts: Arc<jamjam::network::LinkFacts>) {
         *self.shared.link_facts.write().unwrap() = Some(facts);
+    }
+
+    /// Stands in for the audio thread finding that a link could not be set up.
+    #[cfg(test)]
+    pub(crate) fn add_link_failure_for_test(&self) {
+        self.shared.link_failures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Stands in for the router having been asked as `result` says.
+    #[cfg(test)]
+    pub(crate) fn set_router_result_for_test(&self, result: Option<jamjam::network::UpnpResult>) {
+        *self.router_result.lock().unwrap() = result;
     }
 
     /// Stands in for the audio thread giving up an established link.
@@ -2047,6 +2077,7 @@ mod tests {
             LinkTarget {
                 peer: peer(2),
                 candidates: vec!["192.0.2.2:5000".parse().unwrap()],
+                origins: Vec::new(),
                 link: (jamjam::network::LinkIdentity::generate(), None),
                 advertised_just_now: false,
             },
@@ -2084,6 +2115,7 @@ mod tests {
             LinkTarget {
                 peer: peer(2),
                 candidates: Vec::new(),
+                origins: Vec::new(),
                 link: (jamjam::network::LinkIdentity::generate(), None),
                 advertised_just_now: false,
             },
@@ -2096,6 +2128,65 @@ mod tests {
 
         assert!(refused.is_err());
         assert!(!app.state::<StreamingState>().is_active());
+    }
+
+    /// A peer that published nothing the app can send to ends the check at once. The link never
+    /// comes up, and that is counted for the usage log: it is not an error anywhere else.
+    #[tokio::test]
+    async fn a_link_whose_check_ends_in_an_error_is_counted_as_a_failure() {
+        let app = tauri::test::mock_app();
+        let dir = tempfile::tempdir().unwrap();
+        let streaming = StreamingState::new();
+        streaming.stand_in_devices_for_test(
+            jamjam::audio_session::InputSignal::Tone(440.0),
+            dir.path().join("played.f32"),
+        );
+        app.manage(streaming);
+        app.manage(crate::config::ConfigState::at(
+            dir.path().join("config.toml"),
+            crate::config::AppConfig::default(),
+        ));
+        app.manage(crate::settings::SettingsState::new());
+        app.manage(crate::usage::UsageState::with_reporter(
+            jamjam::telemetry::UsageReporter::new(
+                None,
+                "test",
+                Arc::new(jamjam::telemetry::NoTransport),
+                false,
+            ),
+        ));
+        let theirs = jamjam::network::LinkIdentity::generate().public_key();
+        app.state::<StreamingState>()
+            .prepare_socket()
+            .await
+            .unwrap();
+
+        streaming_link(
+            LinkTarget {
+                peer: peer(2),
+                // An address that names no host: nothing can be sent to it
+                candidates: vec!["0.0.0.0:5000".parse().unwrap()],
+                origins: Vec::new(),
+                link: (jamjam::network::LinkIdentity::generate(), Some(theirs)),
+                advertised_just_now: false,
+            },
+            app.state(),
+            app.state(),
+            app.state(),
+            app.state(),
+        )
+        .await
+        .unwrap();
+
+        let state = app.state::<StreamingState>();
+        for _ in 0..200 {
+            if state.link_failures() > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(state.link_failures(), 1);
+        streaming_stop(app.state()).await.unwrap();
     }
 
     /// After audio starts the socket belongs to the audio session, so the

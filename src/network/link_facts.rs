@@ -61,6 +61,41 @@ impl LinkRoute {
     }
 }
 
+/// How the peer came to publish the address the link runs on. It tells a link that rests on
+/// a port the peer's router was asked to open from one that rests on what STUN saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateOrigin {
+    /// An address of one of the peer's own network interfaces
+    Host,
+    /// The public address a STUN server saw the peer's audio socket at
+    Stun,
+    /// A port the peer's router was asked to forward (UPnP) and agreed to
+    RouterMapped,
+}
+
+impl CandidateOrigin {
+    fn to_u8(self) -> u8 {
+        match self {
+            Self::Host => 1,
+            Self::Stun => 2,
+            Self::RouterMapped => 3,
+        }
+    }
+
+    fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            1 => Some(Self::Host),
+            2 => Some(Self::Stun),
+            3 => Some(Self::RouterMapped),
+            _ => None,
+        }
+    }
+}
+
+/// The peer's addresses and how each came to be published.
+pub type CandidateOrigins = Vec<(SocketAddr, CandidateOrigin)>;
+
 /// Why the link runs on the address it does
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -226,6 +261,9 @@ pub struct LinkSnapshot {
     pub punched_first: Option<bool>,
     /// How many times the route moved to another address after the link went up.
     pub route_moves: u32,
+    /// How the peer came to publish the address the link is on. `None` when the peer did not
+    /// publish it as a candidate (an address it was heard from, or one it only gave the old way).
+    pub route_origin: Option<CandidateOrigin>,
 }
 
 impl LinkSnapshot {
@@ -252,6 +290,10 @@ pub struct LinkFacts {
     /// 0 = never punched again, 1 = second, 2 = first in the latest try
     punched_first: AtomicU8,
     route_moves: AtomicU32,
+    /// 0 = not known, else [`CandidateOrigin::to_u8`]
+    route_origin: AtomicU8,
+    /// What the peer published, to say how the address in use came to be
+    origins: Mutex<CandidateOrigins>,
     up_at: Mutex<Option<Instant>>,
 }
 
@@ -277,8 +319,27 @@ impl LinkFacts {
             punch_tries: AtomicU32::new(0),
             punched_first: AtomicU8::new(0),
             route_moves: AtomicU32::new(0),
+            route_origin: AtomicU8::new(0),
+            origins: Mutex::new(Vec::new()),
             up_at: Mutex::new(None),
         }
+    }
+
+    /// What the peer published, before the link goes up: how each of its addresses came to be.
+    pub fn set_candidate_origins(&self, origins: CandidateOrigins) {
+        *self.origins.lock().unwrap_or_else(|e| e.into_inner()) = origins;
+    }
+
+    fn remember_origin_of(&self, addr: SocketAddr) {
+        let origin = self
+            .origins
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(candidate, _)| *candidate == addr)
+            .map(|(_, origin)| origin.to_u8());
+        self.route_origin
+            .store(origin.unwrap_or(0), Ordering::Relaxed);
     }
 
     /// The link went up on `addr`, `started` being when connecting began.
@@ -287,6 +348,7 @@ impl LinkFacts {
         self.route
             .store(LinkRoute::of(addr).to_u8(), Ordering::Relaxed);
         self.route_confirmed.store(confirmed, Ordering::Relaxed);
+        self.remember_origin_of(addr);
         self.connect_ms.store(
             u64::try_from(now.duration_since(started).as_millis()).unwrap_or(u64::MAX - 1),
             Ordering::Relaxed,
@@ -301,6 +363,7 @@ impl LinkFacts {
         self.route
             .store(LinkRoute::of(addr).to_u8(), Ordering::Relaxed);
         self.route_confirmed.store(false, Ordering::Relaxed);
+        self.remember_origin_of(addr);
         self.route_moves.fetch_add(1, Ordering::Relaxed);
         self.chosen_because(RouteReason::Followed);
     }
@@ -397,6 +460,8 @@ impl LinkFacts {
                 value => Some(value == 2),
             },
             route_moves: self.route_moves.load(Ordering::Relaxed),
+            route_origin: route
+                .and_then(|_| CandidateOrigin::from_u8(self.route_origin.load(Ordering::Relaxed))),
         }
     }
 }

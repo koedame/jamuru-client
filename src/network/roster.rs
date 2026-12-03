@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use uuid::Uuid;
 
 use super::encryption::LinkClaim;
-use super::{ConnectionState, PeerInfo, MAX_PEERS_PER_ROOM};
+use super::{CandidateOrigins, ConnectionState, PeerInfo, MAX_PEERS_PER_ROOM};
 
 /// How the audio link to one participant is doing, as far as deciding what to
 /// do about it goes
@@ -61,6 +61,8 @@ pub enum Audio {
     Start {
         peer: Uuid,
         candidates: Vec<SocketAddr>,
+        /// How each of those came to be published: what the link's address is said to rest on
+        origins: CandidateOrigins,
         /// The key the server gave for `peer`, which its key exchange is checked against
         link_key: Option<String>,
     },
@@ -482,6 +484,7 @@ impl Roster {
             audio.push(Audio::Start {
                 peer: peer.id,
                 candidates,
+                origins: peer.candidate_origins(),
                 link_key: peer.link_key.clone(),
             });
         }
@@ -515,6 +518,7 @@ impl Roster {
             Audio::Start {
                 peer,
                 candidates,
+                origins: info.candidate_origins(),
                 link_key: info.link_key.clone(),
             },
         ]
@@ -541,7 +545,7 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::{AddressCandidate, LinkIdentity};
+    use crate::network::{AddressCandidate, CandidateOrigin, LinkIdentity};
 
     fn me() -> Uuid {
         Uuid::from_u128(1)
@@ -584,6 +588,7 @@ mod tests {
         Audio::Start {
             peer: Uuid::from_u128(id),
             candidates: vec![addr.parse().unwrap()],
+            origins: vec![(addr.parse().unwrap(), CandidateOrigin::Host)],
             link_key: Some(key(id)),
         }
     }

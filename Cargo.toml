@@ -10,6 +10,9 @@ repository = "https://github.com/koedame/jamuru-client"
 [features]
 default = []
 opus-codec = ["dep:opus"]
+# Usage reporting starts on (the beta build). Absent from release builds, where
+# it starts off. The user can switch it off in Settings either way.
+usage-reporting-default-on = []
 
 # E2E testing features
 e2e-loopback = []        # Audio loopback tests (no network)

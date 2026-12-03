@@ -23,10 +23,10 @@ use jamjam::audio_session::{self, Command, InputSignal, LinkTarget, Params, Runn
 use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::{
     bind_audio_std, gather_candidates_on, server_clock_offset_secs, with_mappings_seen,
-    AddressCandidate, ConnectionStats, EnterError, EnterRequest, Entered, Gathered,
-    LatencyBreakdown, LinkClaim, LinkHealth, LinkIdentity, LinkSnapshot, LocalLatencyInfo,
-    NetworkError, PeerLatencyInfo, PortMapping, RoomEntry, RoomInfo, SignalingClient,
-    SignalingConnection, SignalingMessage, CLOCK_SKEW_NOTICE_SECS,
+    AddressCandidate, CandidateOrigins, ConnectionStats, EnterError, EnterRequest, Entered,
+    Gathered, LatencyBreakdown, LinkClaim, LinkHealth, LinkIdentity, LinkSnapshot,
+    LocalLatencyInfo, NetworkError, PeerLatencyInfo, PortMapping, RoomEntry, RoomInfo,
+    SignalingClient, SignalingConnection, SignalingMessage, UpnpResult, CLOCK_SKEW_NOTICE_SECS,
 };
 use uuid::Uuid;
 
@@ -1470,6 +1470,7 @@ impl Backend for CliBackend {
         _conn: u32,
         peer: Uuid,
         candidates: Vec<SocketAddr>,
+        origins: CandidateOrigins,
         link_key: Option<String>,
         advertised_just_now: bool,
     ) -> Result<(), String> {
@@ -1484,7 +1485,14 @@ impl Backend for CliBackend {
             candidates.len()
         );
         session
-            .link(peer, &name, candidates, link_key, advertised_just_now)
+            .link(
+                peer,
+                &name,
+                candidates,
+                origins,
+                link_key,
+                advertised_just_now,
+            )
             .map_err(|e| e.to_string())
     }
 
@@ -1603,11 +1611,13 @@ impl AudioSession {
         let Gathered {
             candidates,
             port_mapping,
+            ..
         } = gather_candidates_on(&socket, settings.open_router_port)
             .await
             .unwrap_or(Gathered {
                 candidates: Vec::new(),
                 port_mapping: None,
+                router: UpnpResult::Off,
             });
         info!("Gathered {} address candidates", candidates.len());
 
@@ -1711,6 +1721,7 @@ impl AudioSession {
         peer: Uuid,
         name: &str,
         candidates: Vec<SocketAddr>,
+        origins: CandidateOrigins,
         link_key: Option<String>,
         advertised_just_now: bool,
     ) -> Result<()> {
@@ -1721,6 +1732,7 @@ impl AudioSession {
             .send(Command::Link(Box::new(LinkTarget {
                 peer,
                 candidates,
+                origins,
                 link: (self.identity.clone(), link_key),
                 advertised_just_now,
             })))
