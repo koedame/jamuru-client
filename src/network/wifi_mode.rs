@@ -102,9 +102,7 @@ mod windows_impl {
         let guids: Vec<_> = unsafe {
             let count = (*list).dwNumberOfItems as usize;
             let first = (*list).InterfaceInfo.as_ptr();
-            let guids = (0..count)
-                .map(|i| (*first.add(i)).InterfaceGuid)
-                .collect();
+            let guids = (0..count).map(|i| (*first.add(i)).InterfaceGuid).collect();
             WlanFreeMemory(list as *const _);
             guids
         };
