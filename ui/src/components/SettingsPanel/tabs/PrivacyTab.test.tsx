@@ -2,16 +2,14 @@
  * PrivacyTab usage reporting and previous hang sections
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { PrivacyTab } from './PrivacyTab';
+import i18n from '../../../i18n';
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (_key: string, defaultValue?: string) => defaultValue ?? _key,
-  }),
-}));
+// The real translations, so the tests read the same English as the screen.
+beforeAll(() => i18n.changeLanguage('en'));
 
 const INSTALL_LINE =
   '{"v":1,"ts":"2026-09-24T02:10:00Z","seq":1,"event":"app_start","install_id":"a91d5c0e7b3f4a68b2c1d0e9f8a7b6c5","launch_id":"7f3c"}';

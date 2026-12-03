@@ -414,6 +414,45 @@ describe('components without hard-coded text', () => {
     }
   });
 
+  // Given the devices tab and the diagnostics result are shown
+  // When the language is English or Japanese
+  // Then the headings and labels read as en.json / ja.json say, the one home of
+  // the text (these keys once carried a different English default in the code)
+  it.each(languages)('shows the bundle text for the devices tab headings and diagnostics labels in %s', async (language, bundle: Bundle) => {
+    await i18n.changeLanguage(language);
+    const devices = bundle.settings.devices;
+    const diagnostics = bundle.settings.diagnostics;
+
+    const { unmount } = render(<SettingsPanelAdapter initialTab="devices" />);
+    expect(await screen.findByRole('heading', { name: devices.title })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: devices.audioSettings })).toBeInTheDocument();
+    expect(screen.getByText(devices.sampleRateDesc)).toBeInTheDocument();
+    unmount();
+
+    render(<DiagnosticsTab state="complete" result={diagnosticsResult} />);
+    expect(screen.getByText(diagnostics.upnp)).toBeInTheDocument();
+    expect(screen.getByText(diagnostics.supports48khz)).toBeInTheDocument();
+    expect(screen.getByText(diagnostics.recommendedPreset)).toBeInTheDocument();
+  });
+
+  // Given a hang from the last run is waiting to be sent, with the log attached
+  // When the language is English or Japanese
+  // Then the question, with the stage filled in, reads as the bundle says
+  it.each(languages)('shows the previous hang question in %s', async (language, bundle: Bundle) => {
+    await i18n.changeLanguage(language);
+    const hang = bundle.settings.privacy.previousHang;
+    render(
+      <PrivacyTab
+        previousHang={{ stage: 'app_exit' }}
+        onSendPreviousHang={() => {}}
+        previousHangAttachesLog
+      />
+    );
+
+    expect(screen.getByText(fill(hang.descriptionWithLog, { stage: hang.stageAppExit }))).toBeInTheDocument();
+    expect(screen.getByText(hang.title)).toBeInTheDocument();
+  });
+
   // Given the display name field in the general tab
   // When the name is emptied or too long
   // Then the error reads in the current language, and the placeholder does too

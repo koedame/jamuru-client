@@ -1598,6 +1598,42 @@ def first_packet_lines(results, min_heard):
     return out
 
 
+def machines_never_given(jobs_file, layout):
+    """Participants whose runner GitHub never gave a machine to: not the app's failure, and not measured.
+
+    Hosted macOS runners are scarce: a job can wait for a machine until GitHub gives up on it ("The job was
+    not acquired by Runner of type hosted"). That job is `cancelled`, with no steps and no runner. When it is
+    a runner's job, that runner's participants never entered; when it is a build, the room jobs that need it
+    never started and nothing was measured. Returns (participants, reasons); empty when the job list is
+    missing or unreadable (then every missing result is a failure, as before).
+    """
+    try:
+        jobs = json.loads(Path(jobs_file).read_text()).get("jobs") or []
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set(), []
+    total = sum(layout)
+    first = lambda runner: sum(layout[:runner])
+
+    def never_given(job):
+        return job.get("conclusion") == "cancelled" and not job.get("steps") and not job.get("runner_name")
+
+    absent, reasons = set(), []
+    for job in jobs:
+        name = job.get("name") or ""
+        if not never_given(job):
+            continue
+        built = re.fullmatch(r"Build jamuru \((\w+)\)", name)
+        runner = re.fullmatch(r"Runner (\d+) \((\w+)\)", name)
+        if built:
+            absent.update(range(total))
+            reasons.append(f"the {built.group(1)} build never got a machine, so no runner started")
+        elif runner and int(runner.group(1)) < len(layout):
+            number = int(runner.group(1))
+            absent.update(range(first(number), first(number) + layout[number]))
+            reasons.append(f"runner {number} ({runner.group(2)}) never got a machine")
+    return absent, reasons
+
+
 def summary(args):
     results = []
     for path in sorted(Path(args.results).rglob("p*.json")):
@@ -1613,13 +1649,21 @@ def summary(args):
     same_runner, across_runners, leaks = [], [], []
     by_system = {}
     blocked, mismatches = [], []
+    absent, absent_reasons = (
+        machines_never_given(args.jobs, layout_of(args.layout)) if args.jobs and args.layout else (set(), [])
+    )
     for index in range(args.total):
         result = by_id.get(index)
         if result is None:
-            failures.append(f"{name_of(index)} has no result")
-            lines.append(f"{name_of(index)}: no result")
+            if index in absent:
+                lines.append(f"{name_of(index)}: NOT MEASURED, its runner never got a machine from GitHub")
+            else:
+                failures.append(f"{name_of(index)} has no result")
+                lines.append(f"{name_of(index)}: no result")
             continue
         for speaker, share in result["heard"].items():
+            if int(speaker) in absent and int(speaker) not in by_id:
+                continue  # nobody was there to hear: GitHub gave that runner no machine
             other = by_id.get(int(speaker))
             status = udp_status(udp, result["runner"], other["runner"]) if other and other["runner"] != result["runner"] else None
             if status == "impaired" and share < args.min_heard:
@@ -1634,6 +1678,8 @@ def summary(args):
             if share < args.min_heard:
                 failures.append(f"{name_of(index)} heard {name_of(int(speaker))} in {share:.2f} of its turn")
         for speaker, share in result["leak"].items():
+            if int(speaker) in absent and int(speaker) not in by_id:
+                continue
             leaks.append(share)
             if share > 0:
                 failures.append(f"{name_of(index)} heard {name_of(int(speaker))} in others' turns ({share:.2f})")
@@ -1722,7 +1768,15 @@ def summary(args):
         )
     for mismatch in mismatches:
         lines.append(f"  {mismatch}")
-    unmeasured_by_environment = False
+    unmeasured_by_environment = too_few_machines = False
+    if absent:
+        lines.append(
+            f"NOT MEASURED because GitHub gave no machine: {len(absent - set(by_id))} participants ("
+            + "; ".join(absent_reasons) + ")"
+        )
+        # What is left is one runner or none: nothing between runners was measured, so this is no pass either
+        # (the run stays red, so that it cannot stand for the commit's check; the log says why).
+        too_few_machines = len({result["runner"] for result in results}) < 2
     if len({result["runner"] for result in results}) > 1 and not across_runners:
         if blocked:
             # Every pair of runners lost UDP flows without the app as well: the room was measured
@@ -1732,11 +1786,15 @@ def summary(args):
             failures.append("no pair of different runners could be measured")
     if failures:
         verdict = "FAIL"
+    elif too_few_machines:
+        verdict = "NOT MEASURED"
     elif unmeasured_by_environment:
         verdict = "NOT MEASURED"
     else:
         verdict = "PASS"
     lines.append(f"{verdict}: {args.total} participants, every speaker needs {args.min_heard:.2f} of their turn")
+    if too_few_machines:
+        lines.append("  GitHub gave machines to fewer than two runners, so nothing between runners was measured")
     if unmeasured_by_environment:
         lines.append(
             "  no pair of runners reached each other with UDP even without the app, so only participants "
@@ -1750,7 +1808,7 @@ def summary(args):
     if summary_file:
         with open(summary_file, "a") as handle:
             handle.write("```\n" + text + "\n```\n")
-    sys.exit(1 if failures else 0)
+    sys.exit(1 if failures or too_few_machines else 0)
 
 
 def main():
@@ -1807,6 +1865,8 @@ def main():
     tally.add_argument("--results", required=True)
     tally.add_argument("--total", type=int, required=True)
     tally.add_argument("--min-heard", type=float, default=DEFAULT_MIN_HEARD)
+    tally.add_argument("--layout", help="participants on each runner, such as 2,2,1 (with --jobs)")
+    tally.add_argument("--jobs", help="the run's job list from GitHub (a JSON file): which jobs were never given a machine")
     tally.set_defaults(handler=summary)
 
     args = parser.parse_args()
