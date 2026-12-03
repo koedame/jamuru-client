@@ -392,19 +392,49 @@ mod tests {
 
     /// FEC is extra packets, so it must show up as extra bandwidth in exactly
     /// the proportion the preset's redundancy states.
+    ///
+    /// The expected figure is built here from the packet size and rate, not
+    /// from `required_bps` itself, so a wrong bandwidth calculation fails.
     #[test]
     fn fec_costs_its_redundancy_in_bandwidth() {
-        // Balanced adds a 25% FEC group; ultra-low-latency adds none.
-        let no_fec = AudioPreset::UltraLowLatency;
-        let with_fec = AudioPreset::Balanced;
-        assert_eq!(no_fec.fec_redundancy(), 0.0);
-        assert!((with_fec.fec_redundancy() - 0.25).abs() < 1e-6);
+        // The bits per second of the data packets alone: one packet carries one
+        // frame of 24-bit stereo audio, plus the packed header and the
+        // per-packet overhead on the wire.
+        let data_bps = |frame_size: u32| {
+            let packets_per_second = 48_000.0 / frame_size as f64;
+            let packet_bytes = frame_size as f64 * 2.0 * PCM_BYTES_PER_SAMPLE as f64
+                + PACKED_HEADER_BYTES as f64
+                + PACKET_OVERHEAD_BYTES;
+            packets_per_second * packet_bytes * BITS_PER_BYTE
+        };
 
-        // Compare against the same preset with its FEC cost removed, so frame
-        // size does not confound the comparison.
-        let balanced = required_bps(&with_fec, 48_000, 2);
-        let balanced_without_fec = balanced / (1.0 + with_fec.fec_redundancy() as f64);
-        assert!((balanced / balanced_without_fec - 1.25).abs() < 1e-6);
+        // Balanced sends one FEC packet for every 4 data packets (+25%).
+        let balanced = AudioPreset::Balanced;
+        assert_eq!(balanced.frame_size(), 128);
+        assert_eq!(balanced.fec_group_size(), Some(4));
+        assert_eq!(
+            samples_per_audio_packet(128 * 2, 2),
+            128 * 2,
+            "a 128-frame stereo frame must go as one packet for this figure to hold"
+        );
+        let with_fec = required_bps(&balanced, 48_000, 2);
+        assert!(
+            (with_fec - data_bps(128) * 1.25).abs() < 1e-6,
+            "balanced needs {with_fec:.0} bps, expected the data packets plus 25%: {:.0}",
+            data_bps(128) * 1.25
+        );
+
+        // Ultra-low-latency has no FEC, so it costs the data packets only.
+        let ultra = AudioPreset::UltraLowLatency;
+        assert_eq!(ultra.frame_size(), 64);
+        assert_eq!(ultra.fec_group_size(), None);
+        assert_eq!(samples_per_audio_packet(64 * 2, 2), 64 * 2);
+        let without_fec = required_bps(&ultra, 48_000, 2);
+        assert!(
+            (without_fec - data_bps(64)).abs() < 1e-6,
+            "ultra-low-latency needs {without_fec:.0} bps, expected the data packets alone: {:.0}",
+            data_bps(64)
+        );
     }
 
     /// A smaller frame carries the same audio in more packets, so header

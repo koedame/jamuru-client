@@ -1945,31 +1945,6 @@ export async function windowHideChat(): Promise<void> {
 }
 
 /**
- * Transition to connected state (opens mixer/chat windows, closes connection window)
- */
-export async function windowSessionConnected(): Promise<void> {
-  return invoke("window_session_connected");
-}
-
-/**
- * Transition to disconnected state (closes session windows, opens connection window)
- * @param reason Optional reason for disconnection
- */
-export async function windowSessionDisconnected(
-  reason?: string
-): Promise<void> {
-  return invoke("window_session_disconnected", { reason: reason ?? null });
-}
-
-/**
- * Check if currently in a session
- * @returns Whether the app is in a connected session
- */
-export async function windowIsInSession(): Promise<boolean> {
-  return invoke("window_is_in_session");
-}
-
-/**
  * Focus a specific window by label
  * @param label Window label to focus
  */

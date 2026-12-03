@@ -75,6 +75,18 @@ impl Default for SessionState {
     }
 }
 
+/// Whether the snapshot is of a session in a room: the one thing an update,
+/// the menu and the windows ask of the session before they act.
+pub fn is_in_room(snapshot: &Snapshot) -> bool {
+    snapshot.phase == jamjam::network::room_session::Phase::Connected
+}
+
+/// Whether the app is in a room now.
+pub fn in_room<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<SessionState>()
+        .is_some_and(|state| is_in_room(&state.snapshot()))
+}
+
 /// The steps of the session, run against the app.
 fn driver<R: Runtime>(app: &AppHandle<R>) -> Driver<AppBackend<R>> {
     Driver::new(
@@ -534,7 +546,21 @@ mod tests {
             self.log.lock().unwrap().connections.len()
         }
 
-        /// How many times connection `n` (from 0) sent a message of `kind`.
+        /// The connections (counted from 0 in the order they were accepted) that sent a message
+        /// of `kind`, one entry per message, oldest first. Tells a second try on the same
+        /// connection from a message on another one when `count` is not what it should be.
+        fn connections_that_sent(&self, kind: &str) -> Vec<usize> {
+            self.log
+                .lock()
+                .unwrap()
+                .received
+                .iter()
+                .filter(|(_, k)| k == kind)
+                .map(|(connection, _)| *connection)
+                .collect()
+        }
+
+        /// How many messages of `kind` were received, over all connections.
         fn count(&self, kind: &str) -> usize {
             self.log
                 .lock()
@@ -950,6 +976,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_app_is_in_a_room_makes_the_updater_see_a_session_and_leaving_ends_it() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = connected_to_the_server(&server, &dir).await;
+        assert!(!crate::updater::in_session_now(app.handle()));
+
+        driver(app.handle())
+            .join("ABC234XYZ".to_string())
+            .await
+            .unwrap();
+        assert!(crate::updater::in_session_now(app.handle()));
+
+        driver(app.handle()).leave().await.unwrap();
+        assert!(!crate::updater::in_session_now(app.handle()));
+    }
+
+    #[tokio::test]
     async fn a_room_is_created_puts_the_app_in_it_alone_with_the_code_to_share() {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
@@ -1333,7 +1376,13 @@ mod tests {
         })
         .await;
 
-        assert_eq!(server.count("JoinRoom"), 2);
+        assert_eq!(
+            server.count("JoinRoom"),
+            2,
+            "the room is entered again once; JoinRoom came from connections {:?}, the session is at {:?}",
+            server.connections_that_sent("JoinRoom"),
+            app.state::<SessionState>().snapshot()
+        );
         assert!(
             audio.is_active(),
             "the audio session goes on while the room is entered again"

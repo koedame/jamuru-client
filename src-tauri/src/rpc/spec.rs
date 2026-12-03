@@ -276,9 +276,6 @@ app_commands! {
     [Access::NO_HELP] "チャットウィンドウを開閉する" crate::windows::window_toggle_chat;
     [Access::NO_HELP] "チャットウィンドウを出す" crate::windows::window_show_chat;
     [Access::NO_HELP] "チャットウィンドウを隠す" crate::windows::window_hide_chat;
-    [Access::NO_HELP] "セッション中のウィンドウ構成に切り替える" crate::windows::window_session_connected;
-    [Access::NO_HELP] "セッション前のウィンドウ構成に戻す" crate::windows::window_session_disconnected;
-    [Access::NO_HELP] "セッション中かを読む" crate::windows::window_is_in_session;
     [Access::NO_HELP] "ウィンドウを前面に出す" crate::windows::window_focus;
     [Access::NO_HELP] "メインウィンドウの大きさを変える" crate::windows::window_resize_main;
     [Access::NO_HELP] "画面のログを診断ログに書く" crate::logging::log_frontend;
