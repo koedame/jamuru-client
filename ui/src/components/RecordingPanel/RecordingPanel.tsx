@@ -167,7 +167,7 @@ function RecordingResult({
       <span className="recording-panel__file" title={last.file_name}>
         {last.file_name}
       </span>
-      {last.dropped_frames > 0 && (
+      {(last.dropped_frames > 0 || last.self_dropped_frames > 0) && (
         <span className="recording-panel__error" data-testid="recording-dropped">
           {t("recording.ended.dropped")}
         </span>
