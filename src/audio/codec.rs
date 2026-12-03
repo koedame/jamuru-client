@@ -172,7 +172,7 @@ pub trait AudioCodec: Send {
     fn frame_size(&self) -> u32;
 
     /// Get number of channels
-    fn channels(&self) -> u16;
+    fn channel_count(&self) -> u16;
 }
 
 /// Bytes one PCM sample takes on the wire: a 24-bit signed integer, little-endian
@@ -306,7 +306,7 @@ impl AudioCodec for PcmCodec {
         self.frame_size
     }
 
-    fn channels(&self) -> u16 {
+    fn channel_count(&self) -> u16 {
         self.channels
     }
 }
@@ -431,7 +431,7 @@ mod opus_impl {
             self.frame_size
         }
 
-        fn channels(&self) -> u16 {
+        fn channel_count(&self) -> u16 {
             self.channels
         }
     }

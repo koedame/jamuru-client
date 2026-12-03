@@ -20,7 +20,7 @@ use jamjam::audio::{
     ChooseDeviceError, PlayoutStats, RoundTripReport,
 };
 use jamjam::audio_session::{self, Command, InputSignal, LinkTarget, Params, Running, Shared};
-use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, Session, Timing};
+use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::{
     bind_audio_std, gather_candidates_on, server_clock_offset_secs, with_mappings_seen,
     AddressCandidate, ConnectionStats, EnterError, EnterRequest, Entered, Gathered,
@@ -879,7 +879,7 @@ impl Controls {
         let _ = self.commands.send(Command::SetMute(on));
     }
 
-    fn monitor(&self, on: bool) {
+    fn set_local_monitoring(&self, on: bool) {
         self.shared.is_monitoring.store(on, Ordering::SeqCst);
         let _ = self.commands.send(Command::SetMonitoring(on));
     }
@@ -917,7 +917,7 @@ fn handle_input_line(line: &str, audio: Option<&Controls>) -> Input {
                 return Input::Handled;
             };
             let on = line == "/monitor";
-            audio.monitor(on);
+            audio.set_local_monitoring(on);
             println!(
                 "{}",
                 if on {
@@ -980,7 +980,10 @@ async fn run_room_session(
         *backend.audio() = Some(session);
     }
 
-    let driver = Driver::new(Arc::new(Session::new(Timing::default())), backend.clone());
+    let driver = Driver::new(
+        Arc::new(RoomSession::new(Timing::default())),
+        backend.clone(),
+    );
     driver.connect_afresh().await.map_err(anyhow::Error::msg)?;
     match entry {
         RoomEntry::Create { .. } => driver.create().await,
@@ -1990,7 +1993,7 @@ async fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jamjam::audio::DeviceId;
+    use jamjam::audio::AudioDeviceId;
 
     /// A session that is not running: the commands it is sent arrive on the returned receiver.
     fn controls() -> (Controls, std_mpsc::Receiver<Command>) {
@@ -2342,7 +2345,7 @@ mod tests {
 
     fn device(id: &str, name: &str) -> AudioDevice {
         AudioDevice {
-            id: DeviceId(id.to_string()),
+            id: AudioDeviceId(id.to_string()),
             name: name.to_string(),
             supported_sample_rates: vec![48000],
             supported_channels: vec![2],

@@ -13,7 +13,7 @@ import { render, screen } from '@testing-library/react';
 import i18n from './index';
 import en from '../../locales/en.json';
 import ja from '../../locales/ja.json';
-import { MixerPanel, MasterSection, type Channel } from '../components/MixerPanel';
+import { MixerPanel, MasterSection, type MixerChannel } from '../components/MixerPanel';
 import { ChatPanel, ChatPanelAdapter } from '../components/ChatPanel';
 import { LeaveDialog } from '../components/LeaveDialog';
 import { ConnectionPanel } from '../components/ConnectionPanel';
@@ -23,7 +23,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 const JAPANESE = /[぀-ヿ㐀-鿿]/;
 
-const channels: Channel[] = [
+const channels: MixerChannel[] = [
   {
     id: 'local',
     name: 'Me',
