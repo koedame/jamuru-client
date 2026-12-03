@@ -152,12 +152,23 @@ fn when_usage_reporting_is_off_no_install_id_is_made() {
 }
 
 #[test]
-fn when_the_user_config_defaults_are_used_usage_reporting_is_off() {
-    assert!(!AppConfig::default().usage_reporting);
+fn when_the_user_config_defaults_are_used_usage_reporting_follows_the_build() {
+    // A beta build starts with it on, a release build with it off.
+    let on_in_this_build = cfg!(feature = "usage-reporting-default-on");
+    assert_eq!(AppConfig::default().usage_reporting, on_in_this_build);
 
     // A settings file from before the setting existed.
     let config: AppConfig = toml::from_str("buffer_size = 128").unwrap();
-    assert!(!config.usage_reporting);
+    assert_eq!(config.usage_reporting, on_in_this_build);
+}
+
+#[test]
+fn when_the_user_chose_usage_reporting_the_saved_choice_wins_in_every_build() {
+    let off: AppConfig = toml::from_str("usage_reporting = false").unwrap();
+    assert!(!off.usage_reporting);
+
+    let on: AppConfig = toml::from_str("usage_reporting = true").unwrap();
+    assert!(on.usage_reporting);
 }
 
 #[test]

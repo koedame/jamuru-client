@@ -403,7 +403,7 @@
       },
       "usageTitle": "Usage data",
       "usageToggle": "Send usage data",
-      "usageDescription": "Off by default. When you turn it on, jamuru sends how it runs on your machine to the jamuru server, so that problems on particular machines and connections can be found and fixed.",
+      "usageDescription": "In the beta it is on from the start, once you have agreed to the terms of use (in the release version it is off by default). You can turn it off here at any time. While it is on, jamuru sends how it runs on your machine to the jamuru server, so that problems on particular machines and connections can be found and fixed.",
       "usageSent": "Sent: app version, OS, CPU and memory, audio device names, IDs and what they support, your settings (a custom server URL only as far as its host and port), totals for each session (length, latency, packet loss, what kind of route the audio took and how long it took to connect), your own IP addresses (on your networks and the public one), the kind of each error, and where a crash happened.",
       "usageNotSent": "Never sent: display name, room history, machine identifier, anything about the other people in the room (their IP addresses included), audio, chat.",
       "usageDeviceNames": "Device names are sent as your system reports them. If a name contains your own name, such as \"Taro's AirPods\", it is sent too. Check the exact text with \"Show what is sent\".",

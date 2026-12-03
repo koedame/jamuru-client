@@ -141,6 +141,12 @@ pub fn validate_peer_name(name: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
+/// The starting value of [`AppConfig::usage_reporting`]: on only in a beta
+/// build. Reporting still waits for the terms of use to be agreed to.
+pub const fn default_usage_reporting() -> bool {
+    cfg!(feature = "usage-reporting-default-on")
+}
+
 fn default_sample_rate() -> u32 {
     DEFAULT_SAMPLE_RATE
 }
@@ -280,8 +286,10 @@ pub struct AppConfig {
     pub language: Option<String>,
 
     /// Whether the app may tell the jamuru server how it runs (`telemetry`).
-    /// Off unless the user turns it on.
-    #[serde(default)]
+    /// A release build starts with it off until the user turns it on; a beta
+    /// build (feature `usage-reporting-default-on`) starts with it on, and
+    /// the user can turn it off at any time. A saved setting is kept as it is.
+    #[serde(default = "default_usage_reporting")]
     pub usage_reporting: bool,
 
     /// Whether the app installs a new release by itself. On unless
@@ -356,7 +364,7 @@ impl Default for AppConfig {
             output_limiter: true,
             wasapi_mode: WasapiMode::default(),
             language: None,
-            usage_reporting: false,
+            usage_reporting: default_usage_reporting(),
             auto_update: true,
             buffer_asks: crate::network::buffer_request::Policy::default(),
             terms_version: None,
