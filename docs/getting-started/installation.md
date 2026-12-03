@@ -90,6 +90,16 @@ Windows Defender SmartScreen の警告が表示された場合:
 1. 「詳細情報」をクリック
 2. 「実行」ボタンをクリック
 
+#### Windows のコマンドライン
+
+画面のないコマンドラインの `jamuru`（64bit Windows 用）も配っています。画面を開かずに使いたいとき・計測に使いたいときの入れ方です。
+
+1. [GitHub Releases](https://github.com/koedame/jamuru-client/releases) から `jamuru-cli-windows-x64.zip` と `jamuru-cli-windows-x64.zip.sha256` をダウンロード
+2. PowerShell で同じフォルダに移り、checksum を確かめる（`True` と出れば一致）: `(Get-FileHash .\jamuru-cli-windows-x64.zip).Hash -eq (Get-Content .\jamuru-cli-windows-x64.zip.sha256).Split(' ')[0]`
+3. 展開して実行: `Expand-Archive .\jamuru-cli-windows-x64.zip -DestinationPath . ; .\jamuru-cli-windows-x64\jamuru.exe --help`
+
+署名はなく、自動更新もしません。新しい版が出たら、同じ手順で入れ直してください。
+
 #### macOS での起動方法
 
 初回起動時に「"jamuru.app"は開かれませんでした。Appleは"jamuru.app"にMacに損害を与えたり

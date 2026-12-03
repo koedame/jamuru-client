@@ -438,7 +438,7 @@ jobs:
       - name: Check dependency licenses (core library)
         run: cargo deny --all-features check licenses
 
-  # The command-line tool for ARM Linux, 32-bit and 64-bit.
+  # The command-line tool for ARM Linux, 32-bit and 64-bit, and for 64-bit Windows.
   # Built on every change so a dependency that stops building there is caught
   # here, not on the day of a release. (Not in build.yml: that workflow is
   # switched off.)
@@ -454,6 +454,11 @@ jobs:
             target: armv7-unknown-linux-gnueabihf
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -487,3 +492,7 @@ jobs:
       - name: Check the CLI starts
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: scripts/check-cli-runs.sh target/${{ matrix.target }}/release/jamuru
+
+      - name: Check the CLI starts
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: scripts/check-cli-runs.sh target/${{ matrix.target }}/release/jamuru.exe

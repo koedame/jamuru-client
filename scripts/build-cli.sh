@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the `jamuru` command-line tool for an ARM Linux target and packs it as
-# a tar.gz with its checksum.
+# Builds the `jamuru` command-line tool for an ARM Linux target or for 64-bit
+# Windows and packs it as an archive with its checksum.
 #
 #   armv7-unknown-linux-gnueabihf  32-bit ARM (Debian/Ubuntu "armhf", e.g. a
 #                                  NanoPi NEO). Cross-built on an amd64 host;
@@ -9,13 +9,16 @@
 #   aarch64-unknown-linux-gnu      64-bit ARM (arm64, e.g. a NanoPi R3S). Built
 #                                  natively, on an arm64 host with libasound2-dev,
 #                                  pkg-config and cmake installed.
+#   x86_64-pc-windows-msvc         64-bit Windows. Built natively, on a Windows
+#                                  host, from Git Bash (the one the Windows
+#                                  runners have); packed as a zip with 7-Zip.
 #
 # Usage (from the repository root):
 #   scripts/build-cli.sh <rust target> <output directory>
 #
-# Writes <output directory>/jamuru-cli-linux-<armv7|aarch64>.tar.gz and a
-# .sha256 next to it. The archive holds `jamuru`, LICENSE and
-# THIRD_PARTY_LICENSES.md.
+# Writes <output directory>/jamuru-cli-linux-<armv7|aarch64>.tar.gz (or
+# jamuru-cli-windows-x64.zip) and a .sha256 next to it. The archive holds
+# `jamuru` (`jamuru.exe` on Windows), LICENSE and THIRD_PARTY_LICENSES.md.
 # Built with the default features, the same as the app: no Opus, so no
 # libopus is built.
 set -euo pipefail
@@ -41,6 +44,17 @@ case "$target" in
       exit 2
     fi
     ;;
+  x86_64-pc-windows-msvc)
+    name=jamuru-cli-windows-x64
+    cross=0
+    case "$(uname -s)" in
+      MINGW* | MSYS* | CYGWIN*) ;;
+      *)
+        echo "$target is built natively; this machine is $(uname -s)-$(uname -m)" >&2
+        exit 2
+        ;;
+    esac
+    ;;
   *)
     echo "unsupported target: $target" >&2
     exit 2
@@ -61,15 +75,32 @@ fi
 
 cargo build --release --locked --bin jamuru --target "$target"
 
-binary="${CARGO_TARGET_DIR:-target}/${target}/release/jamuru"
-OBJDUMP="$objdump" scripts/check-glibc-floor.sh "$binary" "$glibc_floor"
-
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
 mkdir -p "$staging/$name" "$out"
-install -m 755 "$binary" "$staging/$name/jamuru"
-"$strip" "$staging/$name/jamuru"
-cp LICENSE THIRD_PARTY_LICENSES.md "$staging/$name/"
-tar -C "$staging" -czf "$out/$name.tar.gz" "$name"
-(cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
-echo "wrote $out/$name.tar.gz"
+
+case "$target" in
+  x86_64-pc-windows-msvc)
+    # No glibc and no strip: the MSVC linker already leaves the symbols in a
+    # separate .pdb, which is not shipped.
+    install -m 755 "${CARGO_TARGET_DIR:-target}/${target}/release/jamuru.exe" "$staging/$name/jamuru.exe"
+    cp LICENSE THIRD_PARTY_LICENSES.md "$staging/$name/"
+    archive="$name.zip"
+    # 7-Zip is on the Windows runners; Git Bash has no `zip`. 7z needs the
+    # archive's path as Windows reads it, so go to the output directory first.
+    out_abs=$(cd "$out" && pwd)
+    rm -f "$out_abs/$archive"
+    (cd "$staging" && 7z a -tzip -bd "$out_abs/$archive" "$name" > /dev/null)
+    ;;
+  *)
+    binary="${CARGO_TARGET_DIR:-target}/${target}/release/jamuru"
+    OBJDUMP="$objdump" scripts/check-glibc-floor.sh "$binary" "$glibc_floor"
+    install -m 755 "$binary" "$staging/$name/jamuru"
+    "$strip" "$staging/$name/jamuru"
+    cp LICENSE THIRD_PARTY_LICENSES.md "$staging/$name/"
+    archive="$name.tar.gz"
+    tar -C "$staging" -czf "$out/$archive" "$name"
+    ;;
+esac
+(cd "$out" && sha256sum "$archive" > "$archive.sha256")
+echo "wrote $out/$archive"
