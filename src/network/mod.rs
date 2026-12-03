@@ -58,9 +58,11 @@ pub use latency::{
     longer_of_buffer_and_period, DownstreamLatency, LatencyBreakdown, LocalLatencyInfo,
     NetworkLatencyInfo, UpstreamLatency,
 };
-pub use link_facts::{LinkFacts, LinkRoute, LinkSnapshot, RouteReason};
+pub use link_facts::{
+    CandidateOrigin, CandidateOrigins, LinkFacts, LinkRoute, LinkSnapshot, RouteReason,
+};
 pub use mapping_watch::{untold, AskPlan, MappingWatch, MAX_TOLD_MAPPINGS};
-pub use port_mapping::PortMapping;
+pub use port_mapping::{PortMapping, UpnpResult};
 pub use priority::mark_voice;
 pub use quality::{ConnectionQuality, QualityChange, QualityMonitor};
 pub use remote::{

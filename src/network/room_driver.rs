@@ -134,6 +134,7 @@ pub trait Backend: Send + Sync + 'static {
         conn: u32,
         peer: Uuid,
         candidates: Vec<std::net::SocketAddr>,
+        origins: crate::network::CandidateOrigins,
         link_key: Option<String>,
         advertised_just_now: bool,
     ) -> impl Future<Output = Result<(), String>> + Send;
@@ -751,12 +752,13 @@ impl<B: Backend> Driver<B> {
                 Audio::Start {
                     peer,
                     candidates,
+                    origins,
                     link_key,
                 } => {
                     let candidate_count = candidates.len();
                     match self
                         .backend()
-                        .link(conn, peer, candidates, link_key, advertised)
+                        .link(conn, peer, candidates, origins, link_key, advertised)
                         .await
                     {
                         Ok(()) => tracing::info!(
@@ -936,6 +938,7 @@ mod tests {
             _conn: u32,
             _peer: Uuid,
             _candidates: Vec<std::net::SocketAddr>,
+            _origins: crate::network::CandidateOrigins,
             _link_key: Option<String>,
             advertised_just_now: bool,
         ) -> Result<(), String> {

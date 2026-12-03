@@ -109,6 +109,7 @@ impl LinkSetup<'_> {
         let reconnect_count = self.shared.reconnect_count.clone();
         let silence_giveups = self.shared.silence_giveups.clone();
         let link_facts = connection.link_facts();
+        link_facts.set_candidate_origins(target.origins.clone());
         if let Ok(mut own) = report.link_facts.write() {
             *own = Some(link_facts.clone());
         }
@@ -497,6 +498,7 @@ mod tests {
                 LinkTarget {
                     peer: Uuid::new_v4(),
                     candidates: vec![their_addr],
+                    origins: Vec::new(),
                     link: (ours, Some(their_key)),
                     advertised_just_now: false,
                 },
@@ -546,6 +548,7 @@ mod tests {
                     LinkTarget {
                         peer: Uuid::new_v4(),
                         candidates: vec!["127.0.0.1:9".parse().unwrap()],
+                        origins: Vec::new(),
                         link: (
                             LinkIdentity::generate(),
                             Some(LinkIdentity::generate().public_key()),

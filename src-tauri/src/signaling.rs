@@ -558,9 +558,7 @@ pub async fn signaling_publish_local_candidates(
             candidates
         }
     };
-    usage
-        .reporter()
-        .with_session(|tally| tally.set_local_candidates(&candidates));
+    usage.addresses_told(&streaming, &candidates);
 
     let mut connections = state.connections.lock().await;
     let conn = connections

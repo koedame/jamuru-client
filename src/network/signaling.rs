@@ -18,8 +18,8 @@ use super::clock::{clock_skew_of_refusal, now_unix_secs};
 use super::device_identity::DeviceIdentity;
 use super::discovery::discover_signaling_url;
 use super::error::{NetworkError, SignalingFailure};
-use super::link_facts::route_preference;
-use super::port_mapping::{self, PortMapping, PortMappingError};
+use super::link_facts::{route_preference, CandidateOrigin, CandidateOrigins};
+use super::port_mapping::{self, PortMapping, PortMappingError, UpnpResult};
 use super::transport::IpFamilies;
 use crate::telemetry::{AppStart, AudioEnv};
 
@@ -69,6 +69,11 @@ pub const DEVICE_PUBKEY_HEADER: &str = "x-device-pubkey";
 pub const DEVICE_SIGNATURE_HEADER: &str = "x-device-signature";
 pub const DEVICE_TIMESTAMP_HEADER: &str = "x-device-timestamp";
 
+/// The type preference in the priority of an address the router was asked to forward. It is the
+/// one thing that tells such a candidate from one STUN found, both being server reflexive on
+/// the wire.
+const PORT_MAPPED_TYPE_PREF: u32 = 110;
+
 /// Address candidate type for ICE-like connection establishment
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CandidateType {
@@ -90,6 +95,18 @@ pub struct AddressCandidate {
 }
 
 impl AddressCandidate {
+    /// How the address came to be published: an interface of the peer, what STUN saw, or a port
+    /// its router forwards. Read from the priority, which tells the last two apart.
+    pub fn origin(&self) -> CandidateOrigin {
+        match self.candidate_type {
+            CandidateType::Host => CandidateOrigin::Host,
+            CandidateType::ServerReflexive if self.priority >> 24 == PORT_MAPPED_TYPE_PREF => {
+                CandidateOrigin::RouterMapped
+            }
+            CandidateType::ServerReflexive => CandidateOrigin::Stun,
+        }
+    }
+
     /// Create a new host candidate
     pub fn host(address: SocketAddr) -> Self {
         // Host candidates have high priority. Among them the nearer route
@@ -115,7 +132,7 @@ impl AddressCandidate {
     /// ones STUN found: a symmetric NAT gives STUN's address to the server alone, while a
     /// mapping the router was asked for takes anyone's packets.
     pub fn port_mapped(address: SocketAddr) -> Self {
-        let type_pref: u32 = 110;
+        let type_pref: u32 = PORT_MAPPED_TYPE_PREF;
         let local_pref: u32 = 65534;
         let priority = (type_pref << 24) | (local_pref << 8) | 255;
 
@@ -176,6 +193,15 @@ impl PeerInfo {
     /// Whether the peer's app takes peer messages.
     pub fn takes_peer_messages(&self) -> bool {
         self.features.iter().any(|f| f == PEER_MESSAGE_FEATURE)
+    }
+
+    /// How each address the peer published came to be, for the addresses [`Self::get_sorted_candidates`]
+    /// gives. An address the peer gave only the old way is not among them.
+    pub fn candidate_origins(&self) -> CandidateOrigins {
+        self.candidates
+            .iter()
+            .map(|c| (c.address, c.origin()))
+            .collect()
     }
 
     /// Get all candidate addresses sorted by priority (highest first)
@@ -878,6 +904,8 @@ pub async fn gather_candidates(audio_socket: &Arc<tokio::net::UdpSocket>) -> Vec
 pub struct Gathered {
     pub candidates: Vec<AddressCandidate>,
     pub port_mapping: Option<PortMapping>,
+    /// How asking the router went, which is `Opened` exactly when `port_mapping` is there
+    pub router: UpnpResult,
 }
 
 /// [`gather_candidates`] for a socket that is not yet handed to the runtime, such as the one
@@ -908,6 +936,7 @@ pub async fn gather_candidates_on(
         Gathered {
             candidates: gather_candidates_using(&asking, stun_servers).await,
             port_mapping: None,
+            router: UpnpResult::Off,
         }
     })
 }
@@ -931,26 +960,28 @@ where
         return Gathered {
             candidates: gather_candidates_using(audio_socket, stun_servers).await,
             port_mapping: None,
+            router: UpnpResult::Off,
         };
     };
     let (mut candidates, mapping) = tokio::join!(
         gather_candidates_using(audio_socket, stun_servers),
         open(local.port())
     );
-    let port_mapping = match mapping {
+    let (port_mapping, router) = match mapping {
         Ok(mapping) => {
             candidates.push(AddressCandidate::port_mapped(mapping.external_addr()));
             sort_and_dedupe(&mut candidates);
-            Some(mapping)
+            (Some(mapping), UpnpResult::Opened)
         }
         Err(e) => {
             info!("No port forward on the router, using STUN only: {}", e);
-            None
+            (None, e.result())
         }
     };
     Gathered {
         candidates,
         port_mapping,
+        router,
     }
 }
 
@@ -2068,6 +2099,43 @@ mod tests {
                 sock("192.168.1.5:5000"),
                 sock("203.0.113.5:6100"),
                 sock("203.0.113.5:5000")
+            ]
+        );
+    }
+
+    #[test]
+    fn when_a_candidate_is_published_its_origin_is_read_from_how_it_was_made() {
+        let addr = sock("203.0.113.5:5000");
+
+        assert_eq!(AddressCandidate::host(addr).origin(), CandidateOrigin::Host);
+        assert_eq!(
+            AddressCandidate::server_reflexive(addr).origin(),
+            CandidateOrigin::Stun
+        );
+        assert_eq!(
+            AddressCandidate::port_mapped(addr).origin(),
+            CandidateOrigin::RouterMapped
+        );
+    }
+
+    #[test]
+    fn when_the_candidates_travel_through_the_server_the_origin_survives_the_wire() {
+        let sent = vec![
+            AddressCandidate::port_mapped(sock("203.0.113.5:5000")),
+            AddressCandidate::server_reflexive(sock("203.0.113.5:5001")),
+            AddressCandidate::host(sock("192.168.1.2:5000")),
+        ];
+
+        let received: Vec<AddressCandidate> =
+            serde_json::from_str(&serde_json::to_string(&sent).unwrap()).unwrap();
+
+        let origins: Vec<CandidateOrigin> = received.iter().map(AddressCandidate::origin).collect();
+        assert_eq!(
+            origins,
+            vec![
+                CandidateOrigin::RouterMapped,
+                CandidateOrigin::Stun,
+                CandidateOrigin::Host
             ]
         );
     }
