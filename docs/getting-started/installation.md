@@ -78,6 +78,8 @@ auto_update = false
    - macOS: `.dmg`
    - Linux: `.AppImage` または `.deb`
 
+ダウンロードしたファイルが壊れていない・このリポジトリの GitHub Actions で作られたものだと確かめたいときは、同じリリースの `SHA256SUMS` を同じフォルダに置いて `sha256sum -c --ignore-missing SHA256SUMS`（Windows の PowerShell は `(Get-FileHash <ファイル>).Hash` を `SHA256SUMS` の行と見比べる）を実行するか、[GitHub CLI](https://cli.github.com/) で `gh attestation verify <ファイル> --repo koedame/jamuru-client` を実行します。`.sig` ファイルはアプリの自動更新が使うもので、手で確かめる必要はありません。
+
 > [!CAUTION]
 > **署名なしアプリの警告について**
 > 現在配布しているビルドはコード署名されていないため、OSのセキュリティ機能により警告が表示されます。
