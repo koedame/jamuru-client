@@ -8,13 +8,12 @@
 //! already on, or, if it is off, offer to send this one record on its own
 //! (`UsageReporter::previous_hang`, `send_one_off_hang`).
 
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use super::event::{Hang, HangStage};
-use super::install::{is_valid_id, HANG_FILE};
+use super::install::{is_valid_launch, take_record, write_record, HANG_FILE};
 
 /// The hang record on disk.
 #[derive(Debug, Serialize, Deserialize)]
@@ -39,32 +38,19 @@ impl HangFile {
     }
 
     pub(crate) fn has_valid_ids(&self) -> bool {
-        is_valid_id(&self.launch_id)
-            && !self.app_version.is_empty()
-            && self.app_version.len() <= 32
-            && self
-                .app_version
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
+        is_valid_launch(&self.launch_id, &self.app_version)
     }
 }
 
 /// Replaces any record already there: only the most recent stage stuck (or
 /// the fact that the process left no other record) is worth keeping.
 pub(crate) fn write(dir: &Path, hang: &HangFile) {
-    let Ok(json) = serde_json::to_string(hang) else {
-        return;
-    };
-    let _ = fs::create_dir_all(dir);
-    let _ = fs::write(dir.join(HANG_FILE), json);
+    write_record(dir, HANG_FILE, hang);
 }
 
 /// Reads and removes the pending hang record.
 pub(crate) fn take(dir: &Path) -> Option<HangFile> {
-    let path = dir.join(HANG_FILE);
-    let content = fs::read_to_string(&path).ok();
-    let _ = fs::remove_file(&path);
-    serde_json::from_str(&content?).ok()
+    take_record(dir, HANG_FILE)
 }
 
 #[cfg(test)]
