@@ -116,8 +116,12 @@ pub fn session_get(state: tauri::State<'_, SessionState>) -> Snapshot {
 /// connection is made or has failed.
 #[tauri::command]
 pub async fn session_connect(app: AppHandle) -> Result<Snapshot, String> {
-    crate::terms::require_accepted(&app)?;
-    driver(&app).connect_afresh().await
+    connect_on_request(&app).await
+}
+
+async fn connect_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
+    crate::terms::require_accepted(app)?;
+    driver(app).connect_afresh().await
 }
 
 /// Creates a room and enters it.
@@ -151,12 +155,18 @@ pub async fn session_join(
 
 /// Leaves the room and goes back to the room list. With no connection to the
 /// server (it was lost and is being reconnected), ends that and connects from
-/// scratch instead.
+/// scratch instead, which is why it too refuses until the user has agreed to
+/// the terms.
 #[tauri::command]
 pub async fn session_leave(app: AppHandle) -> Result<Snapshot, String> {
+    leave_on_request(&app).await
+}
+
+async fn leave_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
+    crate::terms::require_accepted(app)?;
     app.state::<streaming::StreamingState>()
         .forget_mute_at_start();
-    driver(&app).leave().await
+    driver(app).leave().await
 }
 
 /// Tries again to get the signaling connection back and rejoin the room, after
@@ -835,6 +845,32 @@ mod tests {
         let app = app_for_terms(&server, &dir, false);
 
         assert!(crate::terms::require_accepted(app.handle()).is_err());
+        assert_eq!(server.connections(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_to_connect_refuses_and_stays_off_the_network(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_for_terms(&server, &dir, false);
+
+        let result = connect_on_request(app.handle()).await;
+
+        assert!(result.is_err());
+        assert_eq!(server.connections(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_to_leave_with_no_connection_refuses_and_stays_off_the_network(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_for_terms(&server, &dir, false);
+
+        let result = leave_on_request(app.handle()).await;
+
+        assert!(result.is_err());
         assert_eq!(server.connections(), 0);
     }
 
