@@ -11,9 +11,28 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 pub use jamjam::config::{
-    config_path, load_config, load_config_from, save_config_to, AppConfig, AudioPreset,
+    config_path, load_config_or_set_aside, save_config_to, AppConfig, AudioPreset,
     DEFAULT_SAMPLE_RATE, DEFAULT_SERVER_URL, VALID_SAMPLE_RATES,
 };
+
+/// The saved configuration, or the defaults when there is none.
+///
+/// A missing file is the normal first run and yields the defaults quietly. A
+/// file that exists but cannot be used is moved aside to `config.toml.bak`
+/// (logged), so the defaults - and the next save - do not write over the
+/// user's settings unseen.
+pub fn saved_or_default() -> AppConfig {
+    match load_config_or_set_aside() {
+        Ok(loaded) => loaded.config,
+        Err(e) => {
+            tracing::warn!(
+                "Could not read the saved settings, using the defaults: {}",
+                e
+            );
+            AppConfig::default()
+        }
+    }
+}
 
 /// Called with the new configuration after each successful save
 type SavedHook = Box<dyn Fn(&AppConfig) + Send + Sync>;
@@ -33,14 +52,11 @@ pub struct ConfigState {
 }
 
 impl ConfigState {
-    /// Create a new ConfigState, loading existing config or using defaults
-    pub fn new() -> Self {
-        let path = config_path();
-        let config = path
-            .as_deref()
-            .and_then(|path| load_config_from(path).ok())
-            .unwrap_or_default();
-        Self::with(path, config)
+    /// Create a new ConfigState starting from `config`, the configuration
+    /// loaded at startup (see [`saved_or_default`]); it is not read again, so
+    /// a file that was damaged and set aside is not looked at twice.
+    pub fn new(config: AppConfig) -> Self {
+        Self::with(config_path(), config)
     }
 
     /// A ConfigState saving to the file at `path`, starting from `config`
@@ -130,7 +146,7 @@ impl ConfigState {
 
 impl Default for ConfigState {
     fn default() -> Self {
-        Self::new()
+        Self::new(saved_or_default())
     }
 }
 

@@ -31,6 +31,7 @@ Use the official binaries; the [LICENSE](./LICENSE) does not permit building fro
 
 - Download the installer for your platform from [GitHub Releases](https://github.com/koedame/jamuru-client/releases). Every release is currently a pre-release (beta).
 - On macOS with Homebrew: `brew install --cask koedame/tap/jamuru@beta`
+- To check a download, put it next to `SHA256SUMS` from the same release and run `sha256sum -c --ignore-missing SHA256SUMS`, or run `gh attestation verify <file> --repo koedame/jamuru-client` to confirm GitHub Actions built it from this repository.
 
 See [docs/getting-started/installation.md](./docs/getting-started/installation.md) for system requirements, the warning shown for unsigned apps, ARM Linux and automatic updates, then the [quick start](./docs/getting-started/quick-start.md) for your first session.
 

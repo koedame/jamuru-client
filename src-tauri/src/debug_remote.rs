@@ -18,7 +18,7 @@ use jamjam::network::{connect_remote, discover_remote_enrollment};
 
 use crate::config::ConfigState;
 use crate::device_identity::DeviceIdentityState;
-use crate::rpc::link::{self, Ended, Session};
+use crate::rpc::link::{self, Ended, RelaySession};
 use crate::rpc::Portal;
 
 /// What a beta build's binary contains and a release build's does not
@@ -115,7 +115,7 @@ async fn round(app: &AppHandle) -> Round {
     tracing::info!("Remote debugging: connected to the relay");
     let started = Instant::now();
 
-    let session = Session {
+    let session = RelaySession {
         portal: Portal::Debug,
         build: "beta",
         app_version: app.package_info().version.to_string(),

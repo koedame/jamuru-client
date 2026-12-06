@@ -19,7 +19,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ConnectionPanel, type ConnectionState, type ConnectionErrorKind } from "../components/ConnectionPanel";
-import { MixerPanel, MasterSection, type Channel } from "../components/MixerPanel";
+import { MixerPanel, MasterSection, type MixerChannel } from "../components/MixerPanel";
 import {
   AlignmentPanel,
   RecordingMark,
@@ -886,8 +886,8 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   // function — a useCallback here would memoize a function reference that's
   // immediately invoked, which achieves nothing.
   const local = mixer?.local ?? DEFAULT_LOCAL_STRIP;
-  const mixerChannels = useMemo((): Channel[] => {
-    const channels: Channel[] = [];
+  const mixerChannels = useMemo((): MixerChannel[] => {
+    const channels: MixerChannel[] = [];
 
     // Local (self) channel
     channels.push({

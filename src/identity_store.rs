@@ -35,20 +35,39 @@ struct StoredIdentity {
     secret_key: String,
 }
 
+/// What went wrong reading the stored identity.
+enum ReadError {
+    /// The file could not be read at all (permissions, a failing disk, ...).
+    /// The file may well hold a good key, so it must not be replaced.
+    Io(String),
+    /// The file was read but is not an identity this version understands.
+    Unusable(String),
+}
+
 /// Loads the identity stored at `path`, generating and writing a new one if
-/// the file is missing or unreadable.
+/// there is none, or if the one there cannot be understood (damaged, or
+/// written in an unsupported format version).
 ///
 /// Separate from [`load_installation_identity`] so it can be unit-tested
 /// against a temporary directory.
 ///
-/// A corrupt or unparseable file is replaced rather than treated as a fatal
+/// A corrupt or unsupported file is replaced rather than treated as a fatal
 /// error: the alternative is an app that refuses to start, and the identity
-/// is not a credential the user can restore by hand.
+/// is not a credential the user can restore by hand. A file that merely
+/// cannot be *read* is different - the key inside may be fine, and replacing
+/// it would silently turn this machine into another device - so that is an
+/// error and the file is left alone.
 pub fn load_or_create_at(path: &Path) -> Result<DeviceIdentity, String> {
     match read_identity(path) {
         Ok(Some(identity)) => return Ok(identity),
         Ok(None) => {}
-        Err(e) => warn!(
+        Err(ReadError::Io(e)) => {
+            return Err(format!(
+                "Could not read the device identity {:?}: {}",
+                path, e
+            ));
+        }
+        Err(ReadError::Unusable(e)) => warn!(
             "Discarding unusable device identity at {:?} and generating a new one: {}",
             path, e
         ),
@@ -62,27 +81,31 @@ pub fn load_or_create_at(path: &Path) -> Result<DeviceIdentity, String> {
     Ok(identity)
 }
 
-/// `Ok(None)` means "no identity stored yet"; `Err` means a file exists but
-/// could not be turned into an identity.
-fn read_identity(path: &Path) -> Result<Option<DeviceIdentity>, String> {
-    if !path.exists() {
-        return Ok(None);
-    }
-
-    let content = fs::read_to_string(path).map_err(|e| format!("read failed: {}", e))?;
+/// `Ok(None)` means "no identity stored yet".
+fn read_identity(path: &Path) -> Result<Option<DeviceIdentity>, ReadError> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // Not valid UTF-8 means the content is damaged, not that reading failed.
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            return Err(ReadError::Unusable(format!("not text: {}", e)))
+        }
+        Err(e) => return Err(ReadError::Io(e.to_string())),
+    };
+    let unusable = ReadError::Unusable;
     let stored: StoredIdentity =
-        serde_json::from_str(&content).map_err(|e| format!("parse failed: {}", e))?;
+        serde_json::from_str(&content).map_err(|e| unusable(format!("parse failed: {}", e)))?;
 
     if stored.version != IDENTITY_VERSION {
-        return Err(format!("unsupported version {}", stored.version));
+        return Err(unusable(format!("unsupported version {}", stored.version)));
     }
 
     let bytes = BASE64
         .decode(stored.secret_key.as_bytes())
-        .map_err(|e| format!("secret_key is not base64: {}", e))?;
+        .map_err(|e| unusable(format!("secret_key is not base64: {}", e)))?;
     let secret: [u8; 32] = bytes
         .try_into()
-        .map_err(|_| "secret_key is not 32 bytes".to_string())?;
+        .map_err(|_| unusable("secret_key is not 32 bytes".to_string()))?;
 
     Ok(Some(DeviceIdentity::from_secret_bytes(&secret)))
 }
@@ -267,6 +290,47 @@ mod tests {
         let identity = load_or_create_at(&path).expect("an unknown version must not be fatal");
         let reread = load_or_create_at(&path).unwrap();
         assert_eq!(reread.device_id(), identity.device_id());
+    }
+
+    /// A key file that cannot be read (permissions) may still hold a good
+    /// key: replacing it would silently make this machine a different device.
+    #[cfg(unix)]
+    #[test]
+    fn test_unreadable_file_is_an_error_and_the_key_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(IDENTITY_FILE_NAME);
+        let original = load_or_create_at(&path).unwrap();
+        let before = fs::read_to_string(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read_to_string(&path).is_ok() {
+            // Running as a user that ignores file modes (root): nothing to test.
+            return;
+        }
+
+        let result = load_or_create_at(&path);
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(result.is_err(), "an unreadable key must not be replaced");
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        assert_eq!(
+            load_or_create_at(&path).unwrap().device_id(),
+            original.device_id()
+        );
+    }
+
+    #[test]
+    fn test_file_that_is_not_text_is_replaced_with_a_fresh_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(IDENTITY_FILE_NAME);
+        fs::write(&path, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+
+        let identity = load_or_create_at(&path).expect("a damaged file must not be fatal");
+        assert_eq!(
+            load_or_create_at(&path).unwrap().device_id(),
+            identity.device_id()
+        );
     }
 
     #[test]
