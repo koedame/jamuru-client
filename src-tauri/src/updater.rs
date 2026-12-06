@@ -242,7 +242,7 @@ pub(crate) fn spawn(app: AppHandle, checked_at_start: bool) {
         crate::terms::wait_accepted(&app).await;
         tokio::time::sleep(first_delay).await;
         loop {
-            let auto_update = config::load_config().unwrap_or_default().auto_update;
+            let auto_update = config::saved_or_default().auto_update;
             match plan(auto_update, false, installs_itself()) {
                 Err(reason) => tracing::debug!("Not checking for an update: {}", reason),
                 Ok(Round::Install) => match update_once(&app).await {
@@ -601,7 +601,7 @@ async fn install_newer<R: Runtime>(
         InSession::Wait => {
             drop(turn);
             wait_until_no_session(|| in_session_now(app), SESSION_POLL_INTERVAL).await;
-            if !config::load_config().unwrap_or_default().auto_update {
+            if !config::saved_or_default().auto_update {
                 tracing::info!("Self-update was turned off while downloading; not installing");
                 return Ok(None);
             }

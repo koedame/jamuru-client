@@ -460,25 +460,80 @@ pub fn config_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("config.toml"))
 }
 
+/// Why the configuration could not be loaded.
+///
+/// The two causes need different answers: a file that is not there is the
+/// normal first run (use the defaults); a file that is there but cannot be
+/// used holds the user's settings, damaged, and must not be written over.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConfigError {
+    /// There is no config file (yet).
+    Missing,
+    /// The platform has no config directory to look in.
+    NoDirectory,
+    /// The file exists but cannot be read, parsed or validated.
+    Broken(String),
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing => write!(f, "Config file does not exist"),
+            Self::NoDirectory => write!(f, "Could not determine config path"),
+            Self::Broken(reason) => write!(f, "{reason}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl From<ConfigError> for String {
+    fn from(error: ConfigError) -> Self {
+        error.to_string()
+    }
+}
+
 /// Load configuration from the config file
 ///
-/// Returns the loaded configuration, or an error if loading fails.
-/// If the file doesn't exist, returns an error (use unwrap_or_default for fallback).
-pub fn load_config() -> Result<AppConfig, String> {
-    load_config_from(&config_path().ok_or("Could not determine config path")?)
+/// Returns the loaded configuration, or why it could not be loaded. A missing
+/// file is [`ConfigError::Missing`]; to carry on with defaults without
+/// writing over a damaged file, use [`load_config_or_set_aside`].
+pub fn load_config() -> Result<AppConfig, ConfigError> {
+    load_config_from(&config_path().ok_or(ConfigError::NoDirectory)?)
 }
 
 /// [`load_config`] from the file at `path`.
-pub fn load_config_from(path: &Path) -> Result<AppConfig, String> {
-    if !path.exists() {
-        return Err("Config file does not exist".to_string());
-    }
+pub fn load_config_from(path: &Path) -> Result<AppConfig, ConfigError> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ConfigError::Missing),
+        Err(e) => {
+            return Err(ConfigError::Broken(format!(
+                "Failed to read config file at {:?}: {}",
+                path, e
+            )))
+        }
+    };
 
-    let content = fs::read_to_string(path)
-        .map_err(|e| format!("Failed to read config file at {:?}: {}", path, e))?;
-
-    let config: AppConfig =
-        toml::from_str(&content).map_err(|e| format!("Failed to parse config file: {}", e))?;
+    // Not `e` itself: its text quotes the offending line of the file, which can hold a secret
+    // (an old build's token), and this reason goes to the log and the terminal.
+    let config: AppConfig = toml::from_str(&content).map_err(|e| {
+        let line = e.span().map(|span| {
+            content[..span.start.min(content.len())]
+                .bytes()
+                .filter(|b| *b == b'\n')
+                .count()
+                + 1
+        });
+        ConfigError::Broken(match line {
+            Some(line) => format!(
+                "Failed to parse config file: {} (line {})",
+                e.message(),
+                line
+            ),
+            None => format!("Failed to parse config file: {}", e.message()),
+        })
+    })?;
 
     // `signaling_server_url` (a ws:// URL) became `server_url` (the server the app asks for its
     // signaling server). The value cannot carry over, as its meaning changed, so say that the
@@ -494,9 +549,109 @@ pub fn load_config_from(path: &Path) -> Result<AppConfig, String> {
     }
 
     // Validate the loaded config
-    config.validate()?;
+    config.validate().map_err(ConfigError::Broken)?;
 
     Ok(config)
+}
+
+/// A damaged config file that was moved out of the way so the defaults could
+/// be used (and saved) without losing what the user had written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetAside {
+    /// Where the damaged file was.
+    pub from: PathBuf,
+    /// Where it is now.
+    pub to: PathBuf,
+    /// Why it could not be used.
+    pub reason: String,
+}
+
+impl std::fmt::Display for SetAside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{:?} could not be used ({}); kept as {:?} and starting from the default settings",
+            self.from, self.reason, self.to
+        )
+    }
+}
+
+/// What [`load_config_or_set_aside`] found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedConfig {
+    pub config: AppConfig,
+    /// Set when the file was damaged and has been moved aside.
+    pub set_aside: Option<SetAside>,
+}
+
+/// [`load_config`], but a damaged file does not stop the start: it is renamed
+/// to `config.toml.bak` (`.bak2`, ... when that is taken) and the defaults are
+/// used, so the next save cannot overwrite what the user had written.
+/// A missing file yields the defaults quietly. Fails only when the damaged
+/// file cannot be moved aside - the caller must then not save.
+pub fn load_config_or_set_aside() -> Result<LoadedConfig, String> {
+    load_config_or_set_aside_from(&config_path().ok_or(ConfigError::NoDirectory)?)
+}
+
+/// [`load_config_or_set_aside`] for the file at `path`.
+pub fn load_config_or_set_aside_from(path: &Path) -> Result<LoadedConfig, String> {
+    match load_config_from(path) {
+        Ok(config) => Ok(LoadedConfig {
+            config,
+            set_aside: None,
+        }),
+        Err(ConfigError::Missing) => Ok(LoadedConfig {
+            config: AppConfig::default(),
+            set_aside: None,
+        }),
+        Err(ConfigError::NoDirectory) => Err(ConfigError::NoDirectory.to_string()),
+        Err(ConfigError::Broken(reason)) => {
+            let to = reserve_backup_path(path).map_err(|e| {
+                format!("{reason}; and no name for the backup could be reserved: {e}")
+            })?;
+            fs::rename(path, &to)
+                .map_err(|e| format!("{reason}; and it could not be moved aside to {to:?}: {e}"))?;
+            let set_aside = SetAside {
+                from: path.to_path_buf(),
+                to,
+                reason,
+            };
+            tracing::warn!("{set_aside}");
+            Ok(LoadedConfig {
+                config: AppConfig::default(),
+                set_aside: Some(set_aside),
+            })
+        }
+    }
+}
+
+/// Reserves `config.toml.bak`, or the first of `config.toml.bak2`, `.bak3`, ... that does not
+/// exist, by creating it empty (`create_new` fails if it is there, so two processes setting a
+/// file aside at once cannot pick the same name); the rename then replaces the empty file.
+/// An earlier backup is never replaced.
+fn reserve_backup_path(path: &Path) -> std::io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "config.toml".to_string());
+    for n in 1u32.. {
+        let suffix = if n == 1 {
+            ".bak".to_string()
+        } else {
+            format!(".bak{n}")
+        };
+        let candidate = path.with_file_name(format!("{name}{suffix}"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(_) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("an unbounded range has a free name")
 }
 
 /// Save configuration to the config file
@@ -1002,5 +1157,113 @@ mod tests {
         let parsed: AppConfig = toml::from_str(&toml_str).unwrap();
 
         assert_eq!(config, parsed);
+    }
+
+    #[test]
+    fn when_the_file_is_not_there_loading_says_it_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+
+        assert_eq!(
+            load_config_from(&dir.path().join("config.toml")),
+            Err(ConfigError::Missing)
+        );
+    }
+
+    #[test]
+    fn when_the_file_cannot_be_parsed_loading_says_it_is_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "preset = [").unwrap();
+
+        assert!(matches!(
+            load_config_from(&path),
+            Err(ConfigError::Broken(_))
+        ));
+    }
+
+    #[test]
+    fn when_the_file_fails_validation_loading_says_it_is_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "sample_rate = 12345\n").unwrap();
+
+        assert!(matches!(
+            load_config_from(&path),
+            Err(ConfigError::Broken(_))
+        ));
+    }
+
+    #[test]
+    fn when_the_file_is_missing_the_defaults_are_used_and_nothing_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let loaded = load_config_or_set_aside_from(&dir.path().join("config.toml")).unwrap();
+
+        assert_eq!(loaded.config, AppConfig::default());
+        assert_eq!(loaded.set_aside, None);
+    }
+
+    #[test]
+    fn when_the_file_is_broken_it_is_kept_as_a_backup_and_the_defaults_are_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "preset = [").unwrap();
+
+        let loaded = load_config_or_set_aside_from(&path).unwrap();
+
+        assert_eq!(loaded.config, AppConfig::default());
+        let set_aside = loaded.set_aside.expect("the file was set aside");
+        assert_eq!(set_aside.to, dir.path().join("config.toml.bak"));
+        assert_eq!(fs::read_to_string(&set_aside.to).unwrap(), "preset = [");
+        assert!(!path.exists(), "the next save writes a fresh file");
+    }
+
+    #[test]
+    fn when_a_backup_is_already_there_a_second_broken_file_does_not_replace_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(dir.path().join("config.toml.bak"), "first").unwrap();
+        fs::write(&path, "second = [").unwrap();
+
+        let loaded = load_config_or_set_aside_from(&path).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("config.toml.bak")).unwrap(),
+            "first"
+        );
+        let set_aside = loaded.set_aside.expect("the file was set aside");
+        assert_eq!(set_aside.to, dir.path().join("config.toml.bak2"));
+        assert_eq!(fs::read_to_string(&set_aside.to).unwrap(), "second = [");
+    }
+
+    #[test]
+    fn when_the_file_is_fine_it_is_loaded_and_left_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "peer_name = \"Ann\"\n").unwrap();
+
+        let loaded = load_config_or_set_aside_from(&path).unwrap();
+
+        assert_eq!(loaded.config.peer_name, "Ann");
+        assert_eq!(loaded.set_aside, None);
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn when_the_file_is_broken_the_reason_names_the_line_but_does_not_quote_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "peer_name = \"Ann\"\naccount_token = \"s3cret-value\" [\n",
+        )
+        .unwrap();
+
+        let Err(ConfigError::Broken(reason)) = load_config_from(&path) else {
+            panic!("expected a broken file");
+        };
+
+        assert!(reason.contains("line 2"), "{reason}");
+        assert!(!reason.contains("s3cret-value"), "{reason}");
     }
 }
