@@ -1141,7 +1141,7 @@ mod tests {
         }
     }
 
-    fn frame(value: f32) -> Vec<f32> {
+    fn audio_frame(value: f32) -> Vec<f32> {
         vec![value; 4]
     }
 
@@ -1152,13 +1152,13 @@ mod tests {
     fn playback_starts_once_the_configured_delay_is_buffered() {
         for target in 0..=4u32 {
             let mut buffer = PlayoutBuffer::new(config(target));
-            let mut out = frame(0.0);
+            let mut out = audio_frame(0.0);
 
             // Exactly `target` frames must not start playback: doing so would
             // leave the delay one frame short of what was asked for.
             for sequence in 0..target {
                 assert_eq!(
-                    buffer.write(sequence, &frame(sequence as f32)),
+                    buffer.write(sequence, &audio_frame(sequence as f32)),
                     WriteOutcome::Accepted
                 );
                 assert_eq!(
@@ -1172,14 +1172,14 @@ mod tests {
             }
 
             // One more starts it, from the oldest frame.
-            buffer.write(target, &frame(target as f32));
+            buffer.write(target, &audio_frame(target as f32));
             assert_eq!(
                 buffer.read_into(&mut out).result,
                 PlayoutResult::Played { sequence: 0 },
                 "target {}: playback starts from the oldest frame",
                 target
             );
-            assert_eq!(out, frame(0.0));
+            assert_eq!(out, audio_frame(0.0));
             assert_eq!(
                 buffer.ready_frames() as u32,
                 target,
@@ -1194,14 +1194,14 @@ mod tests {
     #[test]
     fn passthrough_plays_the_first_frame_immediately() {
         let mut buffer = PlayoutBuffer::new(config(0));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
-        buffer.write(0, &frame(0.5));
+        buffer.write(0, &audio_frame(0.5));
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Played { sequence: 0 }
         );
-        assert_eq!(out, frame(0.5));
+        assert_eq!(out, audio_frame(0.5));
         assert_eq!(buffer.ready_frames(), 0, "passthrough retains nothing");
     }
 
@@ -1210,10 +1210,10 @@ mod tests {
     #[test]
     fn out_of_order_arrivals_play_in_order() {
         let mut buffer = PlayoutBuffer::new(config(2));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
         for sequence in [2u32, 0, 3, 1] {
-            buffer.write(sequence, &frame(sequence as f32));
+            buffer.write(sequence, &audio_frame(sequence as f32));
         }
 
         for expected in 0..4u32 {
@@ -1221,7 +1221,7 @@ mod tests {
                 buffer.read_into(&mut out).result,
                 PlayoutResult::Played { sequence: expected }
             );
-            assert_eq!(out, frame(expected as f32));
+            assert_eq!(out, audio_frame(expected as f32));
         }
     }
 
@@ -1230,10 +1230,10 @@ mod tests {
     #[test]
     fn a_frame_that_arrives_after_its_turn_is_dropped() {
         let mut buffer = PlayoutBuffer::new(config(0));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
-        buffer.write(0, &frame(0.0));
-        buffer.write(1, &frame(1.0));
+        buffer.write(0, &audio_frame(0.0));
+        buffer.write(1, &audio_frame(1.0));
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Played { sequence: 0 }
@@ -1243,16 +1243,16 @@ mod tests {
             PlayoutResult::Played { sequence: 1 }
         );
 
-        assert_eq!(buffer.write(0, &frame(9.0)), WriteOutcome::Late);
+        assert_eq!(buffer.write(0, &audio_frame(9.0)), WriteOutcome::Late);
         assert_eq!(buffer.stats().frames_late, 1);
 
-        buffer.write(2, &frame(2.0));
+        buffer.write(2, &audio_frame(2.0));
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Played { sequence: 2 },
             "a late arrival must not shift what comes next"
         );
-        assert_eq!(out, frame(2.0));
+        assert_eq!(out, audio_frame(2.0));
     }
 
     /// A missing frame is concealed from the last good one rather than
@@ -1260,16 +1260,16 @@ mod tests {
     #[test]
     fn a_missing_frame_is_concealed_and_playback_continues() {
         let mut buffer = PlayoutBuffer::new(config(0));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
-        buffer.write(0, &frame(1.0));
+        buffer.write(0, &audio_frame(1.0));
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Played { sequence: 0 }
         );
 
         // Frame 1 never arrives; 2 does.
-        buffer.write(2, &frame(2.0));
+        buffer.write(2, &audio_frame(2.0));
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Concealed { sequence: 1 }
@@ -1284,7 +1284,7 @@ mod tests {
             buffer.read_into(&mut out).result,
             PlayoutResult::Played { sequence: 2 }
         );
-        assert_eq!(out, frame(2.0));
+        assert_eq!(out, audio_frame(2.0));
         assert_eq!(buffer.stats().frames_concealed, 1);
     }
 
@@ -1294,10 +1294,10 @@ mod tests {
     #[test]
     fn a_restarted_stream_resynchronises() {
         let mut buffer = PlayoutBuffer::new(config(1));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
         for sequence in 0..5u32 {
-            buffer.write(sequence, &frame(sequence as f32));
+            buffer.write(sequence, &audio_frame(sequence as f32));
         }
         assert!(matches!(
             buffer.read_into(&mut out).result,
@@ -1305,33 +1305,36 @@ mod tests {
         ));
 
         // The peer reconnects and starts at 0 again, far from where we are.
-        assert_eq!(buffer.write(9_000, &frame(7.0)), WriteOutcome::Resynced);
+        assert_eq!(
+            buffer.write(9_000, &audio_frame(7.0)),
+            WriteOutcome::Resynced
+        );
         assert_eq!(buffer.stats().resyncs, 1);
 
-        buffer.write(9_001, &frame(8.0));
+        buffer.write(9_001, &audio_frame(8.0));
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Played { sequence: 9_000 },
             "playback should follow the stream to its new numbering"
         );
-        assert_eq!(out, frame(7.0));
+        assert_eq!(out, audio_frame(7.0));
     }
 
     /// Like [`drive`] with the odd frames arriving six reads after their
     /// turn, so they are late rather than lost.
     fn drive_late(buffer: &mut PlayoutBuffer, next: &mut u32, count: u32) {
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         let first = *next;
         for _ in 0..count {
             if (*next).is_multiple_of(2) {
-                buffer.write(*next, &frame(*next as f32));
+                buffer.write(*next, &audio_frame(*next as f32));
             }
             let _ = buffer.read_into(&mut out);
             if let Some(due) = next
                 .checked_sub(6)
                 .filter(|due| *due >= first && due % 2 == 1)
             {
-                buffer.write(due, &frame(due as f32));
+                buffer.write(due, &audio_frame(due as f32));
             }
             *next += 1;
         }
@@ -1341,10 +1344,10 @@ mod tests {
     /// `lose_every_other` drops the odd ones) and takes one out. `next` is the
     /// sequence to deliver next and is advanced.
     fn drive(buffer: &mut PlayoutBuffer, next: &mut u32, count: u32, lose_every_other: bool) {
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         for _ in 0..count {
             if !(lose_every_other && *next % 2 == 1) {
-                buffer.write(*next, &frame(*next as f32));
+                buffer.write(*next, &audio_frame(*next as f32));
             }
             *next += 1;
             let _ = buffer.read_into(&mut out);
@@ -1368,10 +1371,10 @@ mod tests {
     /// Delivers `count` frames, one read each, losing the ones whose sequence is
     /// a multiple of `lose_every` (0 loses none).
     fn drive_losing(buffer: &mut PlayoutBuffer, next: &mut u32, count: u32, lose_every: u32) {
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         for _ in 0..count {
             if lose_every == 0 || !(*next).is_multiple_of(lose_every) {
-                buffer.write(*next, &frame(*next as f32));
+                buffer.write(*next, &audio_frame(*next as f32));
             }
             *next += 1;
             let _ = buffer.read_into(&mut out);
@@ -1620,7 +1623,10 @@ mod tests {
             let mut next = 0;
             drive(buffer, &mut next, 10, false);
             // The sender went on counting while nothing arrived
-            assert_eq!(buffer.write(next + 40, &frame(0.0)), WriteOutcome::Resynced);
+            assert_eq!(
+                buffer.write(next + 40, &audio_frame(0.0)),
+                WriteOutcome::Resynced
+            );
         }
     }
 
@@ -1703,7 +1709,7 @@ mod tests {
     #[test]
     fn reads_that_waited_for_a_frame_that_then_came_grow_the_delay() {
         let mut buffer = adaptive(1, 1, 8);
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         let mut next = 0;
         drive(&mut buffer, &mut next, 4, false);
 
@@ -1716,7 +1722,7 @@ mod tests {
                 let _ = buffer.read_into(&mut out);
             }
             for _ in 0..stall {
-                buffer.write(next, &frame(next as f32));
+                buffer.write(next, &audio_frame(next as f32));
                 next += 1;
             }
             drive(&mut buffer, &mut next, 7, false);
@@ -1792,7 +1798,7 @@ mod tests {
     #[test]
     fn reads_that_find_the_buffer_empty_grow_the_delay() {
         let mut buffer = adaptive(1, 1, 4);
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         let mut next = 0;
         drive(&mut buffer, &mut next, 4, false);
 
@@ -1801,7 +1807,7 @@ mod tests {
         let mut starved = 0;
         for period in 0..100u32 {
             if period % 10 != 5 {
-                buffer.write(next, &frame(next as f32));
+                buffer.write(next, &audio_frame(next as f32));
                 next += 1;
             }
             if buffer.read_into(&mut out).result == PlayoutResult::Starved {
@@ -1822,7 +1828,7 @@ mod tests {
     /// Reads of an empty buffer while the peer sends nothing, calling `adapt`
     /// once a second (750 reads) as the app does. Returns the delays it moved to.
     fn listen_to_silence(buffer: &mut PlayoutBuffer, reads: u32) -> Vec<u32> {
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         let mut moved = Vec::new();
         for read in 1..=reads {
             buffer.read_into(&mut out);
@@ -1846,7 +1852,7 @@ mod tests {
             let before = buffer.target_delay_frames();
             // The adaptation timer is not in step with the moment the peer
             // went quiet.
-            let mut out = frame(0.0);
+            let mut out = audio_frame(0.0);
             for _ in 0..lead_in {
                 buffer.read_into(&mut out);
             }
@@ -1868,10 +1874,10 @@ mod tests {
 
         listen_to_silence(&mut buffer, 20 * 750);
         // The sender's numbering carries on from where it stopped.
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         let mut first_played = None;
         for n in 0..1_000 {
-            buffer.write(next, &frame(next as f32));
+            buffer.write(next, &audio_frame(next as f32));
             next += 1;
             let read = buffer.read_into(&mut out);
             if first_played.is_none() && matches!(read.result, PlayoutResult::Played { .. }) {
@@ -1913,13 +1919,13 @@ mod tests {
         drive(&mut buffer, &mut next, 4, false);
 
         // 750 reads a second at 64 samples, 15 of them late: 2%.
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         for period in 0..750u32 {
             if period % 50 != 25 {
-                buffer.write(next, &frame(next as f32));
+                buffer.write(next, &audio_frame(next as f32));
             }
             if period % 50 == 31 {
-                buffer.write(next - 6, &frame((next - 6) as f32));
+                buffer.write(next - 6, &audio_frame((next - 6) as f32));
             }
             next += 1;
             let _ = buffer.read_into(&mut out);
@@ -2016,7 +2022,7 @@ mod tests {
             writes.sort_by_key(|&(time, _)| time);
             let mut writes = writes.into_iter().peekable();
 
-            let mut out = frame(0.0);
+            let mut out = audio_frame(0.0);
             let mut rates = Vec::new();
             let (mut before_missed, mut before_reads) = (0u64, 0u64);
             for read in 0..total {
@@ -2025,7 +2031,7 @@ mod tests {
                     if time > now {
                         break;
                     }
-                    buffer.write(sequence, &frame(sequence as f32));
+                    buffer.write(sequence, &audio_frame(sequence as f32));
                     writes.next();
                 }
                 let _ = buffer.read_into(&mut out);
@@ -2094,10 +2100,10 @@ mod tests {
     /// Delivers `frames` in a row, taking one out after each, and returns
     /// what each read produced.
     fn periods(buffer: &mut PlayoutBuffer, next: &mut u32, frames: u32) -> Vec<PlayoutResult> {
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         (0..frames)
             .map(|_| {
-                buffer.write(*next, &frame(*next as f32));
+                buffer.write(*next, &audio_frame(*next as f32));
                 *next += 1;
                 buffer.read_into(&mut out).result
             })
@@ -2147,8 +2153,8 @@ mod tests {
         periods(&mut buffer, &mut next, 4);
 
         buffer.set_target_delay_frames(2);
-        let mut out = frame(9.0);
-        buffer.write(next, &frame(next as f32));
+        let mut out = audio_frame(9.0);
+        buffer.write(next, &audio_frame(next as f32));
         let read = buffer.read_into(&mut out);
 
         assert_eq!(read.result, PlayoutResult::Padded);
@@ -2187,7 +2193,7 @@ mod tests {
         periods(&mut buffer, &mut next, 8);
 
         // The network stalls for three periods: the buffer drains to one.
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         for _ in 0..3 {
             buffer.read_into(&mut out);
         }
@@ -2208,12 +2214,12 @@ mod tests {
         let mut buffer = PlayoutBuffer::new(config(2));
         buffer.set_target_delay_frames(3);
 
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         for sequence in 0..3u32 {
-            buffer.write(sequence, &frame(sequence as f32));
+            buffer.write(sequence, &audio_frame(sequence as f32));
             assert_eq!(buffer.read_into(&mut out).result, PlayoutResult::Priming);
         }
-        buffer.write(3, &frame(3.0));
+        buffer.write(3, &audio_frame(3.0));
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Played { sequence: 0 },
@@ -2301,7 +2307,7 @@ mod tests {
         let mut buffer = PlayoutBuffer::new(config(2));
         buffer.set_delay(100);
         assert!(buffer.target_delay_frames() <= 8);
-        buffer.write(0, &frame(1.0));
+        buffer.write(0, &audio_frame(1.0));
     }
 
     /// A read with nothing buffered must wait, not declare a loss: the frame
@@ -2310,9 +2316,9 @@ mod tests {
     #[test]
     fn a_read_with_nothing_buffered_waits_instead_of_concealing() {
         let mut buffer = PlayoutBuffer::new(config(0));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
-        buffer.write(0, &frame(0.5));
+        buffer.write(0, &audio_frame(0.5));
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Played { sequence: 0 }
@@ -2337,12 +2343,12 @@ mod tests {
         );
 
         // When it does arrive, it plays.
-        assert_eq!(buffer.write(1, &frame(1.0)), WriteOutcome::Accepted);
+        assert_eq!(buffer.write(1, &audio_frame(1.0)), WriteOutcome::Accepted);
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Played { sequence: 1 }
         );
-        assert_eq!(out, frame(1.0), "the frame must survive the wait");
+        assert_eq!(out, audio_frame(1.0), "the frame must survive the wait");
     }
 
     /// A gap is only a gap once a later frame proves it. Concealment must still
@@ -2350,14 +2356,14 @@ mod tests {
     #[test]
     fn a_gap_is_concealed_once_a_later_frame_arrives() {
         let mut buffer = PlayoutBuffer::new(config(0));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
-        buffer.write(0, &frame(0.5));
+        buffer.write(0, &audio_frame(0.5));
         buffer.read_into(&mut out);
         assert_eq!(buffer.read_into(&mut out).result, PlayoutResult::Starved);
 
         // Frame 1 never arrives, but 2 does.
-        buffer.write(2, &frame(2.0));
+        buffer.write(2, &audio_frame(2.0));
         assert_eq!(
             buffer.read_into(&mut out).result,
             PlayoutResult::Concealed { sequence: 1 },
@@ -2374,8 +2380,8 @@ mod tests {
     #[test]
     fn reset_clears_everything() {
         let mut buffer = PlayoutBuffer::new(config(1));
-        buffer.write(0, &frame(1.0));
-        buffer.write(1, &frame(2.0));
+        buffer.write(0, &audio_frame(1.0));
+        buffer.write(1, &audio_frame(2.0));
 
         buffer.reset();
 
@@ -2514,7 +2520,7 @@ mod tests {
         out: &mut [f32],
     ) -> Option<PlayoutResult> {
         for &sequence in deliver {
-            buffer.write(sequence, &frame(sequence as f32));
+            buffer.write(sequence, &audio_frame(sequence as f32));
         }
         read.then(|| buffer.read_into(out).result)
     }
@@ -2527,7 +2533,7 @@ mod tests {
     fn frames_that_piled_up_while_the_device_did_not_read_are_given_back() {
         const TARGET: u32 = 2;
         let mut buffer = PlayoutBuffer::new(config(TARGET));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         let mut results = Vec::new();
 
         for t in 0..3_000u32 {
@@ -2555,7 +2561,7 @@ mod tests {
     #[test]
     fn the_excess_is_discarded_in_one_skip_from_the_play_position() {
         let mut buffer = PlayoutBuffer::new(config(1));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
         for t in 0..40u32 {
             let stalled = (10..14).contains(&t);
@@ -2589,7 +2595,7 @@ mod tests {
     #[test]
     fn a_single_frame_beyond_the_target_is_left_alone() {
         let mut buffer = PlayoutBuffer::new(config(2));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
         for t in 0..4 * DEPTH_WINDOW_READS {
             let stalled = t == 20;
@@ -2606,7 +2612,7 @@ mod tests {
     #[test]
     fn a_depth_the_link_keeps_needing_is_kept() {
         let mut buffer = PlayoutBuffer::new(config(2));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
         let mut held: Vec<u32> = Vec::new();
         let mut results = Vec::new();
 
@@ -2637,7 +2643,7 @@ mod tests {
     #[test]
     fn passthrough_gives_back_what_piled_up_too() {
         let mut buffer = PlayoutBuffer::new(config(0));
-        let mut out = frame(0.0);
+        let mut out = audio_frame(0.0);
 
         for t in 0..3 * DEPTH_WINDOW_READS {
             let stalled = (10..14).contains(&t);

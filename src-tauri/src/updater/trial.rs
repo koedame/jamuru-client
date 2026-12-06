@@ -2926,7 +2926,11 @@ mod tests {
                     |_| fs::write(&relaunched, "yes"),
                     kill,
                 );
-                fs::write(store.path("watched"), format!("{:?}", outcome)).unwrap();
+                // Written whole and then renamed into place: the test process polls for the
+                // file's existence, and a plain `write` makes it visible while still empty.
+                let partial = store.path("watched.partial");
+                fs::write(&partial, format!("{:?}", outcome)).unwrap();
+                fs::rename(&partial, store.path("watched")).unwrap();
             }
             behaviour => {
                 let started = candidate(boot_app_within(&store, B, CANDIDATE_WAIT, &no_watcher));

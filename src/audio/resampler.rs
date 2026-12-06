@@ -124,7 +124,7 @@ impl FastResampler {
     }
 
     /// Interleaved channel count
-    pub fn channels(&self) -> usize {
+    pub fn channel_count(&self) -> usize {
         self.channels
     }
 

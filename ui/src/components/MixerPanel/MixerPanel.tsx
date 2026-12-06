@@ -10,7 +10,7 @@ import type { PeerDropout } from "../../lib/tauri";
 import { ChannelStrip } from "./ChannelStrip";
 import "./MixerPanel.css";
 
-export interface Channel {
+export interface MixerChannel {
   /** Unique identifier */
   id: string;
   /** Display name */
@@ -41,7 +41,7 @@ export interface Channel {
 
 export interface MixerPanelProps {
   /** Array of channels to display */
-  channels: Channel[];
+  channels: MixerChannel[];
   /** Callback when a channel's volume changes */
   onChannelVolumeChange?: (channelId: string, volume: number) => void;
   /** Callback when a channel's pan changes */
@@ -63,15 +63,15 @@ export function MixerPanel({
 
   // Single pass instead of filtering the array twice.
   const [localChannels, remoteChannels] = useMemo(() => {
-    const local: Channel[] = [];
-    const remote: Channel[] = [];
+    const local: MixerChannel[] = [];
+    const remote: MixerChannel[] = [];
     for (const c of channels) {
       (c.type === "local" ? local : remote).push(c);
     }
     return [local, remote];
   }, [channels]);
 
-  const renderStrip = (channel: Channel) => (
+  const renderStrip = (channel: MixerChannel) => (
     <ChannelStrip
       key={channel.id}
       id={channel.id}

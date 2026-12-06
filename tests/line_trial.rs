@@ -144,7 +144,7 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
 }
 
 /// One session of the CLI through a line
-struct Session {
+struct TrialSession {
     report: Value,
     played: PathBuf,
     up: Counts,
@@ -158,7 +158,7 @@ fn run_session(
     input: &[&str],
     extra_seconds: u64,
     sample_rate: u32,
-) -> Result<Session, String> {
+) -> Result<TrialSession, String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -218,7 +218,7 @@ fn run_session(
         .map_err(|e| format!("no report: {e}"))
         .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| format!("bad report: {e}")))?;
     let (up, down) = (line.up(), line.down());
-    Ok(Session {
+    Ok(TrialSession {
         report,
         played,
         up,
@@ -316,7 +316,7 @@ fn share(counts: &Counts) -> String {
 
 /// How much the app sent into each way of the line while it was connected, in kbit/s: whether
 /// a rate limit set on the line was ever in the way depends on it
-fn rate(session: &Session) -> String {
+fn rate(session: &TrialSession) -> String {
     let seconds = session.report["connected_seconds"].as_f64().unwrap_or(0.0);
     if seconds <= 0.0 {
         return "-".into();
