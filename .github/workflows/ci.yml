@@ -327,6 +327,48 @@ jobs:
         working-directory: tests/e2e
         run: cargo check --all-targets
 
+      # The UI layer verifies the i18n behaviour and the UI components. Without
+      # these steps those tests never run. UI, Licenses and Lint are one job:
+      # each is a minute or two, and a job of its own waits for a runner as
+      # long as the five-minute test jobs do.
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install UI dependencies
+        working-directory: ui
+        run: npm ci
+
+      - name: Type check (UI)
+        working-directory: ui
+        run: npx tsc --noEmit
+
+      - name: Run tests (UI)
+        working-directory: ui
+        # verbose prints one line per test, so the log records each test's result
+        run: npm run test:run -- --reporter=verbose
+
+      # Every dependency's license is on the allow list in deny.toml (no GPL,
+      # AGPL or LGPL-only crate, no unknown license), and the notices bundled
+      # into the installers are the ones the current lock files produce
+      # (scripts/third-party-licenses.py regenerates them).
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-deny
+
+      - name: Check the license notices are up to date
+        run: python3 scripts/third-party-licenses.py --check
+
+      - name: Check dependency licenses (app)
+        run: cargo deny --manifest-path src-tauri/Cargo.toml --all-features check licenses
+
+      - name: Check dependency licenses (core library)
+        run: cargo deny --all-features check licenses
+
   # Opus lives behind the opus-codec feature and builds a bundled libopus with
   # cmake (preinstalled on the runner), so the default jobs above never compile
   # it. Without this job the Opus path in the balanced and high-quality presets
@@ -379,66 +421,7 @@ jobs:
       - name: Run tests (opus-codec feature, line_trial)
         run: cargo test --test line_trial --features opus-codec
 
-  # The UI layer verifies the i18n behaviour and the UI components. Without
-  # this job those tests never run.
-  ui:
-    name: UI
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: ui
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Type check
-        run: npx tsc --noEmit
-
-      - name: Run tests
-        # verbose prints one line per test, so the log records each test's result
-        run: npm run test:run -- --reporter=verbose
-
-  # Every dependency's license is on the allow list in deny.toml (no GPL, AGPL
-  # or LGPL-only crate, no unknown license), and the notices bundled into the
-  # installers are the ones the current lock files produce
-  # (scripts/third-party-licenses.py regenerates them).
-  licenses:
-    name: Licenses
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: stable
-
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: cargo-deny
-
-      - name: Check the license notices are up to date
-        run: python3 scripts/third-party-licenses.py --check
-
-      - name: Check dependency licenses (app)
-        run: cargo deny --manifest-path src-tauri/Cargo.toml --all-features check licenses
-
-      - name: Check dependency licenses (core library)
-        run: cargo deny --all-features check licenses
-
-  # The command-line tool for ARM Linux, 32-bit and 64-bit.
+  # The command-line tool for ARM Linux, 32-bit and 64-bit, and for 64-bit Windows.
   # Built on every change so a dependency that stops building there is caught
   # here, not on the day of a release. (Not in build.yml: that workflow is
   # switched off.)
@@ -454,6 +437,11 @@ jobs:
             target: armv7-unknown-linux-gnueabihf
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -487,3 +475,7 @@ jobs:
       - name: Check the CLI starts
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: scripts/check-cli-runs.sh target/${{ matrix.target }}/release/jamuru
+
+      - name: Check the CLI starts
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: scripts/check-cli-runs.sh target/${{ matrix.target }}/release/jamuru.exe

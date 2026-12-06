@@ -630,12 +630,12 @@ pub async fn settings_change(
 mod tests {
     use super::*;
     use jamjam::audio::{
-        capture_attempts, DeviceId, EndpointCaps, SharedPeriods, WasapiReason, WasapiVerdict,
+        capture_attempts, AudioDeviceId, EndpointCaps, SharedPeriods, WasapiReason, WasapiVerdict,
     };
 
     fn device(id: &str, channels: &[u16], is_default: bool) -> AudioDevice {
         AudioDevice {
-            id: DeviceId(id.to_string()),
+            id: AudioDeviceId(id.to_string()),
             name: id.to_string(),
             supported_sample_rates: vec![48000],
             supported_channels: channels.to_vec(),
