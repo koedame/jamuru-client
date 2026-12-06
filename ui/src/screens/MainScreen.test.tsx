@@ -254,7 +254,7 @@ beforeEach(() => {
       case 'signaling_get_chat_messages':
         return [];
       case 'recording_status':
-        return { recording: false, seconds: 0, dropped_frames: 0, file_name: null, last: null, peers: [] };
+        return { recording: false, seconds: 0, dropped_frames: 0, self_dropped_frames: 0, file_name: null, last: null, peers: [] };
       case 'alignment_status':
         return { on: false, reference: 'self', reference_peer: null, extra_ms: 0, own_manual_ms: 0, own_delay_ms: null, latest_ms: null, voices: [] };
       default:
