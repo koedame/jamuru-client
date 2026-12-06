@@ -80,11 +80,11 @@ fn a_beta_is_older_than_the_next_beta_and_than_its_own_release() {
 
 /// The channel's release, as `gh` would keep it: whether it exists, and the
 /// `latest.json` asset.
-struct Channel {
+struct ReleaseChannel {
     dir: tempfile::TempDir,
 }
 
-impl Channel {
+impl ReleaseChannel {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let gh = dir.path().join("gh");
@@ -141,7 +141,7 @@ fn publish(manifest: &Path, state: &Path) -> Output {
 
 #[test]
 fn when_the_channel_has_never_been_published_it_is_created_with_the_manifest() {
-    let channel = Channel::new();
+    let channel = ReleaseChannel::new();
 
     let output = channel.publish("0.1.0-17");
 
@@ -152,7 +152,7 @@ fn when_the_channel_has_never_been_published_it_is_created_with_the_manifest() {
 
 #[test]
 fn when_a_newer_beta_is_published_it_replaces_the_manifest() {
-    let channel = Channel::new();
+    let channel = ReleaseChannel::new();
     channel.publish("0.1.0-9");
 
     let output = channel.publish("0.1.0-17");
@@ -164,7 +164,7 @@ fn when_a_newer_beta_is_published_it_replaces_the_manifest() {
 
 #[test]
 fn when_the_release_of_the_version_is_published_it_replaces_the_beta() {
-    let channel = Channel::new();
+    let channel = ReleaseChannel::new();
     channel.publish("0.1.0-17");
 
     let output = channel.publish("0.1.0");
@@ -176,7 +176,7 @@ fn when_the_release_of_the_version_is_published_it_replaces_the_beta() {
 /// A run that finishes late must not pull the betas back.
 #[test]
 fn when_an_older_version_is_published_the_manifest_is_kept() {
-    let channel = Channel::new();
+    let channel = ReleaseChannel::new();
     channel.publish("0.1.0");
 
     let output = channel.publish("0.1.0-18");
@@ -187,7 +187,7 @@ fn when_an_older_version_is_published_the_manifest_is_kept() {
 
 #[test]
 fn when_the_beta_of_the_next_version_is_published_it_replaces_the_release() {
-    let channel = Channel::new();
+    let channel = ReleaseChannel::new();
     channel.publish("0.1.0");
 
     let output = channel.publish("0.2.0-1");

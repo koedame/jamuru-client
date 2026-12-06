@@ -242,3 +242,69 @@ fn when_the_arm64_cli_is_asked_for_on_a_machine_that_is_not_arm64_the_build_scri
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("built natively"));
 }
+
+#[test]
+fn when_a_release_is_made_the_windows_cli_is_built_started_and_published_with_its_checksum() {
+    let workflow = read(".github/workflows/release.yml");
+
+    let build = job(&workflow, "build-cli");
+    assert!(
+        build.contains("runner: windows-latest")
+            && build.contains("target: x86_64-pc-windows-msvc")
+            && build.contains("artifact_name: jamuru-cli-windows-x64"),
+        "the release does not build the Windows CLI on a Windows runner:\n{build}"
+    );
+    assert!(
+        build
+            .contains("scripts/check-cli-runs.sh target/${{ matrix.target }}/release/jamuru.exe\n"),
+        "the Windows CLI is not started before it is released:\n{build}"
+    );
+
+    let release = job(&workflow, "release");
+    for published in [
+        "artifacts/jamuru-cli-windows-x64/**/*.zip\n",
+        "artifacts/jamuru-cli-windows-x64/**/*.zip.sha256\n",
+    ] {
+        assert!(
+            release.contains(published),
+            "the release does not upload {published}"
+        );
+    }
+    assert!(
+        release.contains("\"artifacts/jamuru-cli-windows-x64/**/*.zip\""),
+        "the release does not stop when the Windows CLI is missing"
+    );
+}
+
+#[test]
+fn when_a_change_is_pushed_the_windows_cli_is_built_so_a_dependency_that_stops_building_is_caught_early(
+) {
+    let build = job(&read(".github/workflows/ci.yml"), "build-cli");
+
+    assert!(build.contains("runner: windows-latest"));
+    assert!(build.contains("target: x86_64-pc-windows-msvc"));
+    assert!(build.contains("jamuru.exe"));
+}
+
+/// The Windows build is native: asked on a machine that is not Windows it
+/// refuses instead of quietly building for that machine.
+#[test]
+fn when_the_windows_cli_is_asked_for_on_a_machine_that_is_not_windows_the_build_script_refuses() {
+    let machine = Command::new("uname").arg("-s").output().unwrap();
+    let system = String::from_utf8_lossy(&machine.stdout).to_string();
+    if ["MINGW", "MSYS", "CYGWIN"]
+        .iter()
+        .any(|p| system.starts_with(p))
+    {
+        return;
+    }
+
+    let out = Command::new("bash")
+        .arg(repo_file("scripts/build-cli.sh"))
+        .args(["x86_64-pc-windows-msvc", "unused-output-directory"])
+        .output()
+        .expect("bash is needed to run scripts/build-cli.sh");
+
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("built natively"));
+}

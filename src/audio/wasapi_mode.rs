@@ -24,7 +24,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use super::device::DeviceId;
+use super::device::AudioDeviceId;
 use super::open::DeviceSide;
 
 /// How a WASAPI device is opened
@@ -470,7 +470,7 @@ pub fn is_wasapi_id(id: &str) -> bool {
 
 /// Whether the device `id` (`None`: the system default) is opened through
 /// WASAPI: on Windows, every device but an ASIO driver
-pub(crate) fn opened_through_wasapi(id: Option<&DeviceId>) -> bool {
+pub(crate) fn opened_through_wasapi(id: Option<&AudioDeviceId>) -> bool {
     cfg!(target_os = "windows") && id.is_none_or(|id| is_wasapi_id(&id.0))
 }
 
@@ -518,7 +518,7 @@ pub fn read_endpoints(ids: &[(DeviceSide, String)]) -> Endpoints {
 /// The period of the standard way (the mixer's) on the device `id` (`None`:
 /// the system default), in microseconds, read without opening a stream.
 /// `None` off Windows or when the device does not answer.
-pub(crate) fn standard_period_us(side: DeviceSide, id: Option<&DeviceId>) -> Option<u32> {
+pub(crate) fn standard_period_us(side: DeviceSide, id: Option<&AudioDeviceId>) -> Option<u32> {
     #[cfg(target_os = "windows")]
     return super::wasapi::shared_period_us(side, id);
     #[cfg(not(target_os = "windows"))]

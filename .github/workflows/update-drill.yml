@@ -131,7 +131,7 @@ jobs:
 
       - name: Build the drill's two versions
         shell: bash
-        run: ${{ matrix.python }} scripts/update-drill.py build --out "${RUNNER_TEMP}/drill" --target ${{ matrix.target }} --a-source ${{ matrix.a_source }}
+        run: scripts/retry-transient.sh ${{ matrix.python }} scripts/update-drill.py build --out "${RUNNER_TEMP}/drill" --target ${{ matrix.target }} --a-source ${{ matrix.a_source }}
 
       - name: Check the drill's builds can be broken on purpose
         shell: bash
