@@ -70,11 +70,11 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::DeviceId;
+    use crate::audio::AudioDeviceId;
 
     fn driver(name: &str, channels: u16) -> AudioDevice {
         AudioDevice {
-            id: DeviceId(format!("asio:{name}")),
+            id: AudioDeviceId(format!("asio:{name}")),
             name: name.to_string(),
             supported_sample_rates: vec![48000],
             supported_channels: vec![channels],

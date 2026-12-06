@@ -15,7 +15,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, Session, Timing};
+use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::room_session::Snapshot;
 use jamjam::network::roster::LinkHealth;
 use jamjam::network::settings_help::HelpEvent;
@@ -53,11 +53,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const ROOM_NAME: &str = "My Room";
 
 /// The session, managed by Tauri.
-pub struct SessionState(Arc<Session>);
+pub struct SessionState(Arc<RoomSession>);
 
 impl SessionState {
     pub fn new() -> Self {
-        Self(Arc::new(Session::new(Timing {
+        Self(Arc::new(RoomSession::new(Timing {
             reconnect_base_delay: RECONNECT_BASE_DELAY,
             clock_recheck_interval: CLOCK_RECHECK_INTERVAL,
             poll_interval: POLL_INTERVAL,

@@ -242,14 +242,14 @@ impl History {
         self.len += frames;
     }
 
-    fn channel(&self, c: usize) -> &[f32] {
+    fn channel_samples(&self, c: usize) -> &[f32] {
         &self.channels[c][..self.len]
     }
 
     /// The loudest sample played, in any channel, but not beyond full scale.
     fn ceiling(&self) -> f32 {
         (0..self.channels.len())
-            .map(|c| peak(self.channel(c)))
+            .map(|c| peak(self.channel_samples(c)))
             .fold(0.0f32, f32::max)
             .min(FULL_SCALE)
     }
@@ -558,7 +558,7 @@ impl Concealer {
         // around the gap: it can swell on the way when its resonances are sharp.
         let mut bound = 0.0f32;
         for c in 0..ch {
-            let h = self.history.channel(c);
+            let h = self.history.channel_samples(c);
             for v in &h[available - hole.min(available)..] {
                 bound = bound.max(v.abs());
             }
@@ -568,7 +568,7 @@ impl Concealer {
         }
         bound *= INTERPOLATION_LOUDER_THAN_SURROUNDINGS;
         for c in 0..ch {
-            let h = self.history.channel(c);
+            let h = self.history.channel_samples(c);
             let window = &mut self.scratch.window[..l.lpc_window];
             if !fit_lpc(h, window, 0.0, INTERPOLATION_EXPANSION, &mut coefficients) {
                 return None;
@@ -621,7 +621,7 @@ impl Concealer {
 
         let mut target_energy = 0.0f32;
         for c in 0..ch {
-            let t = &self.history.channel(c)[available - l.template..];
+            let t = &self.history.channel_samples(c)[available - l.template..];
             target_energy += dot(t, t);
         }
         if let Some(next) = next {
@@ -637,7 +637,7 @@ impl Concealer {
             let mut cross = 0.0f32;
             let mut energy = 0.0f32;
             for c in 0..ch {
-                let h = self.history.channel(c);
+                let h = self.history.channel_samples(c);
                 let candidate = &h[start - l.template..start];
                 cross += dot(candidate, &h[available - l.template..]);
                 energy += dot(candidate, candidate);
@@ -681,7 +681,7 @@ impl Concealer {
         let ceiling = self.history.ceiling();
 
         for c in 0..ch {
-            let h = self.history.channel(c);
+            let h = self.history.channel_samples(c);
             // The level of what was played, against the level of the stretch it is copied from
             let span = l.gain_span.min(start);
             let (e_cand, e_tgt) = (
@@ -810,7 +810,7 @@ impl Concealer {
         }
         let onset = self.lengths.onset.min(out.len() / ch);
         for c in 0..ch {
-            let h = self.history.channel(c);
+            let h = self.history.channel_samples(c);
             let heading = 2.0 * h[available - 1] - h[available - 2];
             let step = heading - out[c];
             for i in 0..onset {
@@ -917,7 +917,7 @@ impl Concealer {
         }
 
         for c in 0..ch {
-            let h = self.history.channel(c);
+            let h = self.history.channel_samples(c);
             let window = &mut self.scratch.window[..l.lpc_window];
             if !fit_lpc(
                 h,
@@ -950,7 +950,7 @@ impl Concealer {
         // The past, pre-emphasised, is what the predictor and the repeat run on
         synth.signal_len = keep;
         for c in 0..ch {
-            let h = self.history.channel(c);
+            let h = self.history.channel_samples(c);
             let tail = &h[available - keep - 1..];
             for (i, slot) in synth.signal[c][..keep].iter_mut().enumerate() {
                 *slot = tail[i + 1] - PREEMPHASIS * tail[i];
@@ -977,7 +977,7 @@ impl Concealer {
         let mono = &mut self.scratch.mono[..total];
         mono.fill(0.0);
         for c in 0..self.channels {
-            let h = self.history.channel(c);
+            let h = self.history.channel_samples(c);
             for (slot, v) in mono.iter_mut().zip(&h[available - total..]) {
                 *slot += v * scale;
             }
