@@ -41,7 +41,7 @@ async fn when_a_room_is_made_the_one_who_made_it_is_alone_in_it_and_others_join_
         .await
         .expect("make a room");
     assert!(made.created && made.peers.is_empty());
-    let code = made.invite_code.expect("a made room has a code");
+    let code = made.invite_code;
 
     let mut joiner = connect(&server).await;
     let joined = joiner
@@ -57,7 +57,7 @@ async fn when_a_room_is_made_the_one_who_made_it_is_alone_in_it_and_others_join_
     assert_eq!(joined.room_id, made.room_id);
     assert_eq!(joined.peers.len(), 1);
     assert_eq!(joined.peers[0].id, made.peer_id);
-    assert_eq!(joined.peers[0].link_key.as_deref(), Some("a-link-key"));
+    assert_eq!(joined.peers[0].link_key, "a-link-key");
 }
 
 #[tokio::test]

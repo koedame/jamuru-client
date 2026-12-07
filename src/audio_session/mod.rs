@@ -35,10 +35,6 @@ use crate::network::LinkIdentity;
 pub use error::SessionError;
 pub use shared::{BandwidthSnapshot, Flights, LinkReport, LinkReports, Shared, MAX_LINKS};
 
-/// The `connection_error` of a link that was not made because the peer gave the server no key to
-/// check its key exchange by: its app is too old. A code for the screen to recognise, not text.
-pub const PEER_APP_TOO_OLD: &str = "peer_app_too_old";
-
 /// A participant to open an audio link to
 #[derive(Debug, Clone)]
 pub struct LinkTarget {
@@ -48,8 +44,8 @@ pub struct LinkTarget {
     pub candidates: Vec<SocketAddr>,
     /// Our key in the room and the key the server gave for them: with them
     /// the link is checked to be theirs (`Connection::verify_peer`). A peer
-    /// the server gave no key for is not linked to.
-    pub link: (LinkIdentity, Option<String>),
+    /// whose key is not a key is not linked to.
+    pub link: (LinkIdentity, String),
     /// This app told the room its address just before (it entered the room): they learn of it
     /// only now, so the first probe waits for them longer (`Connection::advertised_just_now`)
     pub advertised_just_now: bool,

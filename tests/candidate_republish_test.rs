@@ -102,11 +102,9 @@ fn participant(addresses: [SocketAddr; 2], link_key: &str) -> PeerInfo {
             .into_iter()
             .map(AddressCandidate::server_reflexive)
             .collect(),
-        public_addr: None,
-        local_addr: None,
         joined_at: 0,
         features: vec![],
-        link_key: Some(link_key.to_string()),
+        link_key: link_key.to_string(),
     }
 }
 
@@ -127,7 +125,7 @@ impl Audios {
                     link_key,
                 } => {
                     self.started += 1;
-                    let key = link_key.expect("the room lists a key");
+                    let key = link_key;
                     self.links.insert(
                         peer,
                         tokio::spawn(async move {

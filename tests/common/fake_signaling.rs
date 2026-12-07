@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
-use jamjam::network::{AddressCandidate, InviteCode, PeerInfo, SignalingMessage};
+use jamjam::network::{AddressCandidate, CandidateType, InviteCode, PeerInfo, SignalingMessage};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
@@ -71,11 +71,9 @@ impl FakeSignaling {
                         id: Uuid::new_v4(),
                         name: name.to_string(),
                         candidates: vec![AddressCandidate::host(address)],
-                        public_addr: Some(address),
-                        local_addr: Some(address),
                         joined_at: 0,
                         features: Vec::new(),
-                        link_key: Some(link_key.clone()),
+                        link_key: link_key.clone(),
                     }
                 })
                 .collect(),
@@ -248,15 +246,21 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
                 let _ = tx.send(SignalingMessage::RoomJoined {
                     room_id: room.id.clone(),
                     peer_id,
-                    invite_code: Some(room.invite_code.clone()),
+                    invite_code: room.invite_code.clone(),
                     peers,
                 });
             }
-            SignalingMessage::UpdatePeerInfo { local_addr, .. } => {
+            SignalingMessage::UpdatePeerInfo { candidates, .. } => {
                 let Some((room_id, peer_id)) = &me else {
                     continue;
                 };
-                let Some(port) = local_addr.map(|addr| addr.port()) else {
+                // The app's own socket's port: its host candidate's
+                let Some(port) = candidates
+                    .iter()
+                    .find(|c| c.candidate_type == CandidateType::Host)
+                    .or(candidates.first())
+                    .map(|c| c.address.port())
+                else {
                     continue;
                 };
                 let address = SocketAddr::from(([127, 0, 0, 1], port));
@@ -269,8 +273,6 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
                     .find(|member| &member.info.id == peer_id)
                     .map(|member| {
                         member.info.candidates = vec![AddressCandidate::host(address)];
-                        member.info.public_addr = Some(address);
-                        member.info.local_addr = Some(address);
                         member.info.clone()
                     })
                 else {
@@ -308,13 +310,11 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
     writer.abort();
 }
 
-fn new_peer(id: Uuid, name: String, link_key: Option<String>, features: Vec<String>) -> PeerInfo {
+fn new_peer(id: Uuid, name: String, link_key: String, features: Vec<String>) -> PeerInfo {
     PeerInfo {
         id,
         name,
         candidates: Vec::new(),
-        public_addr: None,
-        local_addr: None,
         joined_at: 0,
         features,
         link_key,
