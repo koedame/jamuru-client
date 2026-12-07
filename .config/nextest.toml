@@ -1,0 +1,14 @@
+# cargo-nextest runs every test in its own process, and the test binaries side by side, which
+# is what makes the CI test jobs short: the tests that wait for the clock overlap.
+
+[test-groups]
+# The CLI tests start CLIs whose stand-ins for the sound card play and send at the pace of the
+# frame, so any other work on the machine shows up as late and lost frames. Under `cargo test`
+# they hold a mutex in the process, which is no use when each test is a process of its own:
+# each of them runs alone on the machine instead.
+cli-audio = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'binary(cli_test)'
+test-group = 'cli-audio'
+threads-required = 'num-test-threads'

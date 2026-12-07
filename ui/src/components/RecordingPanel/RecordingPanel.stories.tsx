@@ -35,6 +35,7 @@ const ended = {
   self_file_name: null,
   seconds: 75,
   dropped_frames: 0,
+  self_dropped_frames: 0,
   ended_by: "stopped",
   error: null,
 } as const;

@@ -35,7 +35,7 @@ use crate::config::ConfigState;
 use crate::device_identity::DeviceIdentityState;
 use crate::help_record::{self, HelpRecord};
 use crate::rpc::help::HelpGuard;
-use crate::rpc::link::{self, Ended, Session};
+use crate::rpc::link::{self, Ended, RelaySession};
 use crate::rpc::{Code, Portal, RpcError};
 use jamjam::network::settings_help::{Link, Role};
 
@@ -77,7 +77,7 @@ struct HelperSlot {
 }
 
 impl HelpLinks {
-    fn host(&self) -> std::sync::MutexGuard<'_, Option<HostSlot>> {
+    fn host_slot(&self) -> std::sync::MutexGuard<'_, Option<HostSlot>> {
         self.host.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -244,7 +244,7 @@ pub fn serve_host<R: Runtime>(
             crate::signaling::announce_change(&app, helper, setting).await;
         });
     }));
-    let served = Session {
+    let served = RelaySession {
         portal: Portal::Help,
         build: build_name(),
         app_version: app.package_info().version.to_string(),
@@ -252,7 +252,7 @@ pub fn serve_host<R: Runtime>(
     };
     tracing::info!("Settings help: serving the helper on the relay");
     let links = app.state::<HelpLinks>();
-    let mut slot = links.host();
+    let mut slot = links.host_slot();
     if let Some(earlier) = slot.take() {
         earlier.task.abort();
         earlier.record.finish();
@@ -305,7 +305,7 @@ pub fn serve_host<R: Runtime>(
 
 fn forget_host<R: Runtime>(app: &AppHandle<R>, session: &str) {
     let links = app.state::<HelpLinks>();
-    let mut slot = links.host();
+    let mut slot = links.host_slot();
     if slot.as_ref().is_some_and(|held| held.session == session) {
         *slot = None;
     }
@@ -464,7 +464,7 @@ pub fn end<R: Runtime>(app: &AppHandle<R>, role: Role) {
     let links = app.state::<HelpLinks>();
     match role {
         Role::Helped => {
-            if let Some(slot) = links.host().take() {
+            if let Some(slot) = links.host_slot().take() {
                 slot.task.abort();
                 slot.record.finish();
                 help_record::announce_changed(app);

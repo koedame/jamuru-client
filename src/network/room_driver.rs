@@ -148,7 +148,7 @@ pub trait Backend: Send + Sync + 'static {
 
 /// The session: its state, and the lock the steps that talk to the server take turns with.
 /// The app keeps one for its whole life and gives it to a [`Driver`] for each backend it runs.
-pub struct Session {
+pub struct RoomSession {
     timing: Timing,
     state: Mutex<State>,
     /// Held by a step that talks to the server, so two do not interleave their messages or
@@ -157,7 +157,7 @@ pub struct Session {
     flow: tokio::sync::Mutex<()>,
 }
 
-impl Session {
+impl RoomSession {
     pub fn new(timing: Timing) -> Self {
         Self {
             timing,
@@ -178,7 +178,7 @@ impl Session {
 
 /// The steps that change a session, run against a backend
 pub struct Driver<B: Backend> {
-    session: Arc<Session>,
+    session: Arc<RoomSession>,
     backend: Arc<B>,
 }
 
@@ -192,7 +192,7 @@ impl<B: Backend> Clone for Driver<B> {
 }
 
 impl<B: Backend> Driver<B> {
-    pub fn new(session: Arc<Session>, backend: Arc<B>) -> Self {
+    pub fn new(session: Arc<RoomSession>, backend: Arc<B>) -> Self {
         Self { session, backend }
     }
 
@@ -965,7 +965,7 @@ mod tests {
             clock_recheck_interval: Duration::from_millis(100),
             poll_interval: Duration::from_millis(10),
         };
-        Driver::new(Arc::new(Session::new(timing)), Arc::new(backend))
+        Driver::new(Arc::new(RoomSession::new(timing)), Arc::new(backend))
     }
 
     async fn until(driver: &Driver<FakeBackend>, wanted: impl Fn(&Snapshot) -> bool) -> Snapshot {

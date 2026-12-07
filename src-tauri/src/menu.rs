@@ -100,9 +100,7 @@ impl Context {
             test_room: snapshot
                 .as_ref()
                 .is_some_and(|s| s.test_room_invite_code.is_some()),
-            in_room: snapshot
-                .as_ref()
-                .is_some_and(|s| s.phase == Phase::Connected),
+            in_room: snapshot.as_ref().is_some_and(crate::session::is_in_room),
         }
     }
 }
@@ -133,7 +131,7 @@ pub enum Item {
 
 /// What choosing an entry does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Route {
+pub enum MenuRoute {
     /// The main window's screen does it (`ui/src/screens/MainScreen.tsx`).
     Screen(&'static str),
     /// Opens the settings window, on a tab.
@@ -195,24 +193,24 @@ impl Item {
         Item::ALL.into_iter().find(|item| item.id() == id)
     }
 
-    pub fn route(self) -> Route {
+    pub fn menu_route(self) -> MenuRoute {
         match self {
-            Item::CreateRoom => Route::Screen("create_room"),
-            Item::JoinRoom => Route::Screen("join_room"),
-            Item::TestRoom => Route::Screen("test_room"),
-            Item::CopyInviteCode => Route::Screen("copy_invite_code"),
-            Item::LeaveRoom => Route::Screen("leave_room"),
-            Item::AskForHelp => Route::Screen("ask_for_help"),
-            Item::Settings => Route::Settings(None),
-            Item::CheckForUpdates => Route::UpdateCheck,
-            Item::Quit => Route::Exit,
-            Item::Guide => Route::Browser(GUIDE_URL),
-            Item::Troubleshooting => Route::Browser(TROUBLESHOOTING_URL),
-            Item::Diagnostics | Item::ReportProblem => Route::Settings(Some("diagnostics")),
-            Item::OpenLogFolder => Route::LogFolder,
-            Item::Terms | Item::Licenses => Route::Settings(Some("about")),
-            Item::Privacy => Route::Browser(crate::terms::PRIVACY_URL),
-            Item::Announcements => Route::Browser(crate::terms::ANNOUNCEMENTS_URL),
+            Item::CreateRoom => MenuRoute::Screen("create_room"),
+            Item::JoinRoom => MenuRoute::Screen("join_room"),
+            Item::TestRoom => MenuRoute::Screen("test_room"),
+            Item::CopyInviteCode => MenuRoute::Screen("copy_invite_code"),
+            Item::LeaveRoom => MenuRoute::Screen("leave_room"),
+            Item::AskForHelp => MenuRoute::Screen("ask_for_help"),
+            Item::Settings => MenuRoute::Settings(None),
+            Item::CheckForUpdates => MenuRoute::UpdateCheck,
+            Item::Quit => MenuRoute::Exit,
+            Item::Guide => MenuRoute::Browser(GUIDE_URL),
+            Item::Troubleshooting => MenuRoute::Browser(TROUBLESHOOTING_URL),
+            Item::Diagnostics | Item::ReportProblem => MenuRoute::Settings(Some("diagnostics")),
+            Item::OpenLogFolder => MenuRoute::LogFolder,
+            Item::Terms | Item::Licenses => MenuRoute::Settings(Some("about")),
+            Item::Privacy => MenuRoute::Browser(crate::terms::PRIVACY_URL),
+            Item::Announcements => MenuRoute::Browser(crate::terms::ANNOUNCEMENTS_URL),
         }
     }
 
@@ -687,13 +685,13 @@ pub fn handle_event(app: &AppHandle, id: &str) {
         // The OS's own entries carry themselves out.
         return;
     };
-    match item.route() {
-        Route::Screen(action) => {
+    match item.menu_route() {
+        MenuRoute::Screen(action) => {
             if let Err(e) = hand_to_screen(app, action) {
                 tracing::warn!("Could not hand {} to the screen: {}", id, e);
             }
         }
-        Route::Settings(tab) => {
+        MenuRoute::Settings(tab) => {
             // A window built on the main thread, where menu events arrive,
             // deadlocks WebView2.
             let app = app.clone();
@@ -703,7 +701,7 @@ pub fn handle_event(app: &AppHandle, id: &str) {
                 }
             });
         }
-        Route::UpdateCheck => {
+        MenuRoute::UpdateCheck => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = windows::open_settings_to_check_update(&app) {
@@ -711,17 +709,17 @@ pub fn handle_event(app: &AppHandle, id: &str) {
                 }
             });
         }
-        Route::Browser(url) => {
+        MenuRoute::Browser(url) => {
             if let Err(e) = crate::terms::open_url(url) {
                 tracing::warn!("Could not open {}: {}", url, e);
             }
         }
-        Route::LogFolder => {
+        MenuRoute::LogFolder => {
             if let Err(e) = crate::logging::log_open_dir(app.clone()) {
                 tracing::warn!("Could not open the log folder: {}", e);
             }
         }
-        Route::Exit => {
+        MenuRoute::Exit => {
             if in_room(app) {
                 if let Err(e) = hand_to_screen(app, QUIT_ACTION) {
                     tracing::warn!("Could not ask the screen to confirm leaving: {}", e);
@@ -740,7 +738,7 @@ pub const QUIT_ACTION: &str = "quit_requested";
 
 /// Whether the session is in a room.
 pub fn in_room(app: &AppHandle) -> bool {
-    Context::from_app(app, WindowKind::Main).in_room
+    crate::session::in_room(app)
 }
 
 /// Asks the main window's screen to do `action`, bringing the window to the
@@ -1023,20 +1021,20 @@ mod tests {
     #[test]
     fn entries_that_open_settings_name_a_tab_the_settings_window_has() {
         for item in Item::ALL {
-            if let Route::Settings(Some(tab)) = item.route() {
+            if let MenuRoute::Settings(Some(tab)) = item.menu_route() {
                 assert!(windows::SETTINGS_TABS.contains(&tab), "{:?}", item);
             }
         }
         assert_eq!(
-            Item::ReportProblem.route(),
-            Route::Settings(Some("diagnostics"))
+            Item::ReportProblem.menu_route(),
+            MenuRoute::Settings(Some("diagnostics"))
         );
-        assert_eq!(Item::Terms.route(), Route::Settings(Some("about")));
+        assert_eq!(Item::Terms.menu_route(), MenuRoute::Settings(Some("about")));
     }
 
     #[test]
     fn the_update_check_opens_settings_on_the_about_tab_and_checks() {
-        assert_eq!(Item::CheckForUpdates.route(), Route::UpdateCheck);
+        assert_eq!(Item::CheckForUpdates.menu_route(), MenuRoute::UpdateCheck);
         assert!(windows::SETTINGS_TABS.contains(&"about"));
     }
 
@@ -1071,7 +1069,7 @@ mod tests {
     fn entries_that_work_on_the_screen_each_name_a_different_action() {
         let mut actions = std::collections::HashSet::new();
         for item in Item::ALL {
-            if let Route::Screen(action) = item.route() {
+            if let MenuRoute::Screen(action) = item.menu_route() {
                 assert!(actions.insert(action), "{} is used twice", action);
             }
         }
@@ -1081,7 +1079,7 @@ mod tests {
     #[test]
     fn entries_that_open_the_browser_open_https_pages() {
         for item in Item::ALL {
-            if let Route::Browser(url) = item.route() {
+            if let MenuRoute::Browser(url) = item.menu_route() {
                 assert_eq!(
                     url.split_once("://").map(|(scheme, _)| scheme),
                     Some("https"),

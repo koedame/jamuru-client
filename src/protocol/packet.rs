@@ -494,7 +494,7 @@ impl LatencyPong {
 
 /// Latency configuration info exchanged between peers
 ///
-/// Binary format (28 bytes + codec string + optional trailing byte):
+/// Binary format (28 bytes + codec string + 1 byte):
 /// - capture_buffer_ms: 4 bytes (f32 big-endian)
 /// - playback_buffer_ms: 4 bytes (f32 big-endian)
 /// - encode_ms: 4 bytes (f32 big-endian)
@@ -504,16 +504,11 @@ impl LatencyPong {
 /// - sample_rate: 4 bytes (u32 big-endian)
 /// - codec_len: 1 byte
 /// - codec: variable length UTF-8 string
-/// - channel_count: 1 byte, appended after the codec string (added after
-///   `PROTOCOL_VERSION` 1 shipped without it)
+/// - channel_count: 1 byte, after the codec string
 ///
-/// `channel_count` sits after the variable-length `codec` string rather than
-/// among the fixed-size fields so a peer running the version without it can
-/// still decode everything up to `codec` (this parser only checks
-/// `data.len()` is large enough, so it silently ignores the extra trailing
-/// byte from a newer peer). A peer that hasn't been updated to send it yet
-/// decodes here as `DEFAULT_CHANNEL_COUNT` (2, matching the mixer's previous
-/// hardcoded assumption).
+/// Every sender writes `channel_count`, so a payload that stops right after
+/// the codec string is rejected like any other truncated payload. Bytes after
+/// `channel_count` are ignored, so a later version can append fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LatencyInfoMessage {
     /// Capture buffer latency (ms)
@@ -537,17 +532,14 @@ pub struct LatencyInfoMessage {
 }
 
 impl LatencyInfoMessage {
-    /// Minimum size without codec string or channel_count
-    pub const MIN_SIZE: usize = 29; // 7 * 4 + 1
-
-    /// `channel_count` a peer decodes when the sender predates that field
-    pub const DEFAULT_CHANNEL_COUNT: u8 = 2;
+    /// Minimum size, with an empty codec string
+    pub const MIN_SIZE: usize = 30; // 7 * 4 + 1 (codec_len) + 1 (channel_count)
 
     /// Serialize to bytes
     pub fn to_bytes(&self) -> Vec<u8> {
         let codec_bytes = self.codec.as_bytes();
         let codec_len = codec_bytes.len().min(255) as u8;
-        let mut buf = Vec::with_capacity(Self::MIN_SIZE + codec_len as usize + 1);
+        let mut buf = Vec::with_capacity(Self::MIN_SIZE + codec_len as usize);
 
         buf.extend_from_slice(&self.capture_buffer_ms.to_be_bytes());
         buf.extend_from_slice(&self.playback_buffer_ms.to_be_bytes());
@@ -583,12 +575,7 @@ impl LatencyInfoMessage {
         }
 
         let codec = String::from_utf8(data[29..29 + codec_len].to_vec()).ok()?;
-
-        let channel_count_offset = 29 + codec_len;
-        let channel_count = data
-            .get(channel_count_offset)
-            .copied()
-            .unwrap_or(Self::DEFAULT_CHANNEL_COUNT);
+        let channel_count = data[29 + codec_len];
 
         Some(Self {
             capture_buffer_ms,
@@ -787,9 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn test_latency_info_from_peer_without_channel_count_defaults_to_stereo() {
-        // A peer running the version before channel_count existed sends a
-        // payload that stops right after the codec string.
+    fn when_a_latency_info_stops_right_after_the_codec_it_is_rejected() {
         let info = LatencyInfoMessage {
             capture_buffer_ms: 2.67,
             playback_buffer_ms: 2.67,
@@ -799,18 +784,31 @@ mod tests {
             frame_size: 32,
             sample_rate: 48000,
             codec: "pcm".to_string(),
-            channel_count: 1, // irrelevant: stripped off below
+            channel_count: 1,
         };
         let mut bytes = info.to_bytes();
         bytes.truncate(bytes.len() - 1); // drop the trailing channel_count byte
 
-        let decoded = LatencyInfoMessage::from_bytes(&bytes).expect("Failed to decode");
-        assert_eq!(
-            decoded.channel_count,
-            LatencyInfoMessage::DEFAULT_CHANNEL_COUNT
-        );
-        assert_eq!(decoded.sample_rate, info.sample_rate);
-        assert_eq!(decoded.codec, info.codec);
+        assert!(LatencyInfoMessage::from_bytes(&bytes).is_none());
+    }
+
+    #[test]
+    fn when_the_codec_is_empty_the_channel_count_is_the_byte_right_after_its_length() {
+        let info = LatencyInfoMessage {
+            capture_buffer_ms: 1.0,
+            playback_buffer_ms: 1.0,
+            encode_ms: 0.0,
+            decode_ms: 0.0,
+            jitter_buffer_ms: 1.0,
+            frame_size: 32,
+            sample_rate: 48000,
+            codec: String::new(),
+            channel_count: 2,
+        };
+        let bytes = info.to_bytes();
+
+        assert_eq!(bytes.len(), LatencyInfoMessage::MIN_SIZE);
+        assert_eq!(LatencyInfoMessage::from_bytes(&bytes), Some(info));
     }
 
     #[test]

@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use jamjam::audio::DeviceId;
+use jamjam::audio::AudioDeviceId;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::time::Instant;
@@ -132,10 +132,10 @@ impl DeviceHandles {
     /// `settings` as the helper may see them.
     pub fn hide(&mut self, mut settings: AudioSettings) -> AudioSettings {
         for device in settings.input_devices.iter_mut() {
-            device.id = DeviceId(Self::handle(&mut self.input, Self::INPUT, &device.id.0));
+            device.id = AudioDeviceId(Self::handle(&mut self.input, Self::INPUT, &device.id.0));
         }
         for device in settings.output_devices.iter_mut() {
-            device.id = DeviceId(Self::handle(&mut self.output, Self::OUTPUT, &device.id.0));
+            device.id = AudioDeviceId(Self::handle(&mut self.output, Self::OUTPUT, &device.id.0));
         }
         settings.input_device_id = settings
             .input_device_id
@@ -343,9 +343,9 @@ impl HelpGuard {
 #[cfg(test)]
 pub(crate) fn settings_with_devices(ids: &[&str]) -> AudioSettings {
     use crate::settings::ChannelPair;
-    use jamjam::audio::{AudioDevice, DeviceId};
+    use jamjam::audio::{AudioDevice, AudioDeviceId};
     let device = |(index, id): (usize, &&str)| AudioDevice {
-        id: DeviceId(id.to_string()),
+        id: AudioDeviceId(id.to_string()),
         name: format!("Interface {}", index + 1),
         supported_sample_rates: vec![48000],
         supported_channels: vec![2],

@@ -15,7 +15,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, Session, Timing};
+use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::room_session::Snapshot;
 use jamjam::network::roster::LinkHealth;
 use jamjam::network::settings_help::HelpEvent;
@@ -53,11 +53,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const ROOM_NAME: &str = "My Room";
 
 /// The session, managed by Tauri.
-pub struct SessionState(Arc<Session>);
+pub struct SessionState(Arc<RoomSession>);
 
 impl SessionState {
     pub fn new() -> Self {
-        Self(Arc::new(Session::new(Timing {
+        Self(Arc::new(RoomSession::new(Timing {
             reconnect_base_delay: RECONNECT_BASE_DELAY,
             clock_recheck_interval: CLOCK_RECHECK_INTERVAL,
             poll_interval: POLL_INTERVAL,
@@ -73,6 +73,18 @@ impl Default for SessionState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether the snapshot is of a session in a room: the one thing an update,
+/// the menu and the windows ask of the session before they act.
+pub fn is_in_room(snapshot: &Snapshot) -> bool {
+    snapshot.phase == jamjam::network::room_session::Phase::Connected
+}
+
+/// Whether the app is in a room now.
+pub fn in_room<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<SessionState>()
+        .is_some_and(|state| is_in_room(&state.snapshot()))
 }
 
 /// The steps of the session, run against the app.
@@ -104,8 +116,12 @@ pub fn session_get(state: tauri::State<'_, SessionState>) -> Snapshot {
 /// connection is made or has failed.
 #[tauri::command]
 pub async fn session_connect(app: AppHandle) -> Result<Snapshot, String> {
-    crate::terms::require_accepted(&app)?;
-    driver(&app).connect_afresh().await
+    connect_on_request(&app).await
+}
+
+async fn connect_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
+    crate::terms::require_accepted(app)?;
+    driver(app).connect_afresh().await
 }
 
 /// Creates a room and enters it.
@@ -139,12 +155,18 @@ pub async fn session_join(
 
 /// Leaves the room and goes back to the room list. With no connection to the
 /// server (it was lost and is being reconnected), ends that and connects from
-/// scratch instead.
+/// scratch instead, which is why it too refuses until the user has agreed to
+/// the terms.
 #[tauri::command]
 pub async fn session_leave(app: AppHandle) -> Result<Snapshot, String> {
+    leave_on_request(&app).await
+}
+
+async fn leave_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
+    crate::terms::require_accepted(app)?;
     app.state::<streaming::StreamingState>()
         .forget_mute_at_start();
-    driver(&app).leave().await
+    driver(app).leave().await
 }
 
 /// Tries again to get the signaling connection back and rejoin the room, after
@@ -524,7 +546,21 @@ mod tests {
             self.log.lock().unwrap().connections.len()
         }
 
-        /// How many times connection `n` (from 0) sent a message of `kind`.
+        /// The connections (counted from 0 in the order they were accepted) that sent a message
+        /// of `kind`, one entry per message, oldest first. Tells a second try on the same
+        /// connection from a message on another one when `count` is not what it should be.
+        fn connections_that_sent(&self, kind: &str) -> Vec<usize> {
+            self.log
+                .lock()
+                .unwrap()
+                .received
+                .iter()
+                .filter(|(_, k)| k == kind)
+                .map(|(connection, _)| *connection)
+                .collect()
+        }
+
+        /// How many messages of `kind` were received, over all connections.
         fn count(&self, kind: &str) -> usize {
             self.log
                 .lock()
@@ -813,6 +849,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_to_connect_refuses_and_stays_off_the_network(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_for_terms(&server, &dir, false);
+
+        let result = connect_on_request(app.handle()).await;
+
+        assert!(result.is_err());
+        assert_eq!(server.connections(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_to_leave_with_no_connection_refuses_and_stays_off_the_network(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_for_terms(&server, &dir, false);
+
+        let result = leave_on_request(app.handle()).await;
+
+        assert!(result.is_err());
+        assert_eq!(server.connections(), 0);
+    }
+
+    #[tokio::test]
     async fn the_server_cannot_be_reached_ends_in_an_error_that_says_so_and_holds_no_connection() {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
@@ -911,6 +973,23 @@ mod tests {
 
     async fn session_connect_for_test(app: &tauri::App<MockRuntime>) -> Result<Snapshot, String> {
         driver(app.handle()).connect_afresh().await
+    }
+
+    #[tokio::test]
+    async fn the_app_is_in_a_room_makes_the_updater_see_a_session_and_leaving_ends_it() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = connected_to_the_server(&server, &dir).await;
+        assert!(!crate::updater::in_session_now(app.handle()));
+
+        driver(app.handle())
+            .join("ABC234XYZ".to_string())
+            .await
+            .unwrap();
+        assert!(crate::updater::in_session_now(app.handle()));
+
+        driver(app.handle()).leave().await.unwrap();
+        assert!(!crate::updater::in_session_now(app.handle()));
     }
 
     #[tokio::test]
@@ -1297,7 +1376,13 @@ mod tests {
         })
         .await;
 
-        assert_eq!(server.count("JoinRoom"), 2);
+        assert_eq!(
+            server.count("JoinRoom"),
+            2,
+            "the room is entered again once; JoinRoom came from connections {:?}, the session is at {:?}",
+            server.connections_that_sent("JoinRoom"),
+            app.state::<SessionState>().snapshot()
+        );
         assert!(
             audio.is_active(),
             "the audio session goes on while the room is entered again"

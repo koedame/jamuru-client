@@ -18,7 +18,6 @@ use super::playout::{
 use super::preset::AudioPreset;
 use super::resampler::{create_resampler_with_channels, AudioResampler, ResamplerError};
 use super::stretch::{StretchStats, Stretcher};
-use crate::protocol::LatencyInfoMessage;
 
 /// Channels carried on the wire.
 ///
@@ -403,9 +402,8 @@ impl ReceivePath {
             })),
             resampler: Arc::new(Mutex::new(None)),
             peer_rate: Arc::new(AtomicU32::new(0)),
-            peer_channels: Arc::new(AtomicU32::new(u32::from(
-                LatencyInfoMessage::DEFAULT_CHANNEL_COUNT,
-            ))),
+            // Stereo until the peer announces its own count
+            peer_channels: Arc::new(AtomicU32::new(WIRE_CHANNELS as u32)),
             sample_rate,
             frame_size,
             flight,
