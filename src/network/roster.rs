@@ -100,6 +100,12 @@ const MAX_REJOINS: u32 = 3;
 /// (see [`MAX_REJOINS`]), which starts the count over.
 const MAX_RESTARTS: u32 = 5;
 
+/// How many times a link that is heard again gets its count of [`MAX_RESTARTS`] started over:
+/// a link is opened again at most `MAX_RESTARTS * (MAX_RESTART_RESETS + 1)` times for as long
+/// as it goes on, however often it is heard in between. The address of a peer moves now and
+/// then (a router starts over, the network is changed), which is what the starting over is for.
+const MAX_RESTART_RESETS: u32 = 5;
+
 /// The audio link to one participant.
 #[derive(Debug)]
 struct Link {
@@ -109,8 +115,11 @@ struct Link {
     /// The addresses the link was started with.
     started_with: Vec<SocketAddr>,
     health: LinkHealth,
-    /// How many times the link was started over at other addresses since it was last heard
+    /// How many times the link was started over at other addresses since its count was last started over (see [`MAX_RESTART_RESETS`])
     restarts: u32,
+    /// How many times `restarts` was started over because the link was heard. A peer that is
+    /// heard and silent by turns would otherwise get the count started over for good.
+    restart_resets: u32,
     /// The room no longer lists them (they left it, or entered it again as someone new) but
     /// their audio still arrives. The link is kept for as long as it is heard: it goes on as
     /// the link to whoever their far end says it is now, and ends when their audio stops.
@@ -381,7 +390,10 @@ impl Roster {
         match health {
             LinkHealth::Starting => Vec::new(),
             LinkHealth::Heard => {
-                link.restarts = 0;
+                if link.restart_resets < MAX_RESTART_RESETS {
+                    link.restart_resets += 1;
+                    link.restarts = 0;
+                }
                 self.rejoins = 0;
                 Vec::new()
             }
@@ -477,6 +489,7 @@ impl Roster {
                 started_with: candidates.clone(),
                 health: LinkHealth::Starting,
                 restarts: 0,
+                restart_resets: 0,
                 departed: false,
                 claimed: None,
             });
@@ -1021,6 +1034,44 @@ mod tests {
 
         assert_eq!(opened_again, usize::try_from(MAX_RESTARTS).unwrap());
         assert_eq!(roster.linked(), vec![id(2)]);
+    }
+
+    #[test]
+    fn a_peer_heard_and_then_silent_again_and_again_has_the_link_opened_again_only_a_bounded_number_of_times(
+    ) {
+        let mut roster = Roster::default();
+        roster.entered(me(), vec![peer(2, Some("192.0.2.2:5000"))]);
+
+        let mut opened_again = 0;
+        for round in 0..100 {
+            if !roster.updated(at_round(round)).is_empty() {
+                opened_again += 1;
+            }
+            roster.link_is(id(2), LinkHealth::Heard);
+            if !roster.link_is(id(2), LinkHealth::Silent).is_empty() {
+                opened_again += 1;
+            }
+        }
+
+        assert!(
+            opened_again <= usize::try_from(MAX_RESTARTS * (MAX_RESTART_RESETS + 1)).unwrap(),
+            "opened again {opened_again} times"
+        );
+        assert_eq!(roster.linked(), vec![id(2)]);
+    }
+
+    #[test]
+    fn a_link_that_is_heard_again_after_the_peer_moved_gets_its_count_started_over_a_few_times() {
+        let mut roster = hearing(&[2]);
+
+        for round in 0..MAX_RESTART_RESETS {
+            roster.link_is(id(2), LinkHealth::Silent);
+            assert!(
+                !roster.updated(at_round(round)).is_empty(),
+                "round {round}: the link is opened again"
+            );
+            roster.link_is(id(2), LinkHealth::Heard);
+        }
     }
 
     #[test]
