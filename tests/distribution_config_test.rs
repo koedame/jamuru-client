@@ -611,6 +611,35 @@ fn a_job_that_reads_a_signing_or_publishing_credential_names_its_environment() {
     }
 }
 
+/// A job that holds a signing or publishing credential builds and publishes
+/// only from the commit and what it fetches itself, never from a cache.
+#[test]
+fn a_job_that_reads_a_signing_or_publishing_credential_restores_nothing_from_a_cache() {
+    let jobs = release_jobs();
+    let holders: Vec<_> = jobs
+        .iter()
+        .filter(|(_, text)| text.contains("    environment:"))
+        .collect();
+    assert!(
+        holders.len() >= 2,
+        "found no job that names an environment: {:?}",
+        jobs.iter().map(|(name, _)| name).collect::<Vec<_>>()
+    );
+    for (name, text) in holders {
+        for line in text.lines() {
+            let line = line.trim();
+            assert!(
+                !line.contains("actions/cache")
+                    && !line.contains("rust-cache")
+                    && !line.starts_with("cache:"),
+                "job `{}` restores a cache: {}",
+                name,
+                line
+            );
+        }
+    }
+}
+
 /// Deleting a release cannot be undone, so it waits for the new release to
 /// reach the people who install it, and never happens in a rehearsal.
 #[test]
