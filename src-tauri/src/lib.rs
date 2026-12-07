@@ -60,9 +60,10 @@ use usage::UsageState;
 
 /// Config used to seed startup state: the saved settings, or the defaults on a
 /// first launch. A file that cannot be used is moved aside and logged
-/// (`config::saved_or_default`), never silently replaced by the defaults.
-fn load_startup_config() -> config::AppConfig {
-    config::saved_or_default()
+/// (`config::startup_config`), never silently replaced by the defaults; one
+/// that cannot even be moved aside is left alone and nothing is saved.
+fn load_startup_config() -> config::StartupConfig {
+    config::startup_config()
 }
 
 /// `config` as the usage reporter should read it: reporting is on only for a
@@ -209,7 +210,8 @@ pub fn run() {
     // it logs while loading (an unreadable config, a discarded device
     // identity) would go nowhere.
     app.manage(SignalingState::new());
-    let startup_config = load_startup_config();
+    let startup = load_startup_config();
+    let startup_config = startup.config.clone();
     app.state::<SignalingState>()
         .init_buffer_policy(startup_config.buffer_asks);
     // Until the user agrees to the terms of use, nothing below that talks to
@@ -218,7 +220,7 @@ pub fn run() {
     app.manage(StreamingState::new());
     signaling::tick_while_unconnected(app.handle().clone());
     app.manage(SettingsState::new());
-    let config_state = ConfigState::new(startup_config.clone());
+    let config_state = ConfigState::new(startup);
     // Loads (or generates on first launch) this installation's device
     // identity once at startup; it replaces account sign-in.
     app.manage(DeviceIdentityState::load());

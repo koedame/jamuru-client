@@ -595,6 +595,15 @@ pub fn load_config_or_set_aside() -> Result<LoadedConfig, String> {
 
 /// [`load_config_or_set_aside`] for the file at `path`.
 pub fn load_config_or_set_aside_from(path: &Path) -> Result<LoadedConfig, String> {
+    load_or_set_aside(path, |from, to| fs::rename(from, to))
+}
+
+/// [`load_config_or_set_aside_from`] with the move (`rename(from, to)`) given, so a
+/// test can make it fail.
+fn load_or_set_aside(
+    path: &Path,
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<LoadedConfig, String> {
     match load_config_from(path) {
         Ok(config) => Ok(LoadedConfig {
             config,
@@ -609,8 +618,14 @@ pub fn load_config_or_set_aside_from(path: &Path) -> Result<LoadedConfig, String
             let to = reserve_backup_path(path).map_err(|e| {
                 format!("{reason}; and no name for the backup could be reserved: {e}")
             })?;
-            fs::rename(path, &to)
-                .map_err(|e| format!("{reason}; and it could not be moved aside to {to:?}: {e}"))?;
+            if let Err(e) = rename(path, &to) {
+                // Give back the empty file that reserved the name; the damaged
+                // file stays where it was, untouched.
+                let _ = fs::remove_file(&to);
+                return Err(format!(
+                    "{reason}; and it could not be moved aside to {to:?}: {e}"
+                ));
+            }
             let set_aside = SetAside {
                 from: path.to_path_buf(),
                 to,
@@ -1216,6 +1231,28 @@ mod tests {
         assert_eq!(set_aside.to, dir.path().join("config.toml.bak"));
         assert_eq!(fs::read_to_string(&set_aside.to).unwrap(), "preset = [");
         assert!(!path.exists(), "the next save writes a fresh file");
+    }
+
+    #[test]
+    fn when_the_file_cannot_be_moved_aside_no_empty_backup_is_left_and_the_file_is_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "preset = [").unwrap();
+
+        let result = load_or_set_aside(&path, |_, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            ))
+        });
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "preset = [");
+        let files: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(files, vec![std::ffi::OsString::from("config.toml")]);
     }
 
     #[test]
