@@ -4,7 +4,8 @@ on:
   push:
     tags:
       - 'v*'
-  # A rehearsal on develop, to keep the build cache the beta builds restore.
+  # A weekly rehearsal on develop: the whole build and its checks, published
+  # nowhere.
   schedule:
     - cron: '17 18 * * 0'
   workflow_dispatch:
@@ -154,53 +155,9 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
-      # A tag run cannot read what another tag run saved, so a tag run that
-      # saved these would add one more copy per tag and push the build cache
-      # out of the 10 GiB the repository gets. Only the develop rehearsal saves.
-      - name: Restore cargo registry
-        id: cache-registry
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-
-
-      - name: Restore cargo git
-        id: cache-git
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/git
-          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-git-
-
-      # The app is its own workspace (src-tauri), so its build is under
-      # src-tauri/target, one directory per target. A tag run cannot read what
-      # another tag run saved (a cache is visible to its own ref and the
-      # default branch only), so the weekly rehearsal on develop is what fills
-      # this; a tag run only restores it and saves nothing.
-      - name: Restore cargo target
-        id: cache-target
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            src-tauri/target
-            !src-tauri/target/**/bundle
-          key: cargo-target-release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
-          # A tag run starts from the nearest build, however old: it saves
-          # nothing, so it cannot pile onto it. The rehearsal starts from the
-          # exact key or from nothing, so what it saves is one clean build and
-          # not every crate version the lock file has ever had.
-          restore-keys: ${{ github.ref_type == 'tag' && format('cargo-target-release-{0}-', matrix.target) || '' }}
-
-      # The cache is saved without the bundle directories, but a Windows restore
-      # brought back the installers of the build that saved it (`jamuru_0.1.0_*`),
-      # and the release then found two installers where it expects one. Whatever
-      # is in the bundle directory now is not this build's.
-      - name: Drop the installers a cache brought back
-        shell: bash
-        run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
+      # The job that holds the signing keys builds from a clean state and
+      # restores no cache: what it signs is built only from the commit and
+      # the locked dependencies fetched in this job.
 
       # The Tauri project publishes no prebuilt CLI for arm64 Linux, so there
       # scripts/install-tauri-cli.sh compiles it from crates.io (`--locked`),
@@ -287,29 +244,6 @@ jobs:
           codesign -d -r- "${app}" 2>&1 | tee "${RUNNER_TEMP}/dr.txt"
           grep -q 'identifier "me.koeda.jamuru" and certificate root = H"179967f919afae354831b372f82d71209c5a1904"' "${RUNNER_TEMP}/dr.txt"
           codesign --verify --deep --strict "${app}"
-
-      - name: Save cargo registry
-        if: github.ref_type != 'tag' && steps.cache-registry.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Save cargo git
-        if: github.ref_type != 'tag' && steps.cache-git.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/git
-          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Save cargo target
-        if: github.ref_type != 'tag' && steps.cache-target.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            src-tauri/target
-            !src-tauri/target/**/bundle
-          key: cargo-target-release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
 
       # The notices bundled into the installers are generated from the lock
       # files (scripts/third-party-licenses.py). Stops the release when a
