@@ -739,7 +739,9 @@ fn is_uuid(bytes: &[u8]) -> bool {
 
 /// `/Users/<name>/`, `/home/<name>/` and `C:\Users\<name>\` to `~/`.
 fn redact_home_dir(text: &str) -> String {
-    const MARKERS: [&str; 3] = ["/Users/", "/home/", "\\Users\\"];
+    // A Windows path written with `{:?}` has its separators doubled
+    // (`C:\\Users\\<name>\\`); that form is looked for before the plain one.
+    const MARKERS: [&str; 4] = ["/Users/", "/home/", "\\\\Users\\\\", "\\Users\\"];
     let mut out = text.to_string();
     for marker in MARKERS {
         let mut from = 0;
@@ -1255,6 +1257,17 @@ mod tests {
         ] {
             assert_eq!(apply_known(text, &known), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn a_windows_path_is_written_with_debug_formatting_the_user_name_becomes_a_tilde() {
+        let known = known_with(&[], &[]);
+        let path = std::path::Path::new("C:\\Users\\Taro Y\\AppData\\Roaming\\jamuru\\config.toml");
+
+        let written = apply_known(&format!("{path:?} could not be used"), &known);
+
+        assert!(!written.contains("Taro"), "{written}");
+        assert!(written.starts_with("\"~\\\\AppData"), "{written}");
     }
 
     #[test]
