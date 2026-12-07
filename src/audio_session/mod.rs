@@ -12,6 +12,7 @@
 //! - Zero allocation in audio callbacks
 //! - Pre-allocated stereo conversion buffer
 
+mod error;
 mod links;
 mod run;
 mod send;
@@ -31,6 +32,7 @@ use uuid::Uuid;
 use crate::audio::{AudioPreset, BurstProbe, WasapiMode};
 use crate::network::LinkIdentity;
 
+pub use error::SessionError;
 pub use shared::{BandwidthSnapshot, Flights, LinkReport, LinkReports, Shared, MAX_LINKS};
 
 /// A participant to open an audio link to
@@ -145,7 +147,7 @@ pub struct Running {
     pub commands: std_mpsc::Sender<Command>,
     /// Says whether the session could open what it needs: `Ok` once it has, the reason once it
     /// could not. A session that failed to start has ended.
-    pub started: std_mpsc::Receiver<Result<(), String>>,
+    pub started: std_mpsc::Receiver<Result<(), SessionError>>,
     /// The audio thread. Ends after [`Command::Stop`].
     pub thread: JoinHandle<()>,
 }
@@ -158,10 +160,10 @@ pub struct Running {
 pub fn start(
     params: Params,
     shared: &Shared,
-    on_end: impl FnOnce(&Result<(), String>) + Send + 'static,
+    on_end: impl FnOnce(&Result<(), SessionError>) + Send + 'static,
 ) -> Running {
     let (commands, cmd_rx) = std_mpsc::channel::<Command>();
-    let (ready_tx, started) = std_mpsc::channel::<Result<(), String>>();
+    let (ready_tx, started) = std_mpsc::channel::<Result<(), SessionError>>();
     let shared = shared.clone();
 
     // Mark as active BEFORE spawning the thread to avoid a race condition

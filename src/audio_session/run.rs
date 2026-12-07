@@ -10,7 +10,7 @@ use super::links::{senders_of, Link, LinkSetup, LinkStage};
 use super::shared::{LinkReport, Shared, MAX_LINKS};
 use super::socket_buffers::enlarge_socket_buffers;
 use super::stand_in::StandIns;
-use super::{send, Command, Params};
+use super::{send, Command, Params, SessionError};
 use crate::audio::mic_access::SystemMic;
 use crate::audio::{
     capture_or_silence, clear_device_problem, microphone_allows_input, note_device_problem,
@@ -45,8 +45,8 @@ pub(super) async fn run(
     params: Params,
     cmd_rx: std_mpsc::Receiver<Command>,
     shared: &Shared,
-    ready: &std_mpsc::Sender<Result<(), String>>,
-) -> Result<(), String> {
+    ready: &std_mpsc::Sender<Result<(), SessionError>>,
+) -> Result<(), SessionError> {
     let Params {
         prepared_socket,
         input_device_id,
@@ -118,8 +118,7 @@ pub(super) async fn run(
         mark_voice(&prepared_socket);
     }
     enlarge_socket_buffers(&prepared_socket);
-    let mux = UdpMux::from_std(prepared_socket)
-        .map_err(|e| format!("Failed to adopt the prepared audio socket: {}", e))?;
+    let mux = UdpMux::from_std(prepared_socket).map_err(|e| SessionError::Socket(e.to_string()))?;
     let mut mapping_watch = MappingWatch::new(&mux, shared.seen_mappings.clone())
         .counting(shared.restun_asked.clone(), shared.restun_answered.clone());
 
@@ -248,7 +247,7 @@ pub(super) async fn run(
                     sample_rate,
                     &e,
                 );
-                return Err(format!("Failed to start the ASIO session: {}", e));
+                return Err(SessionError::Asio(e.to_string()));
             }
         },
         #[cfg(not(target_os = "windows"))]
@@ -306,7 +305,9 @@ pub(super) async fn run(
                         None,
                         probe.clone(),
                     );
-                    stand_ins.output_file(path, stereo_frame_size, source)?;
+                    stand_ins
+                        .output_file(path, stereo_frame_size, source)
+                        .map_err(SessionError::OutputFile)?;
                 }
                 None => {
                     if let Err(e) = start_playout(
@@ -335,7 +336,7 @@ pub(super) async fn run(
                             sample_rate,
                             &e,
                         );
-                        return Err(format!("Failed to start playback: {}", e));
+                        return Err(SessionError::Playback(e.to_string()));
                     }
                     tracing::info!("Playback started on {:?}", output_id);
                 }
