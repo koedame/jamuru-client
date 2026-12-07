@@ -60,7 +60,7 @@ impl<'a> HelperScreen<'a> {
     }
 
     /// The helped app's session screen: its room, participants and mixer.
-    pub fn session(&self) -> Element<'a> {
+    pub fn session_screen(&self) -> Element<'a> {
         self.element("[data-testid='session']", "helped app's session screen")
     }
 

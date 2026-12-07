@@ -78,6 +78,8 @@ auto_update = false
    - macOS: `.dmg`
    - Linux: `.AppImage` または `.deb`
 
+ダウンロードしたファイルが壊れていない・このリポジトリの GitHub Actions で作られたものだと確かめたいときは、同じリリースの `SHA256SUMS` を同じフォルダに置いて `sha256sum -c --ignore-missing SHA256SUMS`（Windows の PowerShell は `(Get-FileHash <ファイル>).Hash` を `SHA256SUMS` の行と見比べる）を実行するか、[GitHub CLI](https://cli.github.com/) で `gh attestation verify <ファイル> --repo koedame/jamuru-client` を実行します。`.sig` ファイルはアプリの自動更新が使うもので、手で確かめる必要はありません。
+
 > [!CAUTION]
 > **署名なしアプリの警告について**
 > 現在配布しているビルドはコード署名されていないため、OSのセキュリティ機能により警告が表示されます。
@@ -89,6 +91,16 @@ Windows Defender SmartScreen の警告が表示された場合:
 
 1. 「詳細情報」をクリック
 2. 「実行」ボタンをクリック
+
+#### Windows のコマンドライン
+
+画面のないコマンドラインの `jamuru`（64bit Windows 用）も配っています。画面を開かずに使いたいとき・計測に使いたいときの入れ方です。
+
+1. [GitHub Releases](https://github.com/koedame/jamuru-client/releases) から `jamuru-cli-windows-x64.zip` と `jamuru-cli-windows-x64.zip.sha256` をダウンロード
+2. PowerShell で同じフォルダに移り、checksum を確かめる（`True` と出れば一致）: `(Get-FileHash .\jamuru-cli-windows-x64.zip).Hash -eq (Get-Content .\jamuru-cli-windows-x64.zip.sha256).Split(' ')[0]`
+3. 展開して実行: `Expand-Archive .\jamuru-cli-windows-x64.zip -DestinationPath . ; .\jamuru-cli-windows-x64\jamuru.exe --help`
+
+署名はなく、自動更新もしません。新しい版が出たら、同じ手順で入れ直してください。
 
 #### macOS での起動方法
 

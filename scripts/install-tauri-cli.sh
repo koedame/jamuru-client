@@ -43,7 +43,11 @@ bin_dir="${CARGO_HOME:-$HOME/.cargo}/bin"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-curl --fail --silent --show-error --location --retry 3 \
+# GitHub's download servers answer 504 for a few minutes at a time: a retry
+# that waits 1-4 seconds (curl's default) runs out inside one such spell.
+# --retry-all-errors also retries the 5xx that curl does not count as transient.
+curl --fail --silent --show-error --location \
+  --retry 6 --retry-all-errors --retry-delay 20 --retry-max-time 300 \
   --output "$work/$asset" \
   "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v${version}/${asset}"
 

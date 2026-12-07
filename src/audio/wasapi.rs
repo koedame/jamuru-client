@@ -39,7 +39,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
-use super::device::DeviceId;
+use super::device::AudioDeviceId;
 use super::driver::{bounded, LIST_TIMEOUT};
 use super::error::AudioError;
 use super::open::DeviceSide;
@@ -132,7 +132,7 @@ impl Drop for Stream {
 /// `mode` way. `make` turns the format the stream opened in and `callback`
 /// into what is handed each period's samples, on the stream's thread.
 pub(crate) fn open_capture<F, C>(
-    endpoint: Option<&DeviceId>,
+    endpoint: Option<&AudioDeviceId>,
     mode: WasapiMode,
     wanted: Wanted,
     callback: F,
@@ -158,7 +158,7 @@ where
 /// Opens a render stream on `endpoint` the `mode` way, as [`open_capture`].
 /// What `make` makes fills each period's samples.
 pub(crate) fn open_render<F, C>(
-    endpoint: Option<&DeviceId>,
+    endpoint: Option<&AudioDeviceId>,
     mode: WasapiMode,
     wanted: Wanted,
     callback: F,
@@ -184,7 +184,7 @@ where
 #[allow(clippy::too_many_arguments)]
 fn spawn<F, C, Fa>(
     flow: Flow,
-    endpoint: Option<&DeviceId>,
+    endpoint: Option<&AudioDeviceId>,
     mode: WasapiMode,
     wanted: Wanted,
     callback: F,
@@ -1121,7 +1121,7 @@ fn last_read(ids: &[(DeviceSide, String)]) -> HashMap<String, EndpointCaps> {
 /// default), in microseconds: how often the mixer hands a stream its samples.
 /// Read on a thread of its own: the thread that opens a `cpal` stream has
 /// entered COM in a mode this module's apartment cannot share.
-pub(crate) fn shared_period_us(side: DeviceSide, id: Option<&DeviceId>) -> Option<u32> {
+pub(crate) fn shared_period_us(side: DeviceSide, id: Option<&AudioDeviceId>) -> Option<u32> {
     let endpoint = id.map(|id| endpoint_id(&id.0));
     let flow = key_of(side, "").0;
     bounded("reading the standard period", LIST_TIMEOUT, move || {

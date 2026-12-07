@@ -134,7 +134,7 @@ pub trait Backend: Send + Sync + 'static {
         conn: u32,
         peer: Uuid,
         candidates: Vec<std::net::SocketAddr>,
-        link_key: Option<String>,
+        link_key: String,
         advertised_just_now: bool,
     ) -> impl Future<Output = Result<(), String>> + Send;
     fn unlink(&self, peer: Uuid) -> impl Future<Output = Result<(), String>> + Send;
@@ -148,7 +148,7 @@ pub trait Backend: Send + Sync + 'static {
 
 /// The session: its state, and the lock the steps that talk to the server take turns with.
 /// The app keeps one for its whole life and gives it to a [`Driver`] for each backend it runs.
-pub struct Session {
+pub struct RoomSession {
     timing: Timing,
     state: Mutex<State>,
     /// Held by a step that talks to the server, so two do not interleave their messages or
@@ -157,7 +157,7 @@ pub struct Session {
     flow: tokio::sync::Mutex<()>,
 }
 
-impl Session {
+impl RoomSession {
     pub fn new(timing: Timing) -> Self {
         Self {
             timing,
@@ -178,7 +178,7 @@ impl Session {
 
 /// The steps that change a session, run against a backend
 pub struct Driver<B: Backend> {
-    session: Arc<Session>,
+    session: Arc<RoomSession>,
     backend: Arc<B>,
 }
 
@@ -192,7 +192,7 @@ impl<B: Backend> Clone for Driver<B> {
 }
 
 impl<B: Backend> Driver<B> {
-    pub fn new(session: Arc<Session>, backend: Arc<B>) -> Self {
+    pub fn new(session: Arc<RoomSession>, backend: Arc<B>) -> Self {
         Self { session, backend }
     }
 
@@ -256,7 +256,7 @@ impl<B: Backend> Driver<B> {
             Err(e) => return self.fail(e),
         };
         self.backend().entered_as(entered.peer_id);
-        let audio = self.change(|session| session.entered(conn, entered, name, ""));
+        let audio = self.change(|session| session.entered(conn, entered, name));
         self.run_audio(conn, audio).await;
         Ok(self.snapshot())
     }
@@ -273,7 +273,7 @@ impl<B: Backend> Driver<B> {
             Err(e) => return self.fail(e),
         };
         self.backend().entered_as(entered.peer_id);
-        let audio = self.change(|session| session.entered(conn, entered, name, ""));
+        let audio = self.change(|session| session.entered(conn, entered, name));
         self.run_audio(conn, audio).await;
         Ok(self.snapshot())
     }
@@ -578,9 +578,8 @@ impl<B: Backend> Driver<B> {
                         self.backend().entered_as(entered.peer_id);
                         let (running, healths) = self.backend().audio_state();
                         let healths = if running { healths } else { Vec::new() };
-                        let audio = self.change(|session| {
-                            session.entered_again(conn, entered, name, code, &healths)
-                        });
+                        let audio = self
+                            .change(|session| session.entered_again(conn, entered, name, &healths));
                         self.spawn_pump(conn);
                         self.run_audio(conn, audio).await;
                     }
@@ -834,7 +833,7 @@ mod tests {
             Entered {
                 room_id: "room".to_string(),
                 peer_id: Uuid::from_u128(1),
-                invite_code: Some("ABC234XYZ".parse::<InviteCode>().unwrap()),
+                invite_code: "ABC234XYZ".parse::<InviteCode>().unwrap(),
                 peers: self.peers.lock().unwrap().clone(),
                 created: false,
             }
@@ -936,7 +935,7 @@ mod tests {
             _conn: u32,
             _peer: Uuid,
             _candidates: Vec<std::net::SocketAddr>,
-            _link_key: Option<String>,
+            _link_key: String,
             advertised_just_now: bool,
         ) -> Result<(), String> {
             self.ask("link");
@@ -965,7 +964,7 @@ mod tests {
             clock_recheck_interval: Duration::from_millis(100),
             poll_interval: Duration::from_millis(10),
         };
-        Driver::new(Arc::new(Session::new(timing)), Arc::new(backend))
+        Driver::new(Arc::new(RoomSession::new(timing)), Arc::new(backend))
     }
 
     async fn until(driver: &Driver<FakeBackend>, wanted: impl Fn(&Snapshot) -> bool) -> Snapshot {
@@ -1090,11 +1089,9 @@ mod tests {
             candidates: vec![crate::network::AddressCandidate::host(
                 address.parse().unwrap(),
             )],
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: vec![],
-            link_key: Some(LinkIdentity::from_seed(id as u8).public_key()),
+            link_key: LinkIdentity::from_seed(id as u8).public_key(),
         }
     }
 
@@ -1119,7 +1116,6 @@ mod tests {
         let cleo = at(3, "Cleo", "192.0.2.3:6000");
         driver.backend().polls.lock().unwrap().push_back(vec![
             Polled::Room(RoomEvent::PeerJoined(PeerInfo {
-                public_addr: None,
                 candidates: vec![],
                 ..cleo.clone()
             })),

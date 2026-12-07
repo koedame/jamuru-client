@@ -227,7 +227,7 @@ pub fn a_listing_is_hung() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::DeviceId;
+    use crate::audio::AudioDeviceId;
     use std::sync::atomic::AtomicUsize;
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -239,7 +239,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(vec![AudioDevice {
-            id: DeviceId("interface".to_string()),
+            id: AudioDeviceId("interface".to_string()),
             name: "Interface".to_string(),
             supported_sample_rates: vec![48000],
             supported_channels: vec![2],

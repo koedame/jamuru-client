@@ -20,7 +20,7 @@ use jamjam::audio::{
     ChooseDeviceError, PlayoutStats, RoundTripReport,
 };
 use jamjam::audio_session::{self, Command, InputSignal, LinkTarget, Params, Running, Shared};
-use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, Session, Timing};
+use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::{
     bind_audio_std, gather_candidates_on, server_clock_offset_secs, with_mappings_seen,
     AddressCandidate, ConnectionStats, EnterError, EnterRequest, Entered, Gathered,
@@ -301,7 +301,7 @@ impl AudioArgs {
     /// Resolves the settings: an explicit flag wins, then the named preset,
     /// then what the app saved, then the built-in default.
     fn resolve(&self) -> Result<AudioSettings> {
-        let config = jamjam::config::load_config().unwrap_or_default();
+        let config = saved_config()?;
 
         let preset = match &self.preset {
             Some(name) => AudioPreset::from_name(name).ok_or_else(|| {
@@ -375,7 +375,7 @@ fn set_devices(input: Option<String>, output: Option<String>) -> Result<()> {
         );
     }
 
-    let mut config = jamjam::config::load_config().unwrap_or_default();
+    let mut config = saved_config()?;
 
     if let Some(name) = input {
         let available = input_devices().map_err(anyhow::Error::msg)?;
@@ -436,9 +436,20 @@ fn device_id_of(wanted: &str, available: &[AudioDevice], kind: &str) -> Result<S
     }
 }
 
+/// The settings the app saved. A damaged config file is moved aside to
+/// `config.toml.bak` (said on stderr) and the defaults are used, so nothing
+/// the CLI saves afterwards writes over what the user had.
+fn saved_config() -> Result<jamjam::config::AppConfig> {
+    let loaded = jamjam::config::load_config_or_set_aside().map_err(anyhow::Error::msg)?;
+    if let Some(set_aside) = &loaded.set_aside {
+        eprintln!("warning: {set_aside}");
+    }
+    Ok(loaded.config)
+}
+
 /// Prints the presets with the numbers their latency budget fixes for them.
-fn list_presets() {
-    let current = jamjam::config::load_config().unwrap_or_default().preset;
+fn list_presets() -> Result<()> {
+    let current = saved_config()?.preset;
 
     println!(
         "  {:<18}{:>7}{:>8}{:>12}{:>10}  CODEC",
@@ -460,6 +471,7 @@ fn list_presets() {
         "\nThe preset in use is marked with *. LATENCY is the design value at 48kHz, \
          BUDGET its ceiling."
     );
+    Ok(())
 }
 
 /// Saves the preset both the CLI and the GUI start from.
@@ -471,7 +483,7 @@ fn use_preset(name: &str) -> Result<()> {
         )
     })?;
 
-    let mut config = jamjam::config::load_config().unwrap_or_default();
+    let mut config = saved_config()?;
     config.preset = preset.clone();
     // Streaming reads buffer_size, so leaving it behind would run the session
     // at a frame size this preset never chose.
@@ -835,7 +847,14 @@ fn print_audio_settings(settings: &AudioSettings) {
 /// (built by [`jamjam::telemetry::client_info`]) except the WebView version, which the CLI has
 /// none of. Audio devices go with it only when the saved settings turn usage reporting on.
 async fn client_info() -> jamjam::network::ClientInfo {
-    let config = jamjam::config::load_config().unwrap_or_default();
+    // What this reports is only read, never saved, and a damaged file was already moved aside
+    // (and said so) when the audio settings were resolved.
+    let config = jamjam::config::load_config_or_set_aside()
+        .map(|loaded| loaded.config)
+        .unwrap_or_else(|e| {
+            warn!("Could not read the saved settings for the client info: {e}");
+            jamjam::config::AppConfig::default()
+        });
     tokio::task::spawn_blocking(move || {
         jamjam::telemetry::client_info(
             env!("CARGO_PKG_VERSION"),
@@ -879,7 +898,7 @@ impl Controls {
         let _ = self.commands.send(Command::SetMute(on));
     }
 
-    fn monitor(&self, on: bool) {
+    fn set_local_monitoring(&self, on: bool) {
         self.shared.is_monitoring.store(on, Ordering::SeqCst);
         let _ = self.commands.send(Command::SetMonitoring(on));
     }
@@ -917,7 +936,7 @@ fn handle_input_line(line: &str, audio: Option<&Controls>) -> Input {
                 return Input::Handled;
             };
             let on = line == "/monitor";
-            audio.monitor(on);
+            audio.set_local_monitoring(on);
             println!(
                 "{}",
                 if on {
@@ -980,7 +999,10 @@ async fn run_room_session(
         *backend.audio() = Some(session);
     }
 
-    let driver = Driver::new(Arc::new(Session::new(Timing::default())), backend.clone());
+    let driver = Driver::new(
+        Arc::new(RoomSession::new(Timing::default())),
+        backend.clone(),
+    );
     driver.connect_afresh().await.map_err(anyhow::Error::msg)?;
     match entry {
         RoomEntry::Create { .. } => driver.create().await,
@@ -1246,14 +1268,12 @@ impl CliBackend {
         } else {
             println!("\nJoined room: {}", entered.room_id);
         }
-        if let Some(invite_code) = &entered.invite_code {
-            println!("Invite code:  {}", invite_code);
-            if entered.created {
-                println!(
-                    "Others join with:\n  jamuru join-room --server {} --room {}",
-                    self.server, invite_code
-                );
-            }
+        println!("Invite code:  {}", entered.invite_code);
+        if entered.created {
+            println!(
+                "Others join with:\n  jamuru join-room --server {} --room {}",
+                self.server, entered.invite_code
+            );
         }
         println!("Your peer ID: {}", entered.peer_id);
         if !entered.created {
@@ -1261,7 +1281,9 @@ impl CliBackend {
             for peer in &entered.peers {
                 println!(
                     "  - {} (id: {}, addr: {:?})",
-                    peer.name, peer.id, peer.public_addr
+                    peer.name,
+                    peer.id,
+                    peer.get_sorted_candidates().first()
                 );
             }
         }
@@ -1467,7 +1489,7 @@ impl Backend for CliBackend {
         _conn: u32,
         peer: Uuid,
         candidates: Vec<SocketAddr>,
-        link_key: Option<String>,
+        link_key: String,
         advertised_just_now: bool,
     ) -> Result<(), String> {
         let name = named(&self.names(), peer);
@@ -1566,8 +1588,6 @@ struct AudioSession {
     settings: AudioSettings,
     /// Our key in the room, which each peer's key exchange is checked against
     identity: LinkIdentity,
-    /// What the room is told of the audio socket
-    local_addr: SocketAddr,
     /// The candidates the room was told, with the addresses STUN saw the socket at since
     candidates: std::sync::Mutex<Vec<AddressCandidate>>,
     /// How many times the room was told an address it had not been told
@@ -1659,7 +1679,6 @@ impl AudioSession {
             thread,
             settings: settings.clone(),
             identity,
-            local_addr,
             candidates: std::sync::Mutex::new(candidates),
             told_again: std::sync::atomic::AtomicU32::new(0),
             port_mapping,
@@ -1690,7 +1709,6 @@ impl AudioSession {
         SignalingMessage::UpdatePeerInfo {
             candidates: told.clone(),
             public_addr: told.first().map(|c| c.address),
-            local_addr: Some(self.local_addr),
         }
     }
 
@@ -1708,7 +1726,7 @@ impl AudioSession {
         peer: Uuid,
         name: &str,
         candidates: Vec<SocketAddr>,
-        link_key: Option<String>,
+        link_key: String,
         advertised_just_now: bool,
     ) -> Result<()> {
         self.names.insert(peer, name.to_string());
@@ -1937,7 +1955,7 @@ async fn run() -> Result<()> {
             DevicesAction::Set { input, output } => set_devices(input, output)?,
         },
         Commands::Preset { action } => match action {
-            PresetAction::List => list_presets(),
+            PresetAction::List => list_presets()?,
             PresetAction::Use { name } => use_preset(&name)?,
         },
         Commands::CreateRoom {
@@ -1990,7 +2008,7 @@ async fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jamjam::audio::DeviceId;
+    use jamjam::audio::AudioDeviceId;
 
     /// A session that is not running: the commands it is sent arrive on the returned receiver.
     fn controls() -> (Controls, std_mpsc::Receiver<Command>) {
@@ -2342,7 +2360,7 @@ mod tests {
 
     fn device(id: &str, name: &str) -> AudioDevice {
         AudioDevice {
-            id: DeviceId(id.to_string()),
+            id: AudioDeviceId(id.to_string()),
             name: name.to_string(),
             supported_sample_rates: vec![48000],
             supported_channels: vec![2],

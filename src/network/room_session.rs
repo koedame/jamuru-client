@@ -78,8 +78,7 @@ pub struct Participant {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RoomView {
     pub room_id: String,
-    /// The code others can join with, as the server reported it. Empty from a
-    /// server that reports none.
+    /// The code others can join with, as the server reported it.
     pub invite_code: String,
     /// This app's id in the room.
     pub peer_id: String,
@@ -264,13 +263,7 @@ impl State {
     /// The code to rejoin the room with after the connection was lost, or
     /// None when there is no room to rejoin.
     pub fn rejoin_code(&self) -> Option<String> {
-        self.room.as_ref().map(|room| {
-            if room.invite_code.is_empty() {
-                room.room_id.clone()
-            } else {
-                room.invite_code.clone()
-            }
-        })
+        self.room.as_ref().map(|room| room.invite_code.clone())
     }
 
     /// Whether an event of `conn` is one of the room the session is in.
@@ -337,16 +330,9 @@ impl State {
         self.joining_code = Some(code);
     }
 
-    /// The app entered `entered` over `conn` as `peer_name`. `fallback_code` is the code to use
-    /// when the server told none. Returns the audio steps that follow.
-    pub fn entered(
-        &mut self,
-        conn: u32,
-        entered: Entered,
-        peer_name: String,
-        fallback_code: &str,
-    ) -> Vec<Audio> {
-        self.entered_again(conn, entered, peer_name, fallback_code, &[])
+    /// The app entered `entered` over `conn` as `peer_name`. Returns the audio steps that follow.
+    pub fn entered(&mut self, conn: u32, entered: Entered, peer_name: String) -> Vec<Audio> {
+        self.entered_again(conn, entered, peer_name, &[])
     }
 
     /// [`State::entered`], for entering the room again with the audio going on: `healths` is how
@@ -356,17 +342,12 @@ impl State {
         conn: u32,
         entered: Entered,
         peer_name: String,
-        fallback_code: &str,
         healths: &[(Uuid, LinkHealth)],
     ) -> Vec<Audio> {
         self.connection_id = Some(conn);
         self.room = Some(Room {
             room_id: entered.room_id,
-            invite_code: entered
-                .invite_code
-                .map(String::from)
-                .filter(|code| !code.is_empty())
-                .unwrap_or_else(|| fallback_code.to_string()),
+            invite_code: entered.invite_code.to_string(),
             peer_id: entered.peer_id.to_string(),
             peer_name,
         });
@@ -508,6 +489,7 @@ impl State {
 mod tests {
     use super::*;
     use crate::network::signaling::{AddressCandidate, InviteCode};
+    use crate::network::LinkIdentity;
 
     fn peer(id: u128, address: Option<&str>) -> PeerInfo {
         PeerInfo {
@@ -516,11 +498,9 @@ mod tests {
             candidates: address
                 .map(|a| vec![AddressCandidate::host(a.parse().unwrap())])
                 .unwrap_or_default(),
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: vec![],
-            link_key: None,
+            link_key: LinkIdentity::from_seed(id as u8).public_key(),
         }
     }
 
@@ -536,11 +516,11 @@ mod tests {
         }
     }
 
-    fn entered(code: Option<&str>, others: Vec<PeerInfo>) -> Entered {
+    fn entered(code: &str, others: Vec<PeerInfo>) -> Entered {
         Entered {
             room_id: "room-id".to_string(),
             peer_id: Uuid::from_u128(1),
-            invite_code: code.map(|c| c.parse::<InviteCode>().unwrap()),
+            invite_code: code.parse::<InviteCode>().unwrap(),
             peers: others,
             created: false,
         }
@@ -550,7 +530,7 @@ mod tests {
     fn in_a_room(others: Vec<PeerInfo>) -> State {
         let mut state = State::default();
         state.connected(7);
-        state.entered(7, entered(Some("ABC234XYZ"), others), "Aki".into(), "");
+        state.entered(7, entered("ABC234XYZ", others), "Aki".into());
         state
     }
 
@@ -579,9 +559,8 @@ mod tests {
 
         let audio = state.entered(
             7,
-            entered(Some("ABC234XYZ"), vec![peer(2, Some("10.0.0.2:5000"))]),
+            entered("ABC234XYZ", vec![peer(2, Some("10.0.0.2:5000"))]),
             "Aki".into(),
-            "",
         );
 
         let view = state.view();
@@ -596,22 +575,9 @@ mod tests {
     }
 
     #[test]
-    fn when_the_server_tells_no_code_the_one_the_app_asked_with_is_the_rooms() {
-        let mut state = State::default();
-
-        state.entered(7, entered(None, vec![]), "Aki".into(), "XYZ234ABC");
-
-        assert_eq!(state.view().room.unwrap().invite_code, "XYZ234ABC");
-    }
-
-    #[test]
-    fn when_the_connection_is_lost_the_room_is_rejoined_by_its_code_or_else_its_id() {
+    fn when_the_connection_is_lost_the_room_is_rejoined_by_its_code() {
         let mut state = in_a_room(vec![]);
         assert_eq!(state.rejoin_code(), Some("ABC234XYZ".to_string()));
-
-        let mut without_code = State::default();
-        without_code.entered(7, entered(None, vec![]), "Aki".into(), "");
-        assert_eq!(without_code.rejoin_code(), Some("room-id".to_string()));
 
         state.left(&Ok(vec![]));
         assert_eq!(state.rejoin_code(), None);
@@ -649,7 +615,7 @@ mod tests {
         assert_eq!(view.signaling_reconnect, Reconnect::Failed);
         assert_eq!(view.signaling_reconnect_error.as_deref(), Some("no route"));
 
-        state.entered(8, entered(Some("ABC234XYZ"), vec![]), "Aki".into(), "");
+        state.entered(8, entered("ABC234XYZ", vec![]), "Aki".into());
         let view = state.view();
         assert_eq!(view.signaling_reconnect, Reconnect::Idle);
         assert_eq!(view.signaling_reconnect_error, None);

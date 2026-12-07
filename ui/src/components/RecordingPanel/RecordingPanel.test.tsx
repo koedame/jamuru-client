@@ -26,6 +26,7 @@ function ended(by: RecordingEnded["ended_by"], more: Partial<RecordingEnded> = {
     self_file_name: null,
     seconds: 75,
     dropped_frames: 0,
+    self_dropped_frames: 0,
     ended_by: by,
     error: null,
     ...more,
@@ -104,6 +105,12 @@ describe("the recording card", () => {
     expect(screen.getByTestId("recording-result")).toHaveTextContent(text);
   });
 
+  it("frames were lost from the microphone's file only, the card says part of the sound is missing", () => {
+    panel({ last: ended("stopped", { self_file_name: "own.wav", self_dropped_frames: 4800 }) });
+
+    expect(screen.getByTestId("recording-dropped")).toHaveTextContent(en.recording.ended.dropped);
+  });
+
   it("frames were lost to a slow disk, the card says part of the sound is missing", () => {
     panel({ last: ended("stopped", { dropped_frames: 4800 }) });
 
@@ -150,6 +157,7 @@ function status(more: Partial<RecordingStatus> = {}): RecordingStatus {
     recording: false,
     seconds: 0,
     dropped_frames: 0,
+    self_dropped_frames: 0,
     file_name: null,
     last: null,
     peers: [],

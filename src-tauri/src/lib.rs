@@ -58,28 +58,11 @@ use streaming::StreamingState;
 use tauri::Manager;
 use usage::UsageState;
 
-/// Config used to seed startup state.
-///
-/// A missing file is the normal first-run case and yields defaults quietly; a
-/// file that exists but cannot be read or parsed is logged, because silently
-/// falling back would present the user's saved settings as if they had never
-/// been set.
+/// Config used to seed startup state: the saved settings, or the defaults on a
+/// first launch. A file that cannot be used is moved aside and logged
+/// (`config::saved_or_default`), never silently replaced by the defaults.
 fn load_startup_config() -> config::AppConfig {
-    match config::load_config() {
-        Ok(config) => config,
-        Err(e) if e.contains("does not exist") => {
-            // First launch. Defaults are correct and there is nothing to say.
-            tracing::debug!("No config file yet; starting with defaults");
-            config::AppConfig::default()
-        }
-        Err(e) => {
-            // A file that exists but cannot be read or parsed is different:
-            // falling back silently would present the user's saved settings as
-            // if they had never been set.
-            tracing::warn!("Ignoring unreadable config, starting with defaults: {}", e);
-            config::AppConfig::default()
-        }
-    }
+    config::saved_or_default()
 }
 
 /// `config` as the usage reporter should read it: reporting is on only for a
@@ -235,7 +218,7 @@ pub fn run() {
     app.manage(StreamingState::new());
     signaling::tick_while_unconnected(app.handle().clone());
     app.manage(SettingsState::new());
-    let config_state = ConfigState::new();
+    let config_state = ConfigState::new(startup_config.clone());
     // Loads (or generates on first launch) this installation's device
     // identity once at startup; it replaces account sign-in.
     app.manage(DeviceIdentityState::load());
