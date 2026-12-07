@@ -12,7 +12,9 @@ import {
   updateCheck,
   updateInstall,
   updateStatus,
-  windowIsInSession,
+  sessionGet,
+  SESSION_CHANGED,
+  type SessionSnapshot,
   type UpdateSupport,
 } from "../../lib/tauri";
 import { useWindowEvent } from "../../hooks/useWindowEvents";
@@ -40,14 +42,17 @@ export function useAppUpdate(checkRequest = 0): UpdateSectionProps {
         setError(String(err));
         setPhase("error");
       });
-    windowIsInSession()
-      .then(setInSession)
+    sessionGet()
+      .then((snapshot) => setInSession(snapshot.phase === "connected"))
       .catch(() => {});
   }, []);
-  const enterSession = useCallback(() => setInSession(true), []);
-  const leaveSession = useCallback(() => setInSession(false), []);
-  useWindowEvent("session:connected", enterSession);
-  useWindowEvent("session:disconnected", leaveSession);
+  // The backend's session is what the install is held back by, so it is read
+  // the same way: in a room when its phase is "connected".
+  const sessionChanged = useCallback(
+    (snapshot: SessionSnapshot) => setInSession(snapshot.phase === "connected"),
+    []
+  );
+  useWindowEvent<SessionSnapshot>(SESSION_CHANGED, sessionChanged);
 
   const check = useCallback(async () => {
     setPhase("checking");

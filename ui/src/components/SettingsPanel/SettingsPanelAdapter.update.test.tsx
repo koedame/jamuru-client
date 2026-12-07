@@ -47,8 +47,8 @@ function fakeBackend(overrides: Partial<Backend> = {}) {
         return backend.checked;
       case 'update_install':
         return backend.installed;
-      case 'window_is_in_session':
-        return backend.inSession;
+      case 'session_get':
+        return { phase: backend.inSession ? 'connected' : 'server_connected' };
       case 'terms_get':
         return { version: 1, accepted: true, text: '# Terms' };
       case 'config_load':
@@ -162,7 +162,7 @@ describe('「アプリについて」タブのアップデート', () => {
 
   it('ルームの中のとき、入れるボタンを押せず、退室してからと伝えること', async () => {
     const calls = await showUpdate({ checked: available, inSession: true });
-    await waitFor(() => expect(calls).toContain('window_is_in_session'));
+    await waitFor(() => expect(calls).toContain('session_get'));
     fireEvent.click(screen.getByTestId('settings-update-check'));
 
     expect(await screen.findByTestId('settings-update-in-session')).toHaveTextContent('Leave the room');
@@ -174,10 +174,10 @@ describe('「アプリについて」タブのアップデート', () => {
     fireEvent.click(screen.getByTestId('settings-update-check'));
     const install = await screen.findByTestId('settings-update-install');
 
-    await waitFor(() => expect(listeners.has('session:connected')).toBe(true));
-    act(() => listeners.get('session:connected')!({ payload: null }));
+    await waitFor(() => expect(listeners.has('session:changed')).toBe(true));
+    act(() => listeners.get('session:changed')!({ payload: { phase: 'connected' } }));
     await waitFor(() => expect(install).toBeDisabled());
-    act(() => listeners.get('session:disconnected')!({ payload: null }));
+    act(() => listeners.get('session:changed')!({ payload: { phase: 'server_connected' } }));
 
     await waitFor(() => expect(install).toBeEnabled());
   });

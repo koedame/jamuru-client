@@ -8,7 +8,7 @@
 
 use cpal::traits::{DeviceTrait, HostTrait};
 
-use crate::audio::{is_bluetooth, resolve_input_device, resolve_output_device, DeviceId};
+use crate::audio::{is_bluetooth, resolve_input_device, resolve_output_device, AudioDeviceId};
 use crate::config::{AppConfig, DEFAULT_SERVER_URL, VALID_SAMPLE_RATES};
 use crate::environment;
 
@@ -41,10 +41,10 @@ pub fn audio_env(input_id: Option<&str>, output_id: Option<&str>) -> AudioEnv {
     AudioEnv {
         input_id: input_id.map(str::to_string),
         output_id: output_id.map(str::to_string),
-        input: resolve_input_device(input_id.map(|id| DeviceId(id.to_string())).as_ref())
+        input: resolve_input_device(input_id.map(|id| AudioDeviceId(id.to_string())).as_ref())
             .ok()
             .and_then(|device| describe(&device, Direction::Input, default_input.as_ref())),
-        output: resolve_output_device(output_id.map(|id| DeviceId(id.to_string())).as_ref())
+        output: resolve_output_device(output_id.map(|id| AudioDeviceId(id.to_string())).as_ref())
             .ok()
             .and_then(|device| describe(&device, Direction::Output, default_output.as_ref())),
     }

@@ -1698,6 +1698,24 @@ mod tests {
             fs::read_to_string(self.package.root.join(&self.package.program)).unwrap()
         }
 
+        /// Whether the lock `name` is free, waiting a little for it to be.
+        ///
+        /// A lock is on the open file, not on the process: a child that
+        /// another test starts at that moment holds a copy of the file until
+        /// it executes the program, so a lock its holder has let go of can
+        /// still be seen as held for an instant. Looking once, right after
+        /// the release, would fail on whichever run it falls in.
+        fn freed(&self, name: &str) -> bool {
+            let began = Instant::now();
+            while self.store.held(name) {
+                if began.elapsed() > Duration::from_secs(5) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            true
+        }
+
         /// Every path under the root with what it is: a listing two trees
         /// can be compared by.
         fn listing(&self) -> Vec<String> {
@@ -1925,7 +1943,7 @@ mod tests {
             );
             assert!(fixture.store.held(FORMER_LOCK));
             opened.hand_over().unwrap();
-            assert!(!fixture.store.held(FORMER_LOCK));
+            assert!(fixture.freed(FORMER_LOCK));
             assert!(fixture.store.has(HANDOVER));
         }
     }
@@ -2014,7 +2032,7 @@ mod tests {
         assert!(error.to_string().contains("did not start"), "{}", error);
         assert!(fixture.trial().is_none());
         assert!(!fixture.store.has(SLOT));
-        assert!(!fixture.store.held(FORMER_LOCK));
+        assert!(fixture.freed(FORMER_LOCK));
     }
 
     #[test]
@@ -2026,7 +2044,7 @@ mod tests {
         assert!(result.is_err());
         assert!(fixture.trial().is_none());
         assert!(!fixture.store.has(SLOT));
-        assert!(!fixture.store.held(FORMER_LOCK));
+        assert!(fixture.freed(FORMER_LOCK));
     }
 
     #[test]
@@ -2186,7 +2204,7 @@ mod tests {
             .unwrap()
             .is_none());
         drop(held);
-        assert!(!fixture.store.held(CANDIDATE_LOCK));
+        assert!(fixture.freed(CANDIDATE_LOCK));
         assert!(fixture
             .store
             .take(CANDIDATE_LOCK, Duration::ZERO)
@@ -2908,7 +2926,11 @@ mod tests {
                     |_| fs::write(&relaunched, "yes"),
                     kill,
                 );
-                fs::write(store.path("watched"), format!("{:?}", outcome)).unwrap();
+                // Written whole and then renamed into place: the test process polls for the
+                // file's existence, and a plain `write` makes it visible while still empty.
+                let partial = store.path("watched.partial");
+                fs::write(&partial, format!("{:?}", outcome)).unwrap();
+                fs::rename(&partial, store.path("watched")).unwrap();
             }
             behaviour => {
                 let started = candidate(boot_app_within(&store, B, CANDIDATE_WAIT, &no_watcher));

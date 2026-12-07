@@ -15,7 +15,7 @@ use crate::audio::mic_access::SystemMic;
 use crate::audio::{
     capture_or_silence, clear_device_problem, microphone_allows_input, note_device_problem,
     note_trouble, opened_ways, playout_source, start_capture_ring, start_playout, AudioConfig,
-    AudioEngine, CaptureRing, DeviceId, DeviceSide, DeviceSlot, DeviceTrouble, FlightKind,
+    AudioDeviceId, AudioEngine, CaptureRing, DeviceSide, DeviceSlot, DeviceTrouble, FlightKind,
     LocalMonitor, PeerMix, RecordingFeed, SwitchedLimiter, Verdict, ADAPT_INTERVAL,
     MIC_ANSWER_WAIT, WIRE_CHANNELS,
 };
@@ -126,8 +126,8 @@ pub(super) async fn run(
     let mut capture_engine = AudioEngine::new(capture_config.clone());
     let mut playback_engine = AudioEngine::new(playback_config.clone());
 
-    let input_id = input_device_id.map(DeviceId);
-    let output_id = output_device_id.map(DeviceId);
+    let input_id = input_device_id.map(AudioDeviceId);
+    let output_id = output_device_id.map(AudioDeviceId);
 
     // Zero-allocation audio pipeline using rtrb for both capture and playback:
     // - Capture: rtrb ring buffer (FnMut callback, no Sync requirement)
@@ -364,7 +364,7 @@ pub(super) async fn run(
     // What the thread that opens the input device runs, for a new device, new
     // channels, and a stream that stopped calling back: the ring is made
     // anew, and the send thread takes it once the open has finished.
-    let capture_job = |device: Option<DeviceId>, wanted: u16, picks: (u32, Option<u32>)| {
+    let capture_job = |device: Option<AudioDeviceId>, wanted: u16, picks: (u32, Option<u32>)| {
         let input_level = input_level_for_capture.clone();
         let monitor = monitor.clone();
         let recording_feed = recording_feed.clone();
@@ -385,7 +385,7 @@ pub(super) async fn run(
     // What the thread that switches the output device runs: the stream is
     // rebuilt around the same play-out buffer, so the audio already waiting
     // in it survives the switch.
-    let playout_job = |device: Option<DeviceId>, channels: (u32, Option<u32>)| {
+    let playout_job = |device: Option<AudioDeviceId>, channels: (u32, Option<u32>)| {
         let mix = mix.clone();
         let master_volume = master_volume.clone();
         let output_level = output_level.clone();
@@ -516,8 +516,8 @@ pub(super) async fn run(
         // with ASIO together: whichever changes, the pair might now share
         // (or stop sharing) an ASIO driver, which takes over both directions
         // at once.
-        let mut reopen_capture: Option<Option<DeviceId>> = None;
-        let mut reopen_playback: Option<Option<DeviceId>> = None;
+        let mut reopen_capture: Option<Option<AudioDeviceId>> = None;
+        let mut reopen_playback: Option<Option<AudioDeviceId>> = None;
 
         // Check for commands (non-blocking)
         match cmd_rx.try_recv() {
@@ -527,7 +527,7 @@ pub(super) async fn run(
             }
             Ok(Command::SetInputDevice(device_id)) => {
                 tracing::info!("Switching input device to: {:?}", device_id);
-                reopen_capture = Some(device_id.map(DeviceId));
+                reopen_capture = Some(device_id.map(AudioDeviceId));
             }
             Ok(Command::SetTransmitChannels(count)) => {
                 tracing::info!("Setting transmit channels to: {}", count);
@@ -536,7 +536,7 @@ pub(super) async fn run(
             }
             Ok(Command::SetOutputDevice(device_id)) => {
                 tracing::info!("Switching output device to: {:?}", device_id);
-                reopen_playback = Some(device_id.map(DeviceId));
+                reopen_playback = Some(device_id.map(AudioDeviceId));
             }
             Ok(Command::SetOutputChannels(left, right)) => {
                 tracing::info!("Setting output channels to: {} / {:?}", left, right);

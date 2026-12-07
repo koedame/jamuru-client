@@ -170,6 +170,13 @@ opt-level = 3
 [profile.dev.package.x25519-dalek]
 opt-level = 3
 
+# The tests that play minutes of audio through the receive path in virtual time use no I/O, so
+# they take minutes of CPU unoptimised. Only this package is optimised (the dependencies built
+# for the tests stay as the CI cache has them). debug-assertions and overflow-checks stay on,
+# as in every test build.
+[profile.test.package.jamjam]
+opt-level = 1
+
 [profile.release]
 lto = true
 codegen-units = 1

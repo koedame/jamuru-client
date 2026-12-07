@@ -359,6 +359,8 @@ export interface RecordingEnded {
   seconds: number;
   /** Stereo frames missing from the file because the disk writer fell behind */
   dropped_frames: number;
+  /** The same for the microphone's own file; 0 when it was not recorded */
+  self_dropped_frames: number;
   ended_by: RecordingEndedBy;
   /** What went wrong, for "write_failed" */
   error: string | null;
@@ -369,6 +371,7 @@ export interface RecordingStatus {
   recording: boolean;
   seconds: number;
   dropped_frames: number;
+  self_dropped_frames: number;
   file_name: string | null;
   /** The latest recording that ended, until the next one starts */
   last: RecordingEnded | null;
@@ -1942,31 +1945,6 @@ export async function windowShowChat(): Promise<void> {
  */
 export async function windowHideChat(): Promise<void> {
   return invoke("window_hide_chat");
-}
-
-/**
- * Transition to connected state (opens mixer/chat windows, closes connection window)
- */
-export async function windowSessionConnected(): Promise<void> {
-  return invoke("window_session_connected");
-}
-
-/**
- * Transition to disconnected state (closes session windows, opens connection window)
- * @param reason Optional reason for disconnection
- */
-export async function windowSessionDisconnected(
-  reason?: string
-): Promise<void> {
-  return invoke("window_session_disconnected", { reason: reason ?? null });
-}
-
-/**
- * Check if currently in a session
- * @returns Whether the app is in a connected session
- */
-export async function windowIsInSession(): Promise<boolean> {
-  return invoke("window_is_in_session");
 }
 
 /**

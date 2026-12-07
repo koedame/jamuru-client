@@ -36,7 +36,6 @@ use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use crate::config;
 use crate::watchdog::Watchdog;
-use crate::windows;
 
 pub(crate) mod startup;
 pub(crate) mod trial;
@@ -243,7 +242,7 @@ pub(crate) fn spawn(app: AppHandle, checked_at_start: bool) {
         crate::terms::wait_accepted(&app).await;
         tokio::time::sleep(first_delay).await;
         loop {
-            let auto_update = config::load_config().unwrap_or_default().auto_update;
+            let auto_update = config::saved_or_default().auto_update;
             match plan(auto_update, false, installs_itself()) {
                 Err(reason) => tracing::debug!("Not checking for an update: {}", reason),
                 Ok(Round::Install) => match update_once(&app).await {
@@ -381,9 +380,11 @@ pub enum Checked {
 
 /// Looks for a newer release now, whatever `auto_update` says: the person
 /// asked. Nothing is downloaded. A package that cannot install it by itself
-/// also tells the top of the screen, as its background check does.
+/// also tells the top of the screen, as its background check does. Refuses
+/// until the user has agreed to the terms of use, like the background loop.
 #[tauri::command]
 pub async fn update_check<R: Runtime>(app: AppHandle<R>) -> Result<Checked, String> {
+    crate::terms::require_accepted(&app)?;
     let support = support_of(&app);
     if support == Support::None {
         return Ok(Checked::Unsupported);
@@ -426,9 +427,10 @@ pub enum Installed {
 /// Downloads and installs the newer release, then restarts the app. Never
 /// during a session, whatever `auto_update` says. Only the app's own screen
 /// can ask; the restart ends the call, so an answer means it did not
-/// happen.
+/// happen. Refuses until the user has agreed to the terms of use.
 #[tauri::command]
 pub async fn update_install<R: Runtime>(app: AppHandle<R>) -> Result<Installed, String> {
+    crate::terms::require_accepted(&app)?;
     if support_of(&app) != Support::Install {
         return Ok(Installed::Unsupported);
     }
@@ -558,7 +560,7 @@ async fn install_newer<R: Runtime>(
     app: &AppHandle<R>,
     in_session: InSession,
 ) -> Result<Option<String>, UpdateError> {
-    if in_session.refuses(windows::is_in_session()) {
+    if in_session.refuses(in_session_now(app)) {
         return Err(UpdateError::InSession);
     }
     let turn = GATE.begin()?;
@@ -598,15 +600,15 @@ async fn install_newer<R: Runtime>(
     let turn = match in_session {
         InSession::Wait => {
             drop(turn);
-            wait_until_no_session(windows::is_in_session, SESSION_POLL_INTERVAL).await;
-            if !config::load_config().unwrap_or_default().auto_update {
+            wait_until_no_session(|| in_session_now(app), SESSION_POLL_INTERVAL).await;
+            if !config::saved_or_default().auto_update {
                 tracing::info!("Self-update was turned off while downloading; not installing");
                 return Ok(None);
             }
             GATE.begin()?
         }
         InSession::Install | InSession::Refuse => {
-            if in_session.refuses(windows::is_in_session()) {
+            if in_session.refuses(in_session_now(app)) {
                 return Err(UpdateError::InSession);
             }
             turn
@@ -748,6 +750,12 @@ async fn blocking_within<T: Send + 'static>(
     }
 }
 
+/// Whether the user is in a room now: what an install that must not cut the
+/// audio is held back by.
+pub(crate) fn in_session_now<R: Runtime>(app: &AppHandle<R>) -> bool {
+    crate::session::in_room(app)
+}
+
 /// Returns once `in_session` is false. The install ends in a restart, so it
 /// waits for the user to leave the session rather than cutting the audio.
 async fn wait_until_no_session(in_session: impl Fn() -> bool, poll: Duration) {
@@ -760,6 +768,38 @@ async fn wait_until_no_session(in_session: impl Fn() -> bool, poll: Duration) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tauri::Manager;
+
+    /// An app that has not been agreed to the terms of use (or has been).
+    fn app_with_terms(accepted: bool) -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_app();
+        app.manage(crate::terms::TermsState::new(accepted));
+        app
+    }
+
+    #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_for_an_update_check_refuses() {
+        let app = app_with_terms(false);
+
+        let answer = update_check(app.handle().clone()).await;
+
+        assert!(
+            matches!(&answer, Err(why) if why == "The terms of use have not been agreed to"),
+            "got {answer:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_for_an_install_refuses() {
+        let app = app_with_terms(false);
+
+        let answer = update_install(app.handle().clone()).await;
+
+        assert!(
+            matches!(&answer, Err(why) if why == "The terms of use have not been agreed to"),
+            "got {answer:?}"
+        );
+    }
 
     #[test]
     fn when_a_package_that_cannot_replace_itself_reads_the_notice_on_linux_it_reads_the_entry_of_its_architecture(
@@ -922,7 +962,7 @@ mod tests {
 
     #[tokio::test]
     async fn when_the_build_cannot_check_a_check_by_hand_says_so_without_the_network() {
-        let app = tauri::test::mock_app();
+        let app = app_with_terms(true);
 
         assert_eq!(
             update_check(app.handle().clone()).await,

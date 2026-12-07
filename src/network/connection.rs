@@ -276,7 +276,7 @@ impl ConnectionStats {
 /// answers a ping, so the route can move to an address the peer is heard
 /// from when it has not answered.
 #[derive(Debug)]
-struct Route {
+struct PeerRoute {
     current: SocketAddr,
     /// The peer's other addresses, in the order they were offered, with
     /// whether the last send to each went out
@@ -343,7 +343,7 @@ fn fallback_candidate(candidates: &[SocketAddr], sendable: impl Fn(usize) -> boo
         .unwrap_or(candidates[0])
 }
 
-impl Route {
+impl PeerRoute {
     fn new(current: SocketAddr, others: Vec<(SocketAddr, bool)>) -> Self {
         Self {
             current,
@@ -439,7 +439,7 @@ impl Route {
     /// offered its addresses. The address is not taken up here: a packet that got through the
     /// link may be one the peer sent earlier, sent again from an address of someone else's, so
     /// the route moves only once the answer to the check comes from there
-    /// ([`Route::check_answered`]).
+    /// ([`PeerRoute::check_answered`]).
     fn start_check(&mut self, from: SocketAddr, after: Duration) -> Option<u32> {
         if from == self.current
             || self.others.iter().any(|&(other, _)| other == from)
@@ -465,7 +465,7 @@ impl Route {
     }
 
     /// Whether `token` answers the check sent to `from`. An answer counts once, and the
-    /// address becomes one of the peer's, so that [`Route::follow`] can move to it.
+    /// address becomes one of the peer's, so that [`PeerRoute::follow`] can move to it.
     fn check_answered(&mut self, token: u32, from: SocketAddr) -> bool {
         let Some(index) = self
             .checks
@@ -1199,7 +1199,7 @@ pub struct Connection {
     transport: Arc<UdpTransport>,
     /// [`OPENING_LEAD`], or [`OPENING_LEAD_AFTER_ADVERTISING`] once [`Connection::advertised_just_now`]
     opening_lead: Duration,
-    route: Arc<Mutex<Route>>,
+    route: Arc<Mutex<PeerRoute>>,
     state: Arc<AtomicU8>,
     /// Last error message that caused connection failure (if any)
     last_error: Arc<std::sync::Mutex<Option<String>>>,
@@ -1329,7 +1329,7 @@ impl Connection {
         Ok(Self {
             transport: Arc::new(transport),
             opening_lead: OPENING_LEAD,
-            route: Arc::new(Mutex::new(Route::new(
+            route: Arc::new(Mutex::new(PeerRoute::new(
                 "0.0.0.0:0".parse().unwrap(),
                 Vec::new(),
             ))),
@@ -1494,7 +1494,7 @@ impl Connection {
 
         let started = Instant::now();
         self.transport.expect_peer_at(&[remote_addr]);
-        *self.route.lock() = Route::new(remote_addr, Vec::new());
+        *self.route.lock() = PeerRoute::new(remote_addr, Vec::new());
         self.set_state(ConnectionState::Connecting);
         info!("Connecting to {}", remote_addr);
 
@@ -1686,7 +1686,7 @@ impl Connection {
 
         match selected {
             Some(selected_addr) => {
-                let mut route = Route::new(selected_addr, other_candidates(selected_addr));
+                let mut route = PeerRoute::new(selected_addr, other_candidates(selected_addr));
                 if let Some(rtt) = selected_rtt {
                     // The keys take a round trip to agree, then the first ping goes out
                     // within an interval and takes a round trip to be answered
@@ -1717,7 +1717,7 @@ impl Connection {
                 warn!("No candidate responded in time, falling back to first candidate");
                 self.set_state(ConnectionState::Connecting);
                 let fallback = fallback_candidate(candidates, |i| probing.sendable(i));
-                let mut route = Route::new(fallback, other_candidates(fallback));
+                let mut route = PeerRoute::new(fallback, other_candidates(fallback));
                 route.fell_back = true;
                 // Nothing answered. A peer that offered the same public address with several
                 // ports is behind a NAT that gives each destination a port of its own, and
@@ -3569,7 +3569,7 @@ mod tests {
     fn when_the_peer_has_not_answered_a_packet_from_another_address_moves_the_route_there() {
         let lan = addr("192.168.1.10:5000");
         let vpn = addr("100.64.0.2:5000");
-        let mut route = Route::new(lan, vec![(vpn, true)]);
+        let mut route = PeerRoute::new(lan, vec![(vpn, true)]);
 
         assert_eq!(route.follow(vpn, Duration::ZERO, true), Some(lan));
 
@@ -3582,7 +3582,7 @@ mod tests {
     ) {
         let lan = addr("192.168.1.10:5000");
         let vpn = addr("100.64.0.2:5000");
-        let mut route = Route::new(lan, vec![(vpn, true)]);
+        let mut route = PeerRoute::new(lan, vec![(vpn, true)]);
         route.fell_back = true;
 
         assert_eq!(route.follow(vpn, Duration::from_secs(60), false), Some(lan));
@@ -3597,7 +3597,7 @@ mod tests {
     fn when_the_route_the_link_fell_back_to_is_answered_the_route_waits_before_leaving_it() {
         let lan = addr("192.168.1.10:5000");
         let vpn = addr("100.64.0.2:5000");
-        let mut route = Route::new(lan, vec![(vpn, true)]);
+        let mut route = PeerRoute::new(lan, vec![(vpn, true)]);
         route.fell_back = true;
         route.answered();
 
@@ -3609,7 +3609,7 @@ mod tests {
     fn when_the_peer_answered_recently_the_route_stays_where_it_is() {
         let lan = addr("192.168.1.10:5000");
         let vpn = addr("100.64.0.2:5000");
-        let mut route = Route::new(lan, vec![(vpn, true)]);
+        let mut route = PeerRoute::new(lan, vec![(vpn, true)]);
         route.answered();
 
         assert_eq!(route.follow(vpn, Duration::from_secs(60), true), None);
@@ -3621,7 +3621,7 @@ mod tests {
     fn when_we_could_not_send_to_the_address_the_peer_is_heard_from_the_route_stays_where_it_is() {
         let lan = addr("192.168.1.10:5000");
         let vpn = addr("100.64.0.2:5000");
-        let mut route = Route::new(lan, vec![(vpn, false)]);
+        let mut route = PeerRoute::new(lan, vec![(vpn, false)]);
 
         assert_eq!(route.follow(vpn, Duration::ZERO, true), None);
 
@@ -3631,7 +3631,7 @@ mod tests {
     #[test]
     fn when_a_packet_comes_from_an_address_that_is_not_the_peers_the_route_stays_where_it_is() {
         let lan = addr("192.168.1.10:5000");
-        let mut route = Route::new(lan, vec![(addr("100.64.0.2:5000"), true)]);
+        let mut route = PeerRoute::new(lan, vec![(addr("100.64.0.2:5000"), true)]);
 
         assert_eq!(
             route.follow(addr("203.0.113.9:5000"), Duration::ZERO, true),
@@ -3644,7 +3644,7 @@ mod tests {
     #[test]
     fn when_a_packet_comes_from_a_guessed_port_without_proof_the_route_stays_where_it_is() {
         let lan = addr("192.168.1.10:5000");
-        let mut route = Route::new(lan, vec![]);
+        let mut route = PeerRoute::new(lan, vec![]);
         route.predicted = PortPrediction::from_offered(
             &[addr("203.0.113.7:40000"), addr("203.0.113.7:40001")],
             [7; 32],
@@ -3663,7 +3663,7 @@ mod tests {
     #[test]
     fn when_a_probe_answer_carries_another_ports_token_it_is_not_the_answer_from_the_guessed_port()
     {
-        let mut route = Route::new(addr("192.168.1.10:5000"), vec![]);
+        let mut route = PeerRoute::new(addr("192.168.1.10:5000"), vec![]);
         let prediction = PortPrediction::from_offered(
             &[addr("203.0.113.7:40000"), addr("203.0.113.7:40001")],
             [7; 32],
@@ -3683,7 +3683,7 @@ mod tests {
     {
         let lan = addr("192.168.1.10:5000");
         let moved = addr("192.168.1.10:6000");
-        let mut route = Route::new(lan, Vec::new());
+        let mut route = PeerRoute::new(lan, Vec::new());
 
         let token = route.start_check(moved, Duration::ZERO).unwrap();
         assert_eq!(
@@ -3703,7 +3703,7 @@ mod tests {
         let lan = addr("192.168.1.10:5000");
         let moved = addr("192.168.1.10:6000");
         let other = addr("203.0.113.9:6000");
-        let mut route = Route::new(lan, Vec::new());
+        let mut route = PeerRoute::new(lan, Vec::new());
         let token = route.start_check(moved, Duration::ZERO).unwrap();
 
         assert!(!route.check_answered(token, other));
@@ -3717,7 +3717,7 @@ mod tests {
     fn when_a_check_was_answered_the_same_answer_is_not_taken_again() {
         let lan = addr("192.168.1.10:5000");
         let moved = addr("192.168.1.10:6000");
-        let mut route = Route::new(lan, Vec::new());
+        let mut route = PeerRoute::new(lan, Vec::new());
         let token = route.start_check(moved, Duration::ZERO).unwrap();
 
         assert!(route.check_answered(token, moved));
@@ -3728,7 +3728,7 @@ mod tests {
     fn when_a_check_went_out_a_moment_ago_the_address_is_not_checked_again_until_the_retry() {
         let lan = addr("192.168.1.10:5000");
         let moved = addr("192.168.1.10:6000");
-        let mut route = Route::new(lan, Vec::new());
+        let mut route = PeerRoute::new(lan, Vec::new());
         let first = route.start_check(moved, Duration::ZERO).unwrap();
 
         assert_eq!(route.start_check(moved, Duration::ZERO), None);
@@ -3742,7 +3742,7 @@ mod tests {
     #[test]
     fn when_many_addresses_are_heard_from_only_a_few_checks_are_out_at_once() {
         let lan = addr("192.168.1.10:5000");
-        let mut route = Route::new(lan, Vec::new());
+        let mut route = PeerRoute::new(lan, Vec::new());
 
         let sent = (0..20u16)
             .filter(|i| {
@@ -3763,7 +3763,7 @@ mod tests {
     fn when_the_answer_to_a_check_comes_after_it_expired_it_is_not_taken() {
         let lan = addr("192.168.1.10:5000");
         let moved = addr("192.168.1.10:6000");
-        let mut route = Route::new(lan, Vec::new());
+        let mut route = PeerRoute::new(lan, Vec::new());
         let token = route.start_check(moved, Duration::ZERO).unwrap();
         route.checks[0].sent_at -= PATH_CHECK_LIFETIME;
 
@@ -3775,7 +3775,7 @@ mod tests {
     fn when_the_peer_answered_recently_an_unoffered_address_is_not_checked() {
         let lan = addr("192.168.1.10:5000");
         let moved = addr("192.168.1.10:6000");
-        let mut route = Route::new(lan, Vec::new());
+        let mut route = PeerRoute::new(lan, Vec::new());
         route.answered();
 
         assert_eq!(route.start_check(moved, Duration::from_secs(60)), None);
@@ -3789,7 +3789,7 @@ mod tests {
     fn when_the_address_is_already_known_it_is_not_checked() {
         let lan = addr("192.168.1.10:5000");
         let vpn = addr("100.64.0.2:5000");
-        let mut route = Route::new(lan, vec![(vpn, false)]);
+        let mut route = PeerRoute::new(lan, vec![(vpn, false)]);
 
         assert_eq!(route.start_check(vpn, Duration::ZERO), None);
         assert_eq!(route.start_check(lan, Duration::ZERO), None);
@@ -5073,7 +5073,7 @@ mod tests {
         let config = ReconnectConfig::default().validated();
         let lan = addr("192.168.1.10:5000");
         let vpn = addr("100.64.0.2:5000");
-        let mut route = Route::new(lan, vec![(vpn, true)]);
+        let mut route = PeerRoute::new(lan, vec![(vpn, true)]);
         let mut rtt = RttMeasurement::default();
         for ms in [1100.0, 1600.0, 1300.0] {
             rtt.rtt_samples.push_back(ms);
