@@ -10,6 +10,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use jamjam::audio_session::SessionError;
 use jamjam::config::AppConfig;
 use jamjam::network::{ClientInfo, NetworkError, SignalingFailure};
 use jamjam::telemetry::{
@@ -540,10 +541,10 @@ fn major_of(version: &str) -> Option<String> {
         .then(|| major.to_string())
 }
 
-/// Records why streaming failed, from the message the failing call returned.
-/// Only the kind of failure is kept, and only for messages the app knows.
-pub fn record_streaming_failure(reporter: &UsageReporter, message: &str) {
-    if let Some((component, code)) = classify_streaming_error(message) {
+/// Records why streaming failed, from the error the session ended with.
+/// Only the kind of failure is kept.
+pub fn record_streaming_failure(reporter: &UsageReporter, error: &SessionError) {
+    if let Some((component, code)) = classify_streaming_error(error) {
         reporter.record_error(component, code);
     }
 }
@@ -574,50 +575,21 @@ pub fn signaling_loss_code(error: &NetworkError) -> ErrorCode {
     }
 }
 
-/// What a failed streaming start says about where it failed. The wording is
-/// the app's own (`streaming.rs`); the message itself is never sent.
-fn classify_streaming_error(message: &str) -> Option<(Component, ErrorCode)> {
-    const KNOWN: [(&str, Component, ErrorCode); 7] = [
-        (
-            "Failed to start capture",
-            Component::AudioInput,
-            ErrorCode::DeviceOpenFailed,
-        ),
-        (
-            "Failed to start playback",
-            Component::AudioOutput,
-            ErrorCode::DeviceOpenFailed,
-        ),
-        (
-            "Failed to connect",
-            Component::Ice,
-            ErrorCode::ConnectFailed,
-        ),
-        (
-            "Failed to configure audio encoding",
-            Component::Codec,
-            ErrorCode::UnsupportedConfig,
-        ),
-        (
-            "Failed to create audio decoder",
-            Component::Codec,
-            ErrorCode::UnsupportedConfig,
-        ),
-        (
-            "Failed to bind the audio socket",
-            Component::Ice,
-            ErrorCode::StreamFailed,
-        ),
-        (
-            "Failed to create connection",
-            Component::Ice,
-            ErrorCode::StreamFailed,
-        ),
-    ];
-    KNOWN
-        .iter()
-        .find(|(prefix, _, _)| message.starts_with(prefix))
-        .map(|(_, component, code)| (*component, *code))
+/// What a session that ended in failure says about where it failed. It
+/// is told by the kind of the failure, never by its message.
+///
+/// `None`: not a failure of the user's setup (a test or the CLI writing the
+/// output to a file), so nothing is reported.
+fn classify_streaming_error(error: &SessionError) -> Option<(Component, ErrorCode)> {
+    match error {
+        SessionError::Socket(_) => Some((Component::Ice, ErrorCode::StreamFailed)),
+        // One driver opens the input and the output together; the output is
+        // the side the session cannot go on without
+        SessionError::Asio(_) | SessionError::Playback(_) => {
+            Some((Component::AudioOutput, ErrorCode::DeviceOpenFailed))
+        }
+        SessionError::OutputFile(_) => None,
+    }
 }
 
 #[cfg(test)]
@@ -1180,27 +1152,38 @@ mod tests {
         assert_eq!(major_of("123456.1"), None);
     }
 
+    /// Every way a session can end in failure is told apart here, with the
+    /// words the session itself gives (`SessionError`'s messages): a new
+    /// kind of failure has to be placed, or the match stops compiling.
     #[test]
-    fn when_capture_fails_to_start_the_error_is_an_input_device_error() {
-        assert_eq!(
-            classify_streaming_error("Failed to start capture: device busy at hw:0,0"),
-            Some((Component::AudioInput, ErrorCode::DeviceOpenFailed))
-        );
+    fn when_a_session_ends_in_a_failure_the_error_is_placed_by_where_it_failed() {
+        let cases = [
+            (
+                SessionError::Socket("x".into()),
+                Some((Component::Ice, ErrorCode::StreamFailed)),
+            ),
+            (
+                SessionError::Asio("x".into()),
+                Some((Component::AudioOutput, ErrorCode::DeviceOpenFailed)),
+            ),
+            (
+                SessionError::Playback("x".into()),
+                Some((Component::AudioOutput, ErrorCode::DeviceOpenFailed)),
+            ),
+            (SessionError::OutputFile("x".into()), None),
+        ];
+        for (error, placed) in cases {
+            assert_eq!(classify_streaming_error(&error), placed, "{error}");
+        }
     }
 
     #[test]
-    fn when_playback_fails_to_start_the_error_is_an_output_device_error() {
+    fn when_a_session_fails_the_message_is_not_what_decides_the_error() {
+        let with_an_address = SessionError::Playback("no device at 10.0.0.5".into());
+        let with_nothing = SessionError::Playback(String::new());
         assert_eq!(
-            classify_streaming_error("Failed to start playback: no device"),
-            Some((Component::AudioOutput, ErrorCode::DeviceOpenFailed))
-        );
-    }
-
-    #[test]
-    fn when_the_connection_fails_the_error_is_a_connect_failure() {
-        assert_eq!(
-            classify_streaming_error("Failed to connect: timed out reaching 10.0.0.5:5000"),
-            Some((Component::Ice, ErrorCode::ConnectFailed))
+            classify_streaming_error(&with_an_address),
+            classify_streaming_error(&with_nothing)
         );
     }
 
@@ -1244,12 +1227,6 @@ mod tests {
             signaling_loss_code(&NetworkError::SignalingError("Receive failed".into())),
             ErrorCode::Disconnected
         );
-    }
-
-    #[test]
-    fn when_the_message_is_not_one_the_app_knows_nothing_is_reported() {
-        assert_eq!(classify_streaming_error("Invalid address: nonsense"), None);
-        assert_eq!(classify_streaming_error(""), None);
     }
 
     /// A launch killed with no stage active is found by the very next one,

@@ -47,7 +47,7 @@ use azo::win::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use super::asio_roster::Roster;
 use super::buffer_fit::{fit, set_opened, Steps};
 use super::channels::{pick_channels, OutputRoute};
-use super::device::{AudioDevice, DeviceId, ASIO_ID_PREFIX};
+use super::device::{AudioDevice, AudioDeviceId, ASIO_ID_PREFIX};
 use super::driver::StreamHost;
 use super::engine::{FramePuller, RoutedPuller};
 use super::error::AudioError;
@@ -170,7 +170,7 @@ fn describe_driver(driver: &UnsafeHandle) -> Option<AudioDevice> {
         .map(|c| c as u16)
         .collect();
     Some(AudioDevice {
-        id: DeviceId(format!("{ASIO_ID_PREFIX}{name}")),
+        id: AudioDeviceId(format!("{ASIO_ID_PREFIX}{name}")),
         name,
         supported_sample_rates,
         supported_channels,

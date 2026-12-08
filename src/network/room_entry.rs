@@ -42,8 +42,8 @@ pub struct Entered {
     pub room_id: String,
     /// This participant in the room
     pub peer_id: Uuid,
-    /// The code others join with. A room joined by its id may come back without one
-    pub invite_code: Option<InviteCode>,
+    /// The code others join with
+    pub invite_code: InviteCode,
     /// Everyone already in the room (nobody, for a room just made)
     pub peers: Vec<PeerInfo>,
     /// The room was made by this request, not joined
@@ -80,7 +80,7 @@ impl EnterRequest {
                 peer_name,
                 features,
                 client_info,
-                link_key: Some(link_key),
+                link_key,
             },
             RoomEntry::Join { room_id } => SignalingMessage::JoinRoom {
                 room_id,
@@ -88,7 +88,7 @@ impl EnterRequest {
                 peer_name,
                 features,
                 client_info,
-                link_key: Some(link_key),
+                link_key,
             },
         }
     }
@@ -104,7 +104,7 @@ fn read_reply(reply: SignalingMessage) -> Result<Entered, EnterError> {
         } => Ok(Entered {
             room_id,
             peer_id,
-            invite_code: Some(invite_code),
+            invite_code,
             peers: Vec::new(),
             created: true,
         }),
@@ -192,7 +192,7 @@ mod tests {
                 assert_eq!(password, None);
                 assert_eq!(peer_name, "Aki");
                 assert_eq!(features, vec!["peer_message".to_string()]);
-                assert_eq!(link_key.as_deref(), Some("key"));
+                assert_eq!(link_key, "key");
             }
             other => panic!("expected CreateRoom, got {other:?}"),
         }
@@ -216,7 +216,7 @@ mod tests {
                 assert_eq!(room_id, "ABC234XYZ");
                 assert_eq!(peer_name, "Aki");
                 assert_eq!(features, vec!["peer_message".to_string()]);
-                assert_eq!(link_key.as_deref(), Some("key"));
+                assert_eq!(link_key, "key");
             }
             other => panic!("expected JoinRoom, got {other:?}"),
         }
@@ -237,34 +237,33 @@ mod tests {
         assert!(entered.created);
         assert_eq!(entered.room_id, "room");
         assert_eq!(entered.peer_id, peer_id);
-        assert_eq!(entered.invite_code, Some(code));
+        assert_eq!(entered.invite_code, code);
         assert!(entered.peers.is_empty());
     }
 
     #[test]
-    fn a_room_joined_has_those_already_in_it_and_the_code_when_the_server_gives_one() {
+    fn a_room_joined_has_those_already_in_it_and_its_code() {
         let peer_id = Uuid::new_v4();
+        let code = InviteCode::generate();
         let other = PeerInfo {
             id: Uuid::new_v4(),
             name: "Bo".to_string(),
             candidates: Vec::new(),
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: Vec::new(),
-            link_key: None,
+            link_key: "key".to_string(),
         };
 
         let entered = read_reply(SignalingMessage::RoomJoined {
             room_id: "room".to_string(),
             peer_id,
-            invite_code: None,
+            invite_code: code.clone(),
             peers: vec![other.clone()],
         })
         .unwrap();
 
         assert!(!entered.created);
-        assert_eq!(entered.invite_code, None);
+        assert_eq!(entered.invite_code, code);
         assert_eq!(entered.peers.len(), 1);
         assert_eq!(entered.peers[0].id, other.id);
     }

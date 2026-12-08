@@ -62,7 +62,7 @@ pub enum Audio {
         peer: Uuid,
         candidates: Vec<SocketAddr>,
         /// The key the server gave for `peer`, which its key exchange is checked against
-        link_key: Option<String>,
+        link_key: String,
     },
     /// Close the audio link to `peer`. The audio with the others goes on, on
     /// the address the room already has.
@@ -100,6 +100,12 @@ const MAX_REJOINS: u32 = 3;
 /// (see [`MAX_REJOINS`]), which starts the count over.
 const MAX_RESTARTS: u32 = 5;
 
+/// How many times a link that is heard again gets its count of [`MAX_RESTARTS`] started over:
+/// a link is opened again at most `MAX_RESTARTS * (MAX_RESTART_RESETS + 1)` times for as long
+/// as it goes on, however often it is heard in between. The address of a peer moves now and
+/// then (a router starts over, the network is changed), which is what the starting over is for.
+const MAX_RESTART_RESETS: u32 = 5;
+
 /// The audio link to one participant.
 #[derive(Debug)]
 struct Link {
@@ -109,8 +115,11 @@ struct Link {
     /// The addresses the link was started with.
     started_with: Vec<SocketAddr>,
     health: LinkHealth,
-    /// How many times the link was started over at other addresses since it was last heard
+    /// How many times the link was started over at other addresses since its count was last started over (see [`MAX_RESTART_RESETS`])
     restarts: u32,
+    /// How many times `restarts` was started over because the link was heard. A peer that is
+    /// heard and silent by turns would otherwise get the count started over for good.
+    restart_resets: u32,
     /// The room no longer lists them (they left it, or entered it again as someone new) but
     /// their audio still arrives. The link is kept for as long as it is heard: it goes on as
     /// the link to whoever their far end says it is now, and ends when their audio stops.
@@ -135,9 +144,10 @@ impl Link {
     /// say nothing of who is at the far end of the link. Nor is the id alone: it is listed for
     /// everyone too, while the key's private half is only its participant's.
     fn is_said_to_be(&self, peer: &PeerInfo) -> bool {
-        self.claimed.as_ref().is_some_and(|claim| {
-            claim.id() == peer.id && claim.is_signed_by(peer.link_key.as_deref())
-        }) && self.is_at(peer)
+        self.claimed
+            .as_ref()
+            .is_some_and(|claim| claim.id() == peer.id && claim.is_signed_by(&peer.link_key))
+            && self.is_at(peer)
     }
 }
 
@@ -380,7 +390,10 @@ impl Roster {
         match health {
             LinkHealth::Starting => Vec::new(),
             LinkHealth::Heard => {
-                link.restarts = 0;
+                if link.restart_resets < MAX_RESTART_RESETS {
+                    link.restart_resets += 1;
+                    link.restarts = 0;
+                }
                 self.rejoins = 0;
                 Vec::new()
             }
@@ -476,6 +489,7 @@ impl Roster {
                 started_with: candidates.clone(),
                 health: LinkHealth::Starting,
                 restarts: 0,
+                restart_resets: 0,
                 departed: false,
                 claimed: None,
             });
@@ -572,11 +586,9 @@ mod tests {
             candidates: addr
                 .map(|a| vec![AddressCandidate::host(a.parse().unwrap())])
                 .unwrap_or_default(),
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: vec![],
-            link_key: Some(key(id)),
+            link_key: key(id),
         }
     }
 
@@ -584,7 +596,7 @@ mod tests {
         Audio::Start {
             peer: Uuid::from_u128(id),
             candidates: vec![addr.parse().unwrap()],
-            link_key: Some(key(id)),
+            link_key: key(id),
         }
     }
 
@@ -1025,6 +1037,44 @@ mod tests {
     }
 
     #[test]
+    fn a_peer_heard_and_then_silent_again_and_again_has_the_link_opened_again_only_a_bounded_number_of_times(
+    ) {
+        let mut roster = Roster::default();
+        roster.entered(me(), vec![peer(2, Some("192.0.2.2:5000"))]);
+
+        let mut opened_again = 0;
+        for round in 0..100 {
+            if !roster.updated(at_round(round)).is_empty() {
+                opened_again += 1;
+            }
+            roster.link_is(id(2), LinkHealth::Heard);
+            if !roster.link_is(id(2), LinkHealth::Silent).is_empty() {
+                opened_again += 1;
+            }
+        }
+
+        assert!(
+            opened_again <= usize::try_from(MAX_RESTARTS * (MAX_RESTART_RESETS + 1)).unwrap(),
+            "opened again {opened_again} times"
+        );
+        assert_eq!(roster.linked(), vec![id(2)]);
+    }
+
+    #[test]
+    fn a_link_that_is_heard_again_after_the_peer_moved_gets_its_count_started_over_a_few_times() {
+        let mut roster = hearing(&[2]);
+
+        for round in 0..MAX_RESTART_RESETS {
+            roster.link_is(id(2), LinkHealth::Silent);
+            assert!(
+                !roster.updated(at_round(round)).is_empty(),
+                "round {round}: the link is opened again"
+            );
+            roster.link_is(id(2), LinkHealth::Heard);
+        }
+    }
+
+    #[test]
     fn a_peer_not_heard_publishes_the_addresses_the_stun_server_saw_as_often_as_it_asks_has_the_link_opened_again_each_time(
     ) {
         let mut roster = Roster::default();
@@ -1228,45 +1278,6 @@ mod tests {
             candidates,
             vec![addr("192.168.1.20:5000"), addr("203.0.113.7:5000")]
         );
-    }
-
-    #[test]
-    fn a_peer_that_published_legacy_addresses_too_has_them_appended_when_not_already_listed() {
-        let mut roster = Roster::default();
-        let mut peer = peer(2, None);
-        peer.candidates = vec![AddressCandidate::host(addr("192.168.1.20:5000"))];
-        peer.public_addr = Some(addr("203.0.113.7:5000"));
-        peer.local_addr = Some(addr("192.168.1.20:5000"));
-
-        let candidates = started_with(&mut roster, peer);
-
-        assert_eq!(
-            candidates,
-            vec![addr("192.168.1.20:5000"), addr("203.0.113.7:5000")]
-        );
-    }
-
-    #[test]
-    fn a_peer_that_published_its_bind_address_as_the_legacy_local_one_is_not_sent_to_it() {
-        let mut roster = Roster::default();
-        let mut peer = peer(2, None);
-        peer.candidates = vec![AddressCandidate::host(addr("192.168.1.20:5000"))];
-        peer.local_addr = Some(addr("0.0.0.0:5000"));
-
-        let candidates = started_with(&mut roster, peer);
-
-        assert_eq!(candidates, vec![addr("192.168.1.20:5000")]);
-    }
-
-    #[test]
-    fn a_peer_with_only_a_legacy_public_address_is_reached_on_it() {
-        let mut roster = Roster::default();
-        let mut peer = peer(2, None);
-        peer.public_addr = Some(addr("203.0.113.7:5000"));
-
-        let candidates = started_with(&mut roster, peer);
-
-        assert_eq!(candidates, vec![addr("203.0.113.7:5000")]);
     }
 
     // ---- The audio goes on without the server ----
@@ -1581,25 +1592,6 @@ mod tests {
 
         assert_eq!(audio, vec![]);
         assert_eq!(roster.linked(), vec![id(66)]);
-        assert_eq!(roster.departed(), vec![(id(2), "Ben".to_string())]);
-    }
-
-    #[test]
-    fn a_peer_left_while_heard_and_the_link_names_an_entry_the_room_lists_no_key_for_keeps_the_departed_link(
-    ) {
-        let mut roster = Roster::default();
-        roster.entered(me(), vec![named(2, "Ben", Some("192.0.2.2:5000"))]);
-        roster.link_is(id(2), LinkHealth::Heard);
-        roster.left(id(2));
-        let mut keyless = named(12, "Ben", None);
-        keyless.link_key = None;
-        roster.joined(keyless.clone());
-        keyless.candidates = named(12, "Ben", Some("192.0.2.2:5000")).candidates;
-        roster.updated(keyless);
-
-        let audio = roster.claimed(id(2), says(12));
-
-        assert_eq!(audio, vec![]);
         assert_eq!(roster.departed(), vec![(id(2), "Ben".to_string())]);
     }
 

@@ -18,7 +18,7 @@ import { QuickReactions, ReactionButton } from '../components/ChatPanel';
 import { SidePanel } from '../components/SidePanel';
 import { SessionStats } from '../components/SessionStats';
 import { DeviceSelector } from '../components/DeviceSelector';
-import { MixerPanel, type Channel } from '../components/MixerPanel';
+import { MixerPanel, type MixerChannel } from '../components/MixerPanel';
 import { DiagnosticsTab } from '../components/SettingsPanel/tabs/DiagnosticsTab';
 import { PrivacyTab } from '../components/SettingsPanel/tabs/PrivacyTab';
 import { SettingsPanelAdapter } from '../components/SettingsPanel';
@@ -72,7 +72,7 @@ function latinWords(root: HTMLElement, allowed: string[]): string[] {
     .filter((word) => !kept.has(word));
 }
 
-const channels: Channel[] = [
+const channels: MixerChannel[] = [
   {
     id: 'peer-1',
     name: 'Alice',

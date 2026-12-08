@@ -12,7 +12,7 @@ use tracing::{debug, error, info, warn};
 use super::channels::{pick_channels, place_stereo, smallest_channel_count, OutputRoute};
 use super::device::{
     display_name, input_open_rate, offered_channel_counts, output_open_rate, resolve_input_device,
-    resolve_output_device, DeviceId,
+    resolve_output_device, AudioDeviceId,
 };
 use super::driver::{StreamHost, OPEN_TIMEOUT};
 use super::error::AudioError;
@@ -192,8 +192,8 @@ pub struct AudioEngine {
     open_timeout: Duration,
     running: Arc<AtomicBool>,
     // Current device IDs (None = default device)
-    current_input_device: Option<DeviceId>,
-    current_output_device: Option<DeviceId>,
+    current_input_device: Option<AudioDeviceId>,
+    current_output_device: Option<AudioDeviceId>,
     // Device channels capture delivers, as indexes into a device frame
     capture_picks: Vec<usize>,
     // Device channels the stereo playback is written to
@@ -248,12 +248,12 @@ impl AudioEngine {
     }
 
     /// Get current input device ID
-    pub fn current_input_device(&self) -> Option<&DeviceId> {
+    pub fn current_input_device(&self) -> Option<&AudioDeviceId> {
         self.current_input_device.as_ref()
     }
 
     /// Get current output device ID
-    pub fn current_output_device(&self) -> Option<&DeviceId> {
+    pub fn current_output_device(&self) -> Option<&AudioDeviceId> {
         self.current_output_device.as_ref()
     }
 
@@ -277,7 +277,7 @@ impl AudioEngine {
     /// rtrb::Producer to be moved directly into the callback for zero-allocation audio.
     pub fn start_capture<F>(
         &mut self,
-        device_id: Option<&DeviceId>,
+        device_id: Option<&AudioDeviceId>,
         callback: F,
     ) -> Result<(), AudioError>
     where
@@ -511,7 +511,7 @@ impl AudioEngine {
     /// dropped.
     pub fn start_playback_with_source<F>(
         &mut self,
-        device_id: Option<&DeviceId>,
+        device_id: Option<&AudioDeviceId>,
         frame_samples: usize,
         fill_frame: F,
     ) -> Result<(), AudioError>
@@ -712,7 +712,7 @@ impl AudioEngine {
     /// There will be a brief audio gap (~10-50ms) during the switch.
     pub fn set_input_device<F>(
         &mut self,
-        device_id: Option<&DeviceId>,
+        device_id: Option<&AudioDeviceId>,
         callback: F,
     ) -> Result<(), AudioError>
     where
