@@ -133,6 +133,8 @@ NanoPi R3S のような 64bit ARM（aarch64 / arm64）の Linux 向けには、x
 
 どちらも glibc 2.35 以降（Ubuntu 22.04・Debian 12 相当以降）が要ります。音は ALSA で扱うので、コマンドラインには `libasound2` が要ります（Debian・Ubuntu 系は `sudo apt install libasound2`）。R3S には HDMI も音声端子もないため、音を出し入れするには USB のオーディオインターフェースを使ってください。
 
+音の処理を優先して走らせるため、アプリは `rtkit` に実時間の優先度を頼みます。デスクトップ向けの Linux には入っています。最小構成の Debian・Armbian では入っていないことがあり、その場合は通常の優先度で動くので、途切れが出るときは `sudo apt install rtkit` で入れてください。`.deb` は `rtkit` を推奨パッケージとして指定しているので、`apt` で入れれば一緒に入ります（`--no-install-recommends` を付けたときは除く）。
+
 #### 32bit ARM の Linux
 
 32bit ARM（armv7 / armhf。NanoPi NEO、32bit OS の Raspberry Pi など）の Linux 向けには、アプリ本体（AppImage・deb）と、画面のないコマンドラインの `jamuru` の両方を配っています。アプリの画面は WebKitGTK を使うので、メモリの小さい機器（NanoPi NEO の 256〜512MB など）では重くなる見込みです（実機では確かめていません）。重いときは、コマンドラインの `jamuru` を使ってください。
