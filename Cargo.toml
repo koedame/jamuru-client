@@ -199,3 +199,4 @@ path = "src/main.rs"
 [[test]]
 name = "line_trial"
 harness = false
+
