@@ -52,6 +52,13 @@
       "resources/LICENSES.txt"
     ],
     "licenseFile": "../LICENSE",
+    "linux": {
+      "deb": {
+        "recommends": [
+          "rtkit"
+        ]
+      }
+    },
     "macOS": {
       "entitlements": "entitlements.plist"
     },
