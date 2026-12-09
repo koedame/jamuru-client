@@ -64,7 +64,15 @@ fi
 mkdir -p "$bin_dir" "$work/out"
 case "$asset" in
   *.tgz) tar -xzf "$work/$asset" -C "$work/out" ;;
-  *) unzip -q "$work/$asset" -d "$work/out" ;;
+  *)
+    # Some Windows runner images have no unzip in Git Bash; PowerShell is
+    # always there.
+    if command -v unzip > /dev/null; then
+      unzip -q "$work/$asset" -d "$work/out"
+    else
+      powershell.exe -NoProfile -Command \
+        "Expand-Archive -LiteralPath '$(cygpath -w "$work/$asset")' -DestinationPath '$(cygpath -w "$work/out")'"
+    fi ;;
 esac
 cp "$work"/out/cargo-tauri* "$bin_dir/"
 chmod +x "$bin_dir"/cargo-tauri*
