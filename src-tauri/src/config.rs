@@ -11,9 +11,52 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 pub use jamjam::config::{
-    config_path, load_config, load_config_from, save_config_to, AppConfig, AudioPreset,
+    config_path, load_config_or_set_aside, save_config_to, AppConfig, AudioPreset,
     DEFAULT_SAMPLE_RATE, DEFAULT_SERVER_URL, VALID_SAMPLE_RATES,
 };
+
+/// The saved configuration, or the defaults when there is none.
+///
+/// A missing file is the normal first run and yields the defaults quietly. A
+/// file that exists but cannot be used is moved aside to `config.toml.bak`
+/// (logged), so the defaults - and the next save - do not write over the
+/// user's settings unseen.
+pub fn saved_or_default() -> AppConfig {
+    startup_config().config
+}
+
+/// The configuration the app starts from (see [`startup_config`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StartupConfig {
+    pub config: AppConfig,
+    /// Set when the saved file could not be used and could not be set aside:
+    /// it is still on disk, so nothing may be saved over it. Says why.
+    pub save_blocked: Option<String>,
+}
+
+/// [`saved_or_default`], also telling whether saving must be refused.
+pub fn startup_config() -> StartupConfig {
+    startup_from(load_config_or_set_aside())
+}
+
+fn startup_from(loaded: Result<jamjam::config::LoadedConfig, String>) -> StartupConfig {
+    match loaded {
+        Ok(loaded) => StartupConfig {
+            config: loaded.config,
+            save_blocked: None,
+        },
+        Err(e) => {
+            tracing::warn!(
+                "Could not read the saved settings, using the defaults without saving: {}",
+                e
+            );
+            StartupConfig {
+                config: AppConfig::default(),
+                save_blocked: Some(e),
+            }
+        }
+    }
+}
 
 /// Called with the new configuration after each successful save
 type SavedHook = Box<dyn Fn(&AppConfig) + Send + Sync>;
@@ -30,17 +73,19 @@ pub struct ConfigState {
     path: Option<PathBuf>,
     config: Mutex<AppConfig>,
     on_saved: Mutex<Option<SavedHook>>,
+    /// Why every save is refused (the saved file is damaged and could not be
+    /// set aside, so a save would write over it).
+    save_blocked: Option<String>,
 }
 
 impl ConfigState {
-    /// Create a new ConfigState, loading existing config or using defaults
-    pub fn new() -> Self {
-        let path = config_path();
-        let config = path
-            .as_deref()
-            .and_then(|path| load_config_from(path).ok())
-            .unwrap_or_default();
-        Self::with(path, config)
+    /// Create a new ConfigState starting from the configuration
+    /// loaded at startup (see [`startup_config`]); it is not read again, so
+    /// a file that was damaged and set aside is not looked at twice.
+    pub fn new(startup: StartupConfig) -> Self {
+        let mut state = Self::with(config_path(), startup.config);
+        state.save_blocked = startup.save_blocked;
+        state
     }
 
     /// A ConfigState saving to the file at `path`, starting from `config`
@@ -55,6 +100,7 @@ impl ConfigState {
             path,
             config: Mutex::new(config),
             on_saved: Mutex::new(None),
+            save_blocked: None,
         }
     }
 
@@ -87,7 +133,8 @@ impl ConfigState {
     ///
     /// `change` gets the configuration as it is and returns the one to save,
     /// with a value to hand back. Nothing changes - in memory or on disk - if
-    /// `change` fails, the result does not validate, or it cannot be saved.
+    /// `change` fails, the result does not validate, or it cannot be saved
+    /// (or saving is blocked: see [`StartupConfig::save_blocked`]).
     pub fn update_with<T, E: From<String>>(
         &self,
         change: impl FnOnce(&AppConfig) -> Result<(AppConfig, T), E>,
@@ -96,6 +143,9 @@ impl ConfigState {
             .config
             .lock()
             .map_err(|e| format!("Failed to lock config: {}", e))?;
+        if let Some(why) = &self.save_blocked {
+            return Err(format!("The settings were not saved: {why}").into());
+        }
         let (next, value) = change(&config)?;
         next.validate()?;
         let path = self
@@ -130,7 +180,7 @@ impl ConfigState {
 
 impl Default for ConfigState {
     fn default() -> Self {
-        Self::new()
+        Self::new(startup_config())
     }
 }
 
@@ -359,4 +409,35 @@ pub fn sample_rates() -> Vec<SampleRateInfo> {
 pub fn config_get_transmit_channels(state: tauri::State<'_, ConfigState>) -> Result<u32, String> {
     let config = state.get()?;
     Ok(config.transmit_channels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn when_the_damaged_file_could_not_be_set_aside_the_defaults_are_used_and_saving_is_blocked() {
+        let startup = startup_from(Err("no room for a backup".to_string()));
+
+        assert_eq!(startup.config, AppConfig::default());
+        assert_eq!(
+            startup.save_blocked.as_deref(),
+            Some("no room for a backup")
+        );
+    }
+
+    #[test]
+    fn when_saving_is_blocked_a_change_fails_and_the_file_on_disk_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "preset = [").unwrap();
+        let mut state = ConfigState::at(path.clone(), AppConfig::default());
+        state.save_blocked = Some("no room for a backup".to_string());
+
+        let result = state.modify(|config| config.usage_reporting = true);
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "preset = [");
+        assert!(!state.get().unwrap().usage_reporting);
+    }
 }

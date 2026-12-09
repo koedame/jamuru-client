@@ -20,8 +20,8 @@ use std::time::Instant;
 #[cfg(target_os = "windows")]
 use super::AsioDuplex;
 use super::{
-    AudioConfig, AudioEngine, AudioError, DeviceId, Heartbeat, StallGuard, Verdict, MAX_REOPENS,
-    STALL_AFTER,
+    AudioConfig, AudioDeviceId, AudioEngine, AudioError, Heartbeat, StallGuard, Verdict,
+    MAX_REOPENS, STALL_AFTER,
 };
 
 /// What an open leaves behind: the engine, back from the thread that used it,
@@ -37,7 +37,7 @@ pub struct DeviceSlot<T> {
     /// The open in progress
     opening: Option<mpsc::Receiver<Opened<T>>>,
     /// The device last asked for; `None` is the system default
-    device: Option<DeviceId>,
+    device: Option<AudioDeviceId>,
     /// Counts the passes of the callback of the stream the engine has open,
     /// and of every stream opened after it
     heartbeat: Heartbeat,
@@ -55,7 +55,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
         what: &'static str,
         config: AudioConfig,
         engine: AudioEngine,
-        device: Option<DeviceId>,
+        device: Option<AudioDeviceId>,
     ) -> Self {
         Self {
             what,
@@ -101,7 +101,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
     }
 
     /// The device last asked for; `None` is the system default
-    pub fn device(&self) -> Option<&DeviceId> {
+    pub fn device(&self) -> Option<&AudioDeviceId> {
         self.device.as_ref()
     }
 
@@ -112,7 +112,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
     /// the next real [`switch`](Self::switch) sees, the same as if this slot
     /// had opened it.
     #[cfg(target_os = "windows")]
-    pub fn park(&mut self, device: Option<DeviceId>) {
+    pub fn park(&mut self, device: Option<AudioDeviceId>) {
         self.opening = None;
         self.engine = None;
         self.device = device;
@@ -123,7 +123,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
     /// engine. Returns at once; [`poll`](Self::poll) says how it went.
     pub fn switch(
         &mut self,
-        device: Option<DeviceId>,
+        device: Option<AudioDeviceId>,
         open: impl FnOnce(&mut AudioEngine) -> Result<T, AudioError> + Send + 'static,
     ) {
         self.device = device;
@@ -292,7 +292,7 @@ mod tests {
         let mut slot = slot();
         let started = Instant::now();
 
-        slot.switch(Some(DeviceId("b".into())), |_| {
+        slot.switch(Some(AudioDeviceId("b".into())), |_| {
             thread::sleep(Duration::from_millis(200));
             Ok("opened")
         });
@@ -307,17 +307,17 @@ mod tests {
     #[test]
     fn switching_to_another_device_while_one_hangs_does_not_wait_for_the_hung_open() {
         let mut slot = slot();
-        slot.switch(Some(DeviceId("hangs".into())), |_| {
+        slot.switch(Some(AudioDeviceId("hangs".into())), |_| {
             thread::sleep(Duration::from_secs(30));
             Ok("late")
         });
         let started = Instant::now();
 
-        slot.switch(Some(DeviceId("works".into())), |_| Ok("opened"));
+        slot.switch(Some(AudioDeviceId("works".into())), |_| Ok("opened"));
 
         assert_eq!(wait_for(&mut slot).unwrap(), "opened");
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert_eq!(slot.device(), Some(&DeviceId("works".into())));
+        assert_eq!(slot.device(), Some(&AudioDeviceId("works".into())));
     }
 
     #[test]

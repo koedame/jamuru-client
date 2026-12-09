@@ -4,7 +4,6 @@
 //! the next launch sends it. Only the place is kept - file, line, function.
 //! The panic message is not, as it can carry paths, room codes or addresses.
 
-use std::fs;
 use std::panic;
 use std::path::Path;
 
@@ -13,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::collector::UsageReporter;
 use super::event::{format_ts, Crash};
-use super::install::{is_valid_id, CRASH_FILE};
+use super::install::{is_valid_launch, take_record, write_record, CRASH_FILE};
 
 /// The crash record on disk.
 #[derive(Debug, Serialize, Deserialize)]
@@ -40,30 +39,17 @@ impl CrashFile {
     }
 
     pub(crate) fn has_valid_ids(&self) -> bool {
-        is_valid_id(&self.launch_id)
-            && !self.app_version.is_empty()
-            && self.app_version.len() <= 32
-            && self
-                .app_version
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
+        is_valid_launch(&self.launch_id, &self.app_version)
     }
 }
 
 pub(crate) fn write(dir: &Path, crash: &CrashFile) {
-    let Ok(json) = serde_json::to_string(crash) else {
-        return;
-    };
-    let _ = fs::create_dir_all(dir);
-    let _ = fs::write(dir.join(CRASH_FILE), json);
+    write_record(dir, CRASH_FILE, crash);
 }
 
 /// Reads and removes the pending crash record.
 pub(crate) fn take(dir: &Path) -> Option<CrashFile> {
-    let path = dir.join(CRASH_FILE);
-    let content = fs::read_to_string(&path).ok();
-    let _ = fs::remove_file(&path);
-    serde_json::from_str(&content?).ok()
+    take_record(dir, CRASH_FILE)
 }
 
 /// The file as it may be sent: relative to the crate for our own code, the

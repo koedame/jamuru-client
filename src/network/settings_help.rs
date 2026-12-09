@@ -225,7 +225,7 @@ impl Giving {
         }
     }
 
-    fn session(&self) -> Option<&str> {
+    fn help_session(&self) -> Option<&str> {
         match self {
             Giving::Asking { .. } => None,
             Giving::Active { session, .. } => Some(session),
@@ -254,7 +254,7 @@ impl Receiving {
         }
     }
 
-    fn session(&self) -> Option<&str> {
+    fn help_session(&self) -> Option<&str> {
         match self {
             Receiving::Asked { .. } => None,
             Receiving::Active { session, .. } => Some(session),
@@ -400,7 +400,11 @@ impl Help {
         let (peer, session, announce) = match role {
             Role::Helper => {
                 let giving = self.giving.take().ok_or(HelpError::NotActive)?;
-                (giving.peer(), giving.session().map(String::from), false)
+                (
+                    giving.peer(),
+                    giving.help_session().map(String::from),
+                    false,
+                )
             }
             Role::Helped => {
                 // Withdrawing an ask nobody has taken up yet
@@ -418,7 +422,7 @@ impl Help {
                 let active = matches!(receiving, Receiving::Active { .. });
                 (
                     receiving.peer(),
-                    receiving.session().map(String::from),
+                    receiving.help_session().map(String::from),
                     active,
                 )
             }
@@ -540,7 +544,7 @@ impl Help {
                 role: Role::Helper,
                 session,
             } => {
-                let held = self.receiving.as_ref().and_then(Receiving::session);
+                let held = self.receiving.as_ref().and_then(Receiving::help_session);
                 if !names_the_help(session.as_deref(), held) {
                     return Vec::new();
                 }
@@ -559,7 +563,7 @@ impl Help {
                         reason: EndReason::PeerStopped,
                     })];
                 }
-                let held = self.giving.as_ref().and_then(Giving::session);
+                let held = self.giving.as_ref().and_then(Giving::help_session);
                 if !names_the_help(session.as_deref(), held) {
                     return Vec::new();
                 }

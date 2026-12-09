@@ -6,14 +6,16 @@ name: Dependabot license notices
 # every dependency PR of it started red. This regenerates both files on the PR
 # branch and pushes them as one extra commit.
 #
-# `pull_request_target` is used because a Dependabot run of `pull_request` gets
-# a read-only token. That event runs the workflow of the base branch with a
-# write token, so the PR branch is checked out only to be read, under three
-# guards: only Dependabot's own same-repository PRs, only when the PR touches
-# nothing but manifests, lock files, workflows and the two notices (a person may
-# have pushed a fix to the PR, and the notices are what this job regenerates),
-# and the generation step has no token in its environment (`npm ci` runs without
-# install scripts, `cargo fetch` and `cargo about` do not run build scripts).
+# This runs on `pull_request`, not `pull_request_target`: GitHub blocks
+# `pull_request_target` by default in public repositories (the run ends as
+# `startup_failure` without any job) unless an Actions policy allows it. The job
+# asks for a write token with its own `permissions`, and the checkout is
+# limited by three guards: only Dependabot's own same-repository PRs, only when
+# the PR touches nothing but manifests, lock files, workflows and the two
+# notices (a person may have pushed a fix to the PR, and the notices are what
+# this job regenerates), and the generation step has no token in its
+# environment (`npm ci` runs without install scripts, `cargo fetch` and
+# `cargo about` do not run build scripts).
 #
 # The runs the push starts wait for approval (the pusher is the workflow's own
 # bot, not a collaborator), so they are approved here to get the PR's checks.
@@ -21,7 +23,7 @@ name: Dependabot license notices
 # falls behind, comment `@dependabot recreate`, which runs this again.
 
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - develop
     paths:

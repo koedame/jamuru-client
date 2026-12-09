@@ -58,28 +58,12 @@ use streaming::StreamingState;
 use tauri::Manager;
 use usage::UsageState;
 
-/// Config used to seed startup state.
-///
-/// A missing file is the normal first-run case and yields defaults quietly; a
-/// file that exists but cannot be read or parsed is logged, because silently
-/// falling back would present the user's saved settings as if they had never
-/// been set.
-fn load_startup_config() -> config::AppConfig {
-    match config::load_config() {
-        Ok(config) => config,
-        Err(e) if e.contains("does not exist") => {
-            // First launch. Defaults are correct and there is nothing to say.
-            tracing::debug!("No config file yet; starting with defaults");
-            config::AppConfig::default()
-        }
-        Err(e) => {
-            // A file that exists but cannot be read or parsed is different:
-            // falling back silently would present the user's saved settings as
-            // if they had never been set.
-            tracing::warn!("Ignoring unreadable config, starting with defaults: {}", e);
-            config::AppConfig::default()
-        }
-    }
+/// Config used to seed startup state: the saved settings, or the defaults on a
+/// first launch. A file that cannot be used is moved aside and logged
+/// (`config::startup_config`), never silently replaced by the defaults; one
+/// that cannot even be moved aside is left alone and nothing is saved.
+fn load_startup_config() -> config::StartupConfig {
+    config::startup_config()
 }
 
 /// `config` as the usage reporter should read it: reporting is on only for a
@@ -226,7 +210,8 @@ pub fn run() {
     // it logs while loading (an unreadable config, a discarded device
     // identity) would go nowhere.
     app.manage(SignalingState::new());
-    let startup_config = load_startup_config();
+    let startup = load_startup_config();
+    let startup_config = startup.config.clone();
     app.state::<SignalingState>()
         .init_buffer_policy(startup_config.buffer_asks);
     // Until the user agrees to the terms of use, nothing below that talks to
@@ -235,7 +220,7 @@ pub fn run() {
     app.manage(StreamingState::new());
     signaling::tick_while_unconnected(app.handle().clone());
     app.manage(SettingsState::new());
-    let config_state = ConfigState::new();
+    let config_state = ConfigState::new(startup);
     // Loads (or generates on first launch) this installation's device
     // identity once at startup; it replaces account sign-in.
     app.manage(DeviceIdentityState::load());

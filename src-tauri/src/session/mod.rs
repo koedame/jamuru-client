@@ -15,7 +15,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, Session, Timing};
+use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::room_session::Snapshot;
 use jamjam::network::roster::LinkHealth;
 use jamjam::network::settings_help::HelpEvent;
@@ -53,11 +53,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const ROOM_NAME: &str = "My Room";
 
 /// The session, managed by Tauri.
-pub struct SessionState(Arc<Session>);
+pub struct SessionState(Arc<RoomSession>);
 
 impl SessionState {
     pub fn new() -> Self {
-        Self(Arc::new(Session::new(Timing {
+        Self(Arc::new(RoomSession::new(Timing {
             reconnect_base_delay: RECONNECT_BASE_DELAY,
             clock_recheck_interval: CLOCK_RECHECK_INTERVAL,
             poll_interval: POLL_INTERVAL,
@@ -116,8 +116,12 @@ pub fn session_get(state: tauri::State<'_, SessionState>) -> Snapshot {
 /// connection is made or has failed.
 #[tauri::command]
 pub async fn session_connect(app: AppHandle) -> Result<Snapshot, String> {
-    crate::terms::require_accepted(&app)?;
-    driver(&app).connect_afresh().await
+    connect_on_request(&app).await
+}
+
+async fn connect_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
+    crate::terms::require_accepted(app)?;
+    driver(app).connect_afresh().await
 }
 
 /// Creates a room and enters it.
@@ -151,12 +155,18 @@ pub async fn session_join(
 
 /// Leaves the room and goes back to the room list. With no connection to the
 /// server (it was lost and is being reconnected), ends that and connects from
-/// scratch instead.
+/// scratch instead, which is why it too refuses until the user has agreed to
+/// the terms.
 #[tauri::command]
 pub async fn session_leave(app: AppHandle) -> Result<Snapshot, String> {
+    leave_on_request(&app).await
+}
+
+async fn leave_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
+    crate::terms::require_accepted(app)?;
     app.state::<streaming::StreamingState>()
         .forget_mute_at_start();
-    driver(&app).leave().await
+    driver(app).leave().await
 }
 
 /// Tries again to get the signaling connection back and rejoin the room, after
@@ -372,7 +382,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
         conn: u32,
         peer: Uuid,
         candidates: Vec<std::net::SocketAddr>,
-        link_key: Option<String>,
+        link_key: String,
         mut advertised_just_now: bool,
     ) -> Result<(), String> {
         let app = &self.app;
@@ -506,8 +516,9 @@ mod tests {
 
     fn peer_json(id: u128, name: &str) -> String {
         format!(
-            r#"{{"id":"{}","name":"{name}","candidates":[],"public_addr":null,"local_addr":null,"joined_at":0,"features":["peer_message"]}}"#,
-            Uuid::from_u128(id)
+            r#"{{"id":"{}","name":"{name}","candidates":[],"joined_at":0,"features":["peer_message"],"link_key":"{}"}}"#,
+            Uuid::from_u128(id),
+            jamjam::network::LinkIdentity::generate().public_key()
         )
     }
 
@@ -839,6 +850,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_to_connect_refuses_and_stays_off_the_network(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_for_terms(&server, &dir, false);
+
+        let result = connect_on_request(app.handle()).await;
+
+        assert!(result.is_err());
+        assert_eq!(server.connections(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_to_leave_with_no_connection_refuses_and_stays_off_the_network(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_for_terms(&server, &dir, false);
+
+        let result = leave_on_request(app.handle()).await;
+
+        assert!(result.is_err());
+        assert_eq!(server.connections(), 0);
+    }
+
+    #[tokio::test]
     async fn the_server_cannot_be_reached_ends_in_an_error_that_says_so_and_holds_no_connection() {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
@@ -1140,11 +1177,9 @@ mod tests {
             candidates: vec![jamjam::network::AddressCandidate::host(
                 addr.parse().unwrap(),
             )],
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: vec![],
-            link_key: None,
+            link_key: jamjam::network::LinkIdentity::generate().public_key(),
         };
         format!(
             r#"{{"type":"PeerUpdated","data":{{"peer":{}}}}}"#,

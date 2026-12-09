@@ -16,7 +16,7 @@ use super::{DiagnosticGrade, DiagnosticProblem, ProblemCode, ProblemSeverity};
 use crate::audio::mic_access::{MicAccess, MicSystem, SystemMic};
 use crate::audio::{
     bounded, list_input_devices, list_output_devices, resolve_input_device, resolve_output_device,
-    stable_device_id, AudioDevice, AudioError, DeviceId, LIST_TIMEOUT,
+    stable_device_id, AudioDevice, AudioDeviceId, AudioError, LIST_TIMEOUT,
 };
 
 /// Diagnostics for a single audio device
@@ -190,9 +190,9 @@ type DeviceRead = (Result<Vec<AudioDevice>, AudioError>, Option<String>);
 
 /// Asks the audio driver for one side's devices, given the configured id
 /// (`None`: the OS default). Every call in it can hang with the driver.
-type ReadDevices = Arc<dyn Fn(Direction, Option<DeviceId>) -> DeviceRead + Send + Sync>;
+type ReadDevices = Arc<dyn Fn(Direction, Option<AudioDeviceId>) -> DeviceRead + Send + Sync>;
 
-fn read_devices_from_driver(direction: Direction, configured: Option<DeviceId>) -> DeviceRead {
+fn read_devices_from_driver(direction: Direction, configured: Option<AudioDeviceId>) -> DeviceRead {
     match direction {
         Direction::Input => (
             list_input_devices(),
@@ -215,7 +215,7 @@ fn read_devices_from_driver(direction: Direction, configured: Option<DeviceId>) 
 async fn read_devices_within(
     read: ReadDevices,
     direction: Direction,
-    configured: Option<DeviceId>,
+    configured: Option<AudioDeviceId>,
     timeout: Duration,
 ) -> Result<DeviceRead, AudioError> {
     tokio::task::spawn_blocking(move || {
@@ -285,13 +285,13 @@ impl AudioDiagnostics {
             read_devices_within(
                 read.clone(),
                 Direction::Input,
-                configured_input.map(|id| DeviceId(id.to_string())),
+                configured_input.map(|id| AudioDeviceId(id.to_string())),
                 timeout,
             ),
             read_devices_within(
                 read,
                 Direction::Output,
-                configured_output.map(|id| DeviceId(id.to_string())),
+                configured_output.map(|id| AudioDeviceId(id.to_string())),
                 timeout,
             ),
         );
@@ -623,7 +623,7 @@ mod tests {
                 let _ = released.lock().unwrap().recv();
             }
             let device = AudioDevice {
-                id: DeviceId(format!("{:?}", direction)),
+                id: AudioDeviceId(format!("{:?}", direction)),
                 name: format!("{:?} device", direction),
                 supported_sample_rates: vec![48000],
                 supported_channels: vec![2],

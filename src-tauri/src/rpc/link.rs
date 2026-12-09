@@ -36,7 +36,7 @@ const MAX_IN_FLIGHT: usize = 32;
 
 /// Who this end of the relay is.
 #[derive(Clone)]
-pub struct Session {
+pub struct RelaySession {
     pub portal: Portal,
     /// `beta`, `e2e` or `release`: what the build says about itself.
     pub build: &'static str,
@@ -48,7 +48,7 @@ pub struct Session {
 
 /// The first frame: the protocol, the build, and the methods this portal may
 /// call, so the other end need not guess.
-pub fn hello(session: &Session) -> String {
+pub fn hello(session: &RelaySession) -> String {
     let methods: Vec<&str> = all_methods()
         .filter(|m| m.access.allows(session.portal))
         .map(|m| m.name)
@@ -114,7 +114,7 @@ pub enum Ended {
 /// the relay's frames go to [`run`] and its answers and events go back.
 pub async fn serve_relay<R: Runtime>(
     app: AppHandle<R>,
-    session: Session,
+    session: RelaySession,
     mut reader: RemoteReader,
     mut writer: RemoteWriter,
 ) -> Ended {
@@ -158,7 +158,7 @@ pub async fn serve_relay<R: Runtime>(
 /// hung up) or `outgoing` closing (this end gave up) both end it.
 pub async fn run<R: Runtime>(
     app: AppHandle<R>,
-    session: Session,
+    session: RelaySession,
     mut incoming: mpsc::Receiver<String>,
     outgoing: mpsc::Sender<String>,
 ) {
@@ -215,7 +215,7 @@ async fn next_event(
 /// send and should stop.
 async fn handle_frame<R: Runtime>(
     app: &AppHandle<R>,
-    session: &Session,
+    session: &RelaySession,
     in_flight: &Arc<Semaphore>,
     outgoing: &mpsc::Sender<String>,
     text: &str,
@@ -271,8 +271,8 @@ mod tests {
     use super::*;
     use crate::rpc::Code;
 
-    fn session(portal: Portal) -> Session {
-        Session {
+    fn relay_session(portal: Portal) -> RelaySession {
+        RelaySession {
             portal,
             build: "e2e",
             app_version: "0.0.0".to_string(),
@@ -296,7 +296,12 @@ mod tests {
         std::mem::forget(app);
         let (to_app, incoming) = mpsc::channel(8);
         let (outgoing, from_app) = mpsc::channel(8);
-        tauri::async_runtime::spawn(run(handle.clone(), session(portal), incoming, outgoing));
+        tauri::async_runtime::spawn(run(
+            handle.clone(),
+            relay_session(portal),
+            incoming,
+            outgoing,
+        ));
         (to_app, from_app, handle)
     }
 
@@ -334,7 +339,7 @@ mod tests {
 
         let ended = tokio::time::timeout(
             Duration::from_secs(5),
-            serve_relay(handle, session(Portal::Debug), reader, writer),
+            serve_relay(handle, relay_session(Portal::Debug), reader, writer),
         )
         .await
         .expect("serving should have ended");
@@ -415,7 +420,7 @@ mod tests {
         let (outgoing, mut from_app) = mpsc::channel(8);
         tauri::async_runtime::spawn(run(
             handle.clone(),
-            session(Portal::Help),
+            relay_session(Portal::Help),
             incoming,
             outgoing,
         ));

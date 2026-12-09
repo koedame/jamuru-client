@@ -8,7 +8,7 @@ use super::error::AudioError;
 /// Unique identifier for an audio device
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct DeviceId(pub String);
+pub struct AudioDeviceId(pub String);
 
 /// Identifier that survives restarts and reconnections: cpal's `DeviceId`
 /// in its persistable form (for example `alsa:hw:0,0`).
@@ -29,7 +29,7 @@ pub(crate) fn display_name(device: &cpal::Device) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioDevice {
     /// Device identifier
-    pub id: DeviceId,
+    pub id: AudioDeviceId,
     /// Display name
     pub name: String,
     /// Supported sample rates (Hz)
@@ -69,7 +69,7 @@ pub fn list_input_devices() -> Result<Vec<AudioDevice>, AudioError> {
             let (sample_rates, channels) =
                 capabilities(device.supported_input_configs().into_iter().flatten());
             Some(AudioDevice {
-                id: DeviceId(id),
+                id: AudioDeviceId(id),
                 is_bluetooth: is_bluetooth(&device, &name),
                 name,
                 supported_sample_rates: sample_rates,
@@ -108,7 +108,7 @@ pub fn list_output_devices() -> Result<Vec<AudioDevice>, AudioError> {
             let (sample_rates, channels) =
                 capabilities(device.supported_output_configs().into_iter().flatten());
             Some(AudioDevice {
-                id: DeviceId(id),
+                id: AudioDeviceId(id),
                 is_bluetooth: is_bluetooth(&device, &name),
                 name,
                 supported_sample_rates: sample_rates,
@@ -127,7 +127,7 @@ pub fn list_output_devices() -> Result<Vec<AudioDevice>, AudioError> {
 /// `device_id`, or the OS default when `device_id` is `None`. The
 /// diagnostics tab resolves through this same function so it can't report on
 /// a device other than the one streaming would open.
-pub fn resolve_input_device(device_id: Option<&DeviceId>) -> Result<cpal::Device, AudioError> {
+pub fn resolve_input_device(device_id: Option<&AudioDeviceId>) -> Result<cpal::Device, AudioError> {
     let host = cpal::default_host();
     match device_id {
         Some(id) => host
@@ -143,7 +143,9 @@ pub fn resolve_input_device(device_id: Option<&DeviceId>) -> Result<cpal::Device
 
 /// Finds the output device streaming actually uses. Same reasoning as
 /// `resolve_input_device`.
-pub fn resolve_output_device(device_id: Option<&DeviceId>) -> Result<cpal::Device, AudioError> {
+pub fn resolve_output_device(
+    device_id: Option<&AudioDeviceId>,
+) -> Result<cpal::Device, AudioError> {
     let host = cpal::default_host();
     match device_id {
         Some(id) => host
@@ -163,12 +165,12 @@ pub fn resolve_output_device(device_id: Option<&DeviceId>) -> Result<cpal::Devic
 pub(crate) const ASIO_ID_PREFIX: &str = "asio:";
 
 /// Whether `id` names an ASIO driver rather than a `cpal` device.
-pub fn is_asio_id(id: &DeviceId) -> bool {
+pub fn is_asio_id(id: &AudioDeviceId) -> bool {
     id.0.starts_with(ASIO_ID_PREFIX)
 }
 
-/// The driver name inside an ASIO [`DeviceId`], or `None` if `id` is not one.
-pub fn driver_name_of(id: &DeviceId) -> Option<&str> {
+/// The driver name inside an ASIO [`AudioDeviceId`], or `None` if `id` is not one.
+pub fn driver_name_of(id: &AudioDeviceId) -> Option<&str> {
     id.0.strip_prefix(ASIO_ID_PREFIX)
 }
 
@@ -177,7 +179,10 @@ pub fn driver_name_of(id: &DeviceId) -> Option<&str> {
 /// agree on the driver both mean that driver, opened once, rather than two independent streams
 /// (see `audio::asio`). `None` when either is unset, they differ, or neither names an ASIO
 /// driver at all.
-pub fn shared_asio_driver(input: Option<&DeviceId>, output: Option<&DeviceId>) -> Option<String> {
+pub fn shared_asio_driver(
+    input: Option<&AudioDeviceId>,
+    output: Option<&AudioDeviceId>,
+) -> Option<String> {
     let (input, output) = (input?, output?);
     if input != output {
         return None;
@@ -494,18 +499,18 @@ mod tests {
 
     #[test]
     fn a_device_id_with_the_asio_prefix_is_recognized_as_one_and_the_driver_name_is_read_out() {
-        let asio = DeviceId(format!("{ASIO_ID_PREFIX}Focusrite USB ASIO"));
+        let asio = AudioDeviceId(format!("{ASIO_ID_PREFIX}Focusrite USB ASIO"));
 
         assert!(is_asio_id(&asio));
         assert_eq!(driver_name_of(&asio), Some("Focusrite USB ASIO"));
-        let wasapi = DeviceId("wasapi:{gu-id}".to_string());
+        let wasapi = AudioDeviceId("wasapi:{gu-id}".to_string());
         assert!(!is_asio_id(&wasapi));
         assert_eq!(driver_name_of(&wasapi), None);
     }
 
     #[test]
     fn the_same_asio_driver_on_both_sides_is_the_shared_driver() {
-        let asio = DeviceId("asio:Focusrite USB ASIO".to_string());
+        let asio = AudioDeviceId("asio:Focusrite USB ASIO".to_string());
         assert_eq!(
             shared_asio_driver(Some(&asio), Some(&asio)),
             Some("Focusrite USB ASIO".to_string())
@@ -514,22 +519,22 @@ mod tests {
 
     #[test]
     fn two_different_asio_drivers_are_not_a_shared_driver() {
-        let a = DeviceId("asio:Focusrite USB ASIO".to_string());
-        let b = DeviceId("asio:RME Fireface".to_string());
+        let a = AudioDeviceId("asio:Focusrite USB ASIO".to_string());
+        let b = AudioDeviceId("asio:RME Fireface".to_string());
         assert_eq!(shared_asio_driver(Some(&a), Some(&b)), None);
     }
 
     #[test]
     fn a_non_asio_device_on_either_side_is_not_a_shared_driver() {
-        let asio = DeviceId("asio:Focusrite USB ASIO".to_string());
-        let wasapi = DeviceId("wasapi:{some-guid}".to_string());
+        let asio = AudioDeviceId("asio:Focusrite USB ASIO".to_string());
+        let wasapi = AudioDeviceId("wasapi:{some-guid}".to_string());
         assert_eq!(shared_asio_driver(Some(&asio), Some(&wasapi)), None);
         assert_eq!(shared_asio_driver(Some(&wasapi), Some(&wasapi)), None);
     }
 
     #[test]
     fn with_no_device_on_either_side_there_is_no_shared_driver() {
-        let asio = DeviceId("asio:Focusrite USB ASIO".to_string());
+        let asio = AudioDeviceId("asio:Focusrite USB ASIO".to_string());
         assert_eq!(shared_asio_driver(None, Some(&asio)), None);
         assert_eq!(shared_asio_driver(Some(&asio), None), None);
         assert_eq!(shared_asio_driver(None, None), None);
@@ -537,7 +542,7 @@ mod tests {
 
     fn device(id: &str, name: &str, is_default: bool) -> AudioDevice {
         AudioDevice {
-            id: DeviceId(id.to_string()),
+            id: AudioDeviceId(id.to_string()),
             name: name.to_string(),
             supported_sample_rates: vec![48000],
             supported_channels: vec![2],
@@ -795,13 +800,13 @@ mod tests {
     /// device would look like it's still in use.
     #[test]
     fn test_resolve_input_device_errors_on_unknown_id_instead_of_falling_back() {
-        let unknown = DeviceId("this-device-id-does-not-exist".to_string());
+        let unknown = AudioDeviceId("this-device-id-does-not-exist".to_string());
         assert!(resolve_input_device(Some(&unknown)).is_err());
     }
 
     #[test]
     fn test_resolve_output_device_errors_on_unknown_id_instead_of_falling_back() {
-        let unknown = DeviceId("this-device-id-does-not-exist".to_string());
+        let unknown = AudioDeviceId("this-device-id-does-not-exist".to_string());
         assert!(resolve_output_device(Some(&unknown)).is_err());
     }
 }

@@ -78,6 +78,8 @@ auto_update = false
    - macOS: `.dmg`
    - Linux: `.AppImage` または `.deb`
 
+ダウンロードしたファイルが壊れていない・このリポジトリの GitHub Actions で作られたものだと確かめたいときは、同じリリースの `SHA256SUMS` を同じフォルダに置いて `sha256sum -c --ignore-missing SHA256SUMS`（Windows の PowerShell は `(Get-FileHash <ファイル>).Hash` を `SHA256SUMS` の行と見比べる）を実行するか、[GitHub CLI](https://cli.github.com/) で `gh attestation verify <ファイル> --repo koedame/jamuru-client` を実行します。`.sig` ファイルはアプリの自動更新が使うもので、手で確かめる必要はありません。
+
 > [!CAUTION]
 > **署名なしアプリの警告について**
 > 現在配布しているビルドはコード署名されていないため、OSのセキュリティ機能により警告が表示されます。
@@ -89,6 +91,16 @@ Windows Defender SmartScreen の警告が表示された場合:
 
 1. 「詳細情報」をクリック
 2. 「実行」ボタンをクリック
+
+#### Windows のコマンドライン
+
+画面のないコマンドラインの `jamuru`（64bit Windows 用）も配っています。画面を開かずに使いたいとき・計測に使いたいときの入れ方です。
+
+1. [GitHub Releases](https://github.com/koedame/jamuru-client/releases) から `jamuru-cli-windows-x64.zip` と `jamuru-cli-windows-x64.zip.sha256` をダウンロード
+2. PowerShell で同じフォルダに移り、checksum を確かめる（`True` と出れば一致）: `(Get-FileHash .\jamuru-cli-windows-x64.zip).Hash -eq (Get-Content .\jamuru-cli-windows-x64.zip.sha256).Split(' ')[0]`
+3. 展開して実行: `Expand-Archive .\jamuru-cli-windows-x64.zip -DestinationPath . ; .\jamuru-cli-windows-x64\jamuru.exe --help`
+
+署名はなく、自動更新もしません。新しい版が出たら、同じ手順で入れ直してください。
 
 #### macOS での起動方法
 
@@ -120,6 +132,8 @@ NanoPi R3S のような 64bit ARM（aarch64 / arm64）の Linux 向けには、x
 - コマンドライン: `jamuru-cli-linux-aarch64.tar.gz` と `jamuru-cli-linux-aarch64.tar.gz.sha256` をダウンロードし、同じフォルダで `sha256sum -c jamuru-cli-linux-aarch64.tar.gz.sha256` を確かめてから、`tar xzf jamuru-cli-linux-aarch64.tar.gz && ./jamuru-cli-linux-aarch64/jamuru --help` で動かします。署名はなく、自動更新もしません。新しい版が出たら、同じ手順で入れ直してください
 
 どちらも glibc 2.35 以降（Ubuntu 22.04・Debian 12 相当以降）が要ります。音は ALSA で扱うので、コマンドラインには `libasound2` が要ります（Debian・Ubuntu 系は `sudo apt install libasound2`）。R3S には HDMI も音声端子もないため、音を出し入れするには USB のオーディオインターフェースを使ってください。
+
+音の処理を優先して走らせるため、アプリは `rtkit` に実時間の優先度を頼みます。デスクトップ向けの Linux には入っています。最小構成の Debian・Armbian では入っていないことがあり、その場合は通常の優先度で動くので、途切れが出るときは `sudo apt install rtkit` で入れてください。`.deb` は `rtkit` を推奨パッケージとして指定しているので、`apt` で入れれば一緒に入ります（`--no-install-recommends` を付けたときは除く）。
 
 #### 32bit ARM の Linux
 

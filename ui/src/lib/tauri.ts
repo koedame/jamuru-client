@@ -359,6 +359,8 @@ export interface RecordingEnded {
   seconds: number;
   /** Stereo frames missing from the file because the disk writer fell behind */
   dropped_frames: number;
+  /** The same for the microphone's own file; 0 when it was not recorded */
+  self_dropped_frames: number;
   ended_by: RecordingEndedBy;
   /** What went wrong, for "write_failed" */
   error: string | null;
@@ -369,6 +371,7 @@ export interface RecordingStatus {
   recording: boolean;
   seconds: number;
   dropped_frames: number;
+  self_dropped_frames: number;
   file_name: string | null;
   /** The latest recording that ended, until the next one starts */
   last: RecordingEnded | null;
@@ -729,12 +732,6 @@ export type BandwidthStatus = 'sufficient' | 'marginal' | 'insufficient' | 'no_s
  * negotiating: the keys are being agreed, which takes a moment after connecting
  */
 export type AudioEncryption = 'encrypted' | 'negotiating';
-
-/**
- * The `connection_error` of a link that was never made because the peer's app is older than
- * the signed key exchange: it gave the server no key to check it by. Trying again cannot help.
- */
-export const PEER_APP_TOO_OLD = 'peer_app_too_old';
 
 /**
  * Network statistics
