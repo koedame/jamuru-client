@@ -97,8 +97,12 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
-      # The release build's caches, which the weekly rehearsal of the release
-      # saves; the drill's builds differ from it only in the app itself.
+      # The drill keeps its own build caches, apart from the release build's:
+      # the release job that holds the signing key restores none, and what the
+      # drill builds (a release profile of the app, twice) is its own.
+      # Only a run on develop saves them (the weekly rehearsal of the release,
+      # or one started by hand); runs for pull requests and tags only read, so
+      # they do not fill the repository's cache space.
       - name: Restore cargo registry
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -116,13 +120,14 @@ jobs:
             cargo-git-
 
       - name: Restore cargo target
+        id: cargo-target
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             src-tauri/target
             !src-tauri/target/**/bundle
-          key: cargo-target-release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: cargo-target-release-${{ matrix.target }}-
+          key: cargo-target-drill-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: cargo-target-drill-${{ matrix.target }}-
 
       # arm64 Linux has no prebuilt Tauri CLI: the script compiles it.
       - name: Install Tauri CLI
@@ -132,6 +137,18 @@ jobs:
       - name: Build the drill's two versions
         shell: bash
         run: scripts/retry-transient.sh ${{ matrix.python }} scripts/update-drill.py build --out "${RUNNER_TEMP}/drill" --target ${{ matrix.target }} --a-source ${{ matrix.a_source }}
+
+      # Saved right after the build, before the drill itself runs: a drill
+      # that fails still leaves the dependencies built. One of the two jobs
+      # of a system saves (both would write the same key).
+      - name: Save cargo target
+        if: github.ref == 'refs/heads/develop' && matrix.a_source == 'current' && steps.cargo-target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src-tauri/target
+            !src-tauri/target/**/bundle
+          key: cargo-target-drill-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Check the drill's builds can be broken on purpose
         shell: bash
