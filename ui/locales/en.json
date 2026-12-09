@@ -112,8 +112,6 @@
       "title": "Test Room",
       "description": "Connect to a room for testing"
     },
-    "peerAppTooOld": "Cannot connect to this peer: their app is an older version",
-    "peerAppTooOldWith": "Cannot connect to {{names}}: their app is an older version",
     "bandwidth": {
       "insufficient": "Bandwidth is insufficient (up to about {{required}} Mbps needed)",
       "marginal": "Bandwidth headroom is running low",
@@ -216,7 +214,8 @@
     "referenceNobody": "No one (nothing is held back)",
     "extra": "Hold back by",
     "ownDelay": "Your own voice is held back by {{value}}",
-    "note": "What you hear does not change. Only the file and the stream get the voices lined up, so a beat played together falls in the same place."
+    "note": "What you hear does not change. Only the file and the stream get the voices lined up, so a beat played together falls in the same place.",
+    "sharing": "Even when this is off, every 5 seconds the room is told how many milliseconds each participant's sound takes to reach you (per participant ID), because others who turn this on use those figures. No audio or names are included."
   },
   "dropout": {
     "heading": "No audio arriving",

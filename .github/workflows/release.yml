@@ -4,7 +4,8 @@ on:
   push:
     tags:
       - 'v*'
-  # A rehearsal on develop, to keep the build cache the beta builds restore.
+  # A weekly rehearsal on develop: the whole build and its checks, published
+  # nowhere.
   schedule:
     - cron: '17 18 * * 0'
   workflow_dispatch:
@@ -154,53 +155,9 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
-      # A tag run cannot read what another tag run saved, so a tag run that
-      # saved these would add one more copy per tag and push the build cache
-      # out of the 10 GiB the repository gets. Only the develop rehearsal saves.
-      - name: Restore cargo registry
-        id: cache-registry
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-
-
-      - name: Restore cargo git
-        id: cache-git
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/git
-          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-git-
-
-      # The app is its own workspace (src-tauri), so its build is under
-      # src-tauri/target, one directory per target. A tag run cannot read what
-      # another tag run saved (a cache is visible to its own ref and the
-      # default branch only), so the weekly rehearsal on develop is what fills
-      # this; a tag run only restores it and saves nothing.
-      - name: Restore cargo target
-        id: cache-target
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            src-tauri/target
-            !src-tauri/target/**/bundle
-          key: cargo-target-release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
-          # A tag run starts from the nearest build, however old: it saves
-          # nothing, so it cannot pile onto it. The rehearsal starts from the
-          # exact key or from nothing, so what it saves is one clean build and
-          # not every crate version the lock file has ever had.
-          restore-keys: ${{ github.ref_type == 'tag' && format('cargo-target-release-{0}-', matrix.target) || '' }}
-
-      # The cache is saved without the bundle directories, but a Windows restore
-      # brought back the installers of the build that saved it (`jamuru_0.1.0_*`),
-      # and the release then found two installers where it expects one. Whatever
-      # is in the bundle directory now is not this build's.
-      - name: Drop the installers a cache brought back
-        shell: bash
-        run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
+      # The job that holds the signing keys builds from a clean state and
+      # restores no cache: what it signs is built only from the commit and
+      # the locked dependencies fetched in this job.
 
       # The Tauri project publishes no prebuilt CLI for arm64 Linux, so there
       # scripts/install-tauri-cli.sh compiles it from crates.io (`--locked`),
@@ -287,29 +244,6 @@ jobs:
           codesign -d -r- "${app}" 2>&1 | tee "${RUNNER_TEMP}/dr.txt"
           grep -q 'identifier "me.koeda.jamuru" and certificate root = H"179967f919afae354831b372f82d71209c5a1904"' "${RUNNER_TEMP}/dr.txt"
           codesign --verify --deep --strict "${app}"
-
-      - name: Save cargo registry
-        if: github.ref_type != 'tag' && steps.cache-registry.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Save cargo git
-        if: github.ref_type != 'tag' && steps.cache-git.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/git
-          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Save cargo target
-        if: github.ref_type != 'tag' && steps.cache-target.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            src-tauri/target
-            !src-tauri/target/**/bundle
-          key: cargo-target-release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
 
       # The notices bundled into the installers are generated from the lock
       # files (scripts/third-party-licenses.py). Stops the release when a
@@ -503,6 +437,12 @@ jobs:
     # A run started by hand is a rehearsal: it stops after the artifacts are
     # uploaded. A `v*` tag publishes a release.
     if: needs.prepare.outputs.tag != ''
+    # `id-token` and `attestations` let the provenance step below sign the
+    # build record with this workflow's identity.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -563,6 +503,56 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: scripts/make-update-manifest.sh "${TAG}" artifacts > latest.json
 
+      # One SHA-256 list for every installer and CLI archive, so a download
+      # can be checked by hand: `sha256sum -c --ignore-missing SHA256SUMS`.
+      # The `.sig` files are for the in-app updater and stay out of it.
+      - name: Write SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob globstar
+          files=(
+            artifacts/jamuru-linux-*/**/*.AppImage
+            artifacts/jamuru-linux-*/**/*.deb
+            artifacts/jamuru-macos-*/**/*.dmg
+            artifacts/jamuru-macos-*/**/*.app.tar.gz
+            artifacts/jamuru-windows-x64/**/*.msi
+            artifacts/jamuru-windows-x64/**/*.exe
+            artifacts/jamuru-cli-*/**/*.tar.gz
+            artifacts/jamuru-cli-*/**/*.zip
+          )
+          if [ ${#files[@]} -lt 13 ]; then
+            echo "ERROR: expected at least 13 files for SHA256SUMS, found ${#files[@]}" >&2
+            exit 1
+          fi
+          dups=$(printf '%s\n' "${files[@]##*/}" | sort | uniq -d)
+          if [ -n "${dups}" ]; then
+            echo "ERROR: two release files share a name:" >&2
+            echo "${dups}" >&2
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "${f##*/}"
+          done | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      # A signed record of which commit and workflow built each file, checked
+      # with `gh attestation verify <file> --repo koedame/jamuru-client`.
+      # This does not touch the update signature (`.sig`).
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            artifacts/jamuru-linux-*/**/*.AppImage
+            artifacts/jamuru-linux-*/**/*.deb
+            artifacts/jamuru-macos-*/**/*.dmg
+            artifacts/jamuru-macos-*/**/*.app.tar.gz
+            artifacts/jamuru-windows-x64/**/*.msi
+            artifacts/jamuru-windows-x64/**/*.exe
+            artifacts/jamuru-cli-*/**/*.tar.gz
+            artifacts/jamuru-cli-*/**/*.zip
+            SHA256SUMS
+
       - name: Create Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
@@ -603,6 +593,7 @@ jobs:
             artifacts/jamuru-cli-linux-aarch64/**/*.tar.gz.sha256
             artifacts/jamuru-cli-windows-x64/**/*.zip
             artifacts/jamuru-cli-windows-x64/**/*.zip.sha256
+            SHA256SUMS
             latest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

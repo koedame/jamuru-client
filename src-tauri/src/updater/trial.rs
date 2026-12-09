@@ -1776,6 +1776,19 @@ mod tests {
     type Slot = Arc<Mutex<Option<Candidate>>>;
 
     fn watching(fixture: &Fixture, id: &str, candidate: Slot, killable: bool) -> Watching {
+        watching_within(fixture, id, candidate, killable, SHORT)
+    }
+
+    /// Like `watching`, with the limits the test needs: a test about something
+    /// that must happen *within* a limit gives it room, so a slow machine does
+    /// not decide the outcome.
+    fn watching_within(
+        fixture: &Fixture,
+        id: &str,
+        candidate: Slot,
+        killable: bool,
+        limits: Limits,
+    ) -> Watching {
         let store = fixture.store.clone();
         let id = id.to_string();
         let launched = Arc::new(AtomicUsize::new(0));
@@ -1785,7 +1798,7 @@ mod tests {
             watch(
                 &store,
                 &id,
-                SHORT,
+                limits,
                 |_| {
                     counted.fetch_add(1, Ordering::SeqCst);
                     Ok(())
@@ -2552,7 +2565,16 @@ mod tests {
     fn when_the_new_version_restarts_itself_before_it_says_it_started_its_trial_goes_on() {
         let fixture = Fixture::file();
         let id = install_and_hand_over(&fixture);
-        let watcher = watching(&fixture, &id, Arc::new(Mutex::new(None)), true);
+        // The copy that restarts itself takes its lock again after a pause. The
+        // pause is short next to `settle` here, by a wide margin, so a loaded
+        // machine (a Windows CI runner) that stalls this thread for a while
+        // does not turn the restart into the new version having ended.
+        let roomy = Limits {
+            settle: Duration::from_secs(5),
+            confirm: Duration::from_secs(5),
+            ..SHORT
+        };
+        let watcher = watching_within(&fixture, &id, Arc::new(Mutex::new(None)), true, roomy);
         let first = candidate(start_as(&fixture, B));
         first.quitting().unwrap();
         drop(first);
@@ -2926,7 +2948,11 @@ mod tests {
                     |_| fs::write(&relaunched, "yes"),
                     kill,
                 );
-                fs::write(store.path("watched"), format!("{:?}", outcome)).unwrap();
+                // Written whole and then renamed into place: the test process polls for the
+                // file's existence, and a plain `write` makes it visible while still empty.
+                let partial = store.path("watched.partial");
+                fs::write(&partial, format!("{:?}", outcome)).unwrap();
+                fs::rename(&partial, store.path("watched")).unwrap();
             }
             behaviour => {
                 let started = candidate(boot_app_within(&store, B, CANDIDATE_WAIT, &no_watcher));

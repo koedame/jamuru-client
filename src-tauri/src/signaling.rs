@@ -491,10 +491,7 @@ async fn enter_room<R: Runtime>(
         })?;
 
     let peer_id = entered.peer_id.to_string();
-    crate::logging::register_room(
-        &entered.room_id,
-        entered.invite_code.as_ref().map(|c| c.as_str()),
-    );
+    crate::logging::register_room(&entered.room_id, entered.invite_code.as_str());
     crate::logging::register_participant_name(&peer_name);
     for peer in &entered.peers {
         crate::logging::register_participant_name(&peer.name);
@@ -570,11 +567,6 @@ pub async fn signaling_publish_local_candidates(
     conn.send(SignalingMessage::UpdatePeerInfo {
         candidates: candidates.clone(),
         public_addr: candidates.first().map(|c| c.address),
-        local_addr: Some(
-            format!("0.0.0.0:{}", local_port)
-                .parse()
-                .map_err(|e| format!("Invalid local port {}: {}", local_port, e))?,
-        ),
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -2341,7 +2333,7 @@ mod tests {
         let newcomer = Uuid::new_v4();
         let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
         let joined = format!(
-            r#"{{"type":"PeerJoined","data":{{"peer":{{"id":"{newcomer}","name":"Bo","candidates":[],"public_addr":null,"local_addr":null,"joined_at":0,"features":["peer_message"]}}}}}}"#
+            r#"{{"type":"PeerJoined","data":{{"peer":{{"id":"{newcomer}","name":"Bo","candidates":[],"joined_at":0,"features":["peer_message"],"link_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="}}}}}}"#
         );
         // Sent after the app has been told it records: the first poll comes before it
         let url = spawn_server_listening(vec![joined], tx).await;
@@ -2762,7 +2754,7 @@ mod tests {
         let newcomer = Uuid::new_v4();
         let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
         let joined = format!(
-            r#"{{"type":"PeerJoined","data":{{"peer":{{"id":"{newcomer}","name":"Bo","candidates":[],"public_addr":null,"local_addr":null,"joined_at":0,"features":["peer_message"]}}}}}}"#
+            r#"{{"type":"PeerJoined","data":{{"peer":{{"id":"{newcomer}","name":"Bo","candidates":[],"joined_at":0,"features":["peer_message"],"link_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="}}}}}}"#
         );
         let url = spawn_server_listening(vec![joined], tx).await;
         let identity = std::sync::Arc::new(jamjam::network::DeviceIdentity::generate());

@@ -12,6 +12,7 @@
 //! - Zero allocation in audio callbacks
 //! - Pre-allocated stereo conversion buffer
 
+mod error;
 mod links;
 mod run;
 mod send;
@@ -31,11 +32,8 @@ use uuid::Uuid;
 use crate::audio::{AudioPreset, BurstProbe, WasapiMode};
 use crate::network::LinkIdentity;
 
+pub use error::SessionError;
 pub use shared::{BandwidthSnapshot, Flights, LinkReport, LinkReports, Shared, MAX_LINKS};
-
-/// The `connection_error` of a link that was not made because the peer gave the server no key to
-/// check its key exchange by: its app is too old. A code for the screen to recognise, not text.
-pub const PEER_APP_TOO_OLD: &str = "peer_app_too_old";
 
 /// A participant to open an audio link to
 #[derive(Debug, Clone)]
@@ -46,8 +44,8 @@ pub struct LinkTarget {
     pub candidates: Vec<SocketAddr>,
     /// Our key in the room and the key the server gave for them: with them
     /// the link is checked to be theirs (`Connection::verify_peer`). A peer
-    /// the server gave no key for is not linked to.
-    pub link: (LinkIdentity, Option<String>),
+    /// whose key is not a key is not linked to.
+    pub link: (LinkIdentity, String),
     /// This app told the room its address just before (it entered the room): they learn of it
     /// only now, so the first probe waits for them longer (`Connection::advertised_just_now`)
     pub advertised_just_now: bool,
@@ -151,7 +149,7 @@ pub struct Running {
     pub commands: std_mpsc::Sender<Command>,
     /// Says whether the session could open what it needs: `Ok` once it has, the reason once it
     /// could not. A session that failed to start has ended.
-    pub started: std_mpsc::Receiver<Result<(), String>>,
+    pub started: std_mpsc::Receiver<Result<(), SessionError>>,
     /// The audio thread. Ends after [`Command::Stop`].
     pub thread: JoinHandle<()>,
 }
@@ -164,10 +162,10 @@ pub struct Running {
 pub fn start(
     params: Params,
     shared: &Shared,
-    on_end: impl FnOnce(&Result<(), String>) + Send + 'static,
+    on_end: impl FnOnce(&Result<(), SessionError>) + Send + 'static,
 ) -> Running {
     let (commands, cmd_rx) = std_mpsc::channel::<Command>();
-    let (ready_tx, started) = std_mpsc::channel::<Result<(), String>>();
+    let (ready_tx, started) = std_mpsc::channel::<Result<(), SessionError>>();
     let shared = shared.clone();
 
     // Mark as active BEFORE spawning the thread to avoid a race condition
