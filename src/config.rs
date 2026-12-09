@@ -227,6 +227,12 @@ pub struct AppConfig {
     /// round trip, and on a quiet line it changed nothing. Takes effect when the next session starts.
     #[serde(default = "default_voice_priority")]
     pub voice_priority: bool,
+    /// Whether, on Windows, the Wi-Fi interfaces are put into media streaming mode for as long as
+    /// a session runs, so that the driver does not stop to scan for other access points in the
+    /// middle of the audio. Off unless turned on: it is being measured. Takes effect when the
+    /// next session starts. Ignored where there is no such mode.
+    #[serde(default)]
+    pub wifi_media_streaming: bool,
     /// Whether the app asks the router to forward the audio port to it, so that a peer behind
     /// a NAT that STUN cannot see through can still reach it (UPnP). On unless turned
     /// off. Takes effect when the room is next entered.
@@ -345,6 +351,7 @@ impl Default for AppConfig {
             peer_name: DEFAULT_PEER_NAME.to_string(),
             ask_name_on_entry: true,
             voice_priority: true,
+            wifi_media_streaming: false,
             open_router_port: true,
             sample_rate: DEFAULT_SAMPLE_RATE,
             input_channel_l: 1,
@@ -877,6 +884,19 @@ mod tests {
     fn when_the_setting_is_off_in_the_file_the_audio_packets_are_not_marked() {
         let config: AppConfig = toml::from_str("voice_priority = false").unwrap();
         assert!(!config.voice_priority);
+    }
+
+    #[test]
+    fn when_the_setting_is_absent_the_wifi_media_streaming_mode_is_not_asked_for() {
+        assert!(!AppConfig::default().wifi_media_streaming);
+        let config: AppConfig = toml::from_str("peer_name = \"Aki\"").unwrap();
+        assert!(!config.wifi_media_streaming);
+    }
+
+    #[test]
+    fn when_the_setting_is_on_in_the_file_the_wifi_media_streaming_mode_is_asked_for() {
+        let config: AppConfig = toml::from_str("wifi_media_streaming = true").unwrap();
+        assert!(config.wifi_media_streaming);
     }
 
     #[test]

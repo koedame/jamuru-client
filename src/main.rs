@@ -287,6 +287,8 @@ struct AudioSettings {
     output_limiter: bool,
     /// Whether the audio packets are marked as voice, as the app saves it
     voice_priority: bool,
+    /// Whether Windows' Wi-Fi media streaming mode is held for the session, as the app saves it
+    wifi_media_streaming: bool,
     /// Whether the router is asked to forward the audio port, as the app saves it
     open_router_port: bool,
     /// How a WASAPI device is opened (Windows), as the app saves it
@@ -354,6 +356,7 @@ impl AudioArgs {
             input_limiter: config.input_limiter,
             output_limiter: config.output_limiter,
             voice_priority: config.voice_priority,
+            wifi_media_streaming: config.wifi_media_streaming,
             open_router_port: config.open_router_port,
             wasapi_mode: config.wasapi_mode,
             input_channels: (config.input_channel_l, config.input_channel_r),
@@ -1659,6 +1662,7 @@ impl AudioSession {
                 input_limiter: settings.input_limiter,
                 output_limiter: settings.output_limiter,
                 voice_priority: settings.voice_priority,
+                wifi_media_streaming: settings.wifi_media_streaming,
                 input_channels: settings.input_channels,
                 output_channels: settings.output_channels,
                 input_signal,
@@ -2138,6 +2142,7 @@ mod tests {
             input_limiter: true,
             output_limiter: true,
             voice_priority: false,
+            wifi_media_streaming: false,
             open_router_port: false,
             wasapi_mode: Default::default(),
             input_channels: (1, Some(2)),
