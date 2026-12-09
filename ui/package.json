@@ -23,7 +23,7 @@
     "react-i18next": "^18.0.3"
   },
   "devDependencies": {
-    "@storybook/addon-docs": "^10.6.9",
+    "@storybook/addon-docs": "^11.0.1",
     "@storybook/react": "^10.6.9",
     "@storybook/react-vite": "^10.6.9",
     "@tauri-apps/api": "^2.12.5",
