@@ -94,7 +94,7 @@ libc = "0.2"
 # a PNG into an `IStream`. The `Win32_System_Com*` features are for that stream,
 # and it has to be the same `windows` version webview2-com is built on (0.62);
 # a second `windows` entry cannot be declared, so they share this one.
-windows = { version = "0.62", features = ["Win32_System_Threading", "Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }
+windows = { version = "0.101", features = ["Win32_System_Threading", "Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }
 webview2-com = { version = "0.39", optional = true }
 
 # `debug.screenshot` on Linux asks WebKitGTK for a snapshot of the window and
