@@ -31,6 +31,13 @@ case "$(uname -s)-$(uname -m)" in
     sha256=d3919ebe0bf7013dd98293862784dd37b8f76db2d650e13a3ec11c5dd799c519 ;;
   Linux-aarch64)
     # The Tauri project publishes no prebuilt CLI for arm64 Linux: compile it.
+    # A workflow may have restored the compiled binary from its cache; the
+    # version is checked, so a stale one is compiled over.
+    installed="${CARGO_HOME:-$HOME/.cargo}/bin/cargo-tauri"
+    if [ -x "$installed" ] && "$installed" tauri --version | grep -qF " ${version}"; then
+      "$installed" tauri --version
+      exit 0
+    fi
     cargo install tauri-cli --version "${version}" --locked
     "${CARGO_HOME:-$HOME/.cargo}/bin/cargo-tauri" tauri --version
     exit 0 ;;

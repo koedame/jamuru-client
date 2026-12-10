@@ -129,10 +129,27 @@ jobs:
           key: cargo-target-drill-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: cargo-target-drill-${{ matrix.target }}-
 
-      # arm64 Linux has no prebuilt Tauri CLI: the script compiles it.
+      # arm64 Linux has no prebuilt Tauri CLI: the script compiles it (4
+      # minutes), so the compiled binary is cached, keyed by the script that
+      # pins its version. Saved only by a run on develop, like the caches above.
+      - name: Restore Tauri CLI (arm64 Linux)
+        id: tauri-cli
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: tauri-cli-${{ matrix.target }}-${{ hashFiles('scripts/install-tauri-cli.sh') }}
+
       - name: Install Tauri CLI
         shell: bash
         run: scripts/install-tauri-cli.sh
+
+      - name: Save Tauri CLI (arm64 Linux)
+        if: github.ref == 'refs/heads/develop' && matrix.target == 'aarch64-unknown-linux-gnu' && matrix.a_source == 'current' && steps.tauri-cli.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: tauri-cli-${{ matrix.target }}-${{ hashFiles('scripts/install-tauri-cli.sh') }}
 
       - name: Build the drill's two versions
         shell: bash
