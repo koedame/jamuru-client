@@ -140,7 +140,8 @@ impl SignalingConnection {
         // still be on its way, and comes ahead of the answer. It is for a room this
         // participant is no longer in, so it is let go rather than taken for the answer
         // (leaving, then listing the rooms, failed with "Unexpected response" when a helper's
-        // message was in flight).
+        // message was in flight). So can the answer to a question about who is still in the
+        // room, asked before leaving.
         loop {
             match self.recv().await? {
                 SignalingMessage::RoomList { rooms } => return Ok(rooms),
@@ -149,7 +150,8 @@ impl SignalingConnection {
                 | SignalingMessage::PeerLeft { .. }
                 | SignalingMessage::PeerUpdated { .. }
                 | SignalingMessage::ChatMessage { .. }
-                | SignalingMessage::PeerMessage { .. } => {
+                | SignalingMessage::PeerMessage { .. }
+                | SignalingMessage::Presence { .. } => {
                     tracing::debug!("Letting go of a room message that came before the room list");
                 }
                 other => return Err(EnterError::Unexpected(Box::new(other))),
