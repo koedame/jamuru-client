@@ -1461,6 +1461,9 @@ def analyze(work, index, room):
             "route_reason": facts.get("route_reason"),
             "first_sent_unix_ms": facts.get("first_sent_unix_ms"),
             "first_heard_unix_ms": facts.get("first_heard_unix_ms"),
+            "started_unix_ms": facts.get("started_unix_ms"),
+            "advertised_before_link": facts.get("advertised_before_link"),
+            "opener_unix_ms": facts.get("opener_unix_ms"),
             "candidates_lan": facts.get("candidates_lan"),
             "candidates_public": facts.get("candidates_public"),
             "sent_to_other": facts.get("sent_to_other"),
@@ -1595,7 +1598,35 @@ def first_packet_lines(results, min_heard):
             f"sent again {link.get('punch_tries')} / {back.get('punch_tries')}, "
             f"connected after {link.get('connected_after_seconds')} / {back.get('connected_after_seconds')} s"
         )
+        out.append(f"    order of events: {link_order(result, link, other, back)}")
     return out
+
+
+def link_order(result, link, other, back):
+    """The events of both ends of a pair put in one order, as milliseconds from the earlier end's check start.
+
+    Each end tells when its check began (it had the peer's addresses), when the keep-alive that opens its NAT
+    went out, when its first probe went and when it first heard the peer; "told first" marks an end that told
+    the room its address just before its link started. A time that was not measured is left out, and an end
+    whose app does not tell any of them is said to.
+    """
+    events = []
+    for who, mine in ((name_of(result["id"]), link), (name_of(other["id"]), back)):
+        for label, key in (
+            ("check began", "started_unix_ms"),
+            ("NAT opened", "opener_unix_ms"),
+            ("first probe", "first_sent_unix_ms"),
+            ("first heard", "first_heard_unix_ms"),
+        ):
+            if mine.get(key) is not None:
+                events.append((mine[key], f"{who} {label}"))
+        if mine.get("advertised_before_link"):
+            events.append((mine.get("started_unix_ms") or 0, f"{who} told first"))
+    if not any(label.endswith("check began") for _, label in events):
+        return "not told by this app version"
+    events.sort(key=lambda event: event[0])
+    zero = min(at for at, label in events if label.endswith("check began"))
+    return ", ".join(f"{label} {at - zero:+d}" for at, label in events if at)
 
 
 def machines_never_given(jobs_file, layout):

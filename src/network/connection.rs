@@ -1432,6 +1432,7 @@ impl Connection {
     /// ([`OPENING_LEAD_AFTER_ADVERTISING`]).
     pub fn advertised_just_now(&mut self) {
         self.opening_lead = OPENING_LEAD_AFTER_ADVERTISING;
+        self.link_facts.advertised_before_link();
     }
 
     /// Sends the keep-alives that open our NAT to `candidates`, [`OPENING_PACKETS`] of them
@@ -1473,10 +1474,15 @@ impl Connection {
             .transport
             .send_with_hop_limit(&packet, candidates, OPENING_HOPS)
         {
-            Ok(sent) => debug!(
-                "Sent a keep-alive with hop limit {OPENING_HOPS} to {sent} of {} candidates",
-                candidates.len()
-            ),
+            Ok(sent) => {
+                if sent > 0 {
+                    self.link_facts.opener_sent();
+                }
+                debug!(
+                    "Sent a keep-alive with hop limit {OPENING_HOPS} to {sent} of {} candidates",
+                    candidates.len()
+                );
+            }
             Err(e) => warn!("Could not send the keep-alives that open our NAT: {e}"),
         }
     }
@@ -1563,6 +1569,8 @@ impl Connection {
             }
             None => candidates,
         };
+
+        self.link_facts.check_started();
 
         // If only one candidate, use simple connect
         if candidates.len() == 1 {
@@ -3414,6 +3422,34 @@ mod tests {
         assert_eq!(snapshot.route_confirmed, Some(true));
         assert!(snapshot.connect_ms.is_some());
         assert_eq!(snapshot.first_audio_ms, None);
+    }
+
+    #[tokio::test]
+    async fn when_the_link_goes_up_the_facts_say_in_what_order_the_check_began_the_nat_was_opened_and_the_probe_went(
+    ) {
+        let mut conn1 = conn().await;
+        let mut conn2 = conn().await;
+        trust_each_other(&mut conn1, &mut conn2);
+        conn1.advertised_just_now();
+        conn2.connect(conn1.local_addr()).await.unwrap();
+        let (_silent, nowhere) = silent();
+
+        conn1
+            .connect_with_candidates(&[nowhere, conn2.local_addr()])
+            .await
+            .unwrap();
+
+        let snapshot = conn1.link_facts().snapshot();
+        assert!(snapshot.advertised_before_link);
+        let started = snapshot.started_unix_ms.expect("the check began");
+        let opener = snapshot.opener_unix_ms.expect("the NAT was opened");
+        let probe = snapshot.first_sent_unix_ms.expect("a probe went");
+        assert!(
+            started <= opener && opener <= probe,
+            "check began {started}, NAT opened {opener}, first probe {probe}"
+        );
+        // The peer that never told the room its address first is not marked as having done so.
+        assert!(!conn2.link_facts().snapshot().advertised_before_link);
     }
 
     /// A peer that already sends audio while we probe is one that does not encrypt: a peer
