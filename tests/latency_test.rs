@@ -6,7 +6,7 @@ mod common;
 use jamjam::audio::{
     AudioPreset, PcmPlc, PlayoutBuffer, PlayoutConfig, PlayoutResult, BUDGET_SAMPLE_RATE,
 };
-use jamjam::network::{FecDecoder, FecEncoder, FecPacket};
+use jamjam::network::{FecDecoder, FecEncoder, FecPacket, RecoveredPacket};
 
 /// Samples per play-out frame, where a test only needs some plausible frame
 /// rather than a specific preset.
@@ -341,36 +341,53 @@ fn passthrough_jitter_buffer_delivers_immediately() {
 // Packet loss
 // ---------------------------------------------------------------------------
 
-/// Given FEC is enabled
-/// When one packet in a group is lost
-/// Then it is reconstructed from the FEC packet
-#[test]
-fn fec_recovers_a_single_lost_packet() {
-    let mut encoder = FecEncoder::with_group_size(4);
-    let mut decoder = FecDecoder::with_group_size(4);
+/// One FEC group of distinct four-byte packets, for the group size a preset
+/// uses
+fn fec_group_for(preset: AudioPreset) -> Vec<Vec<u8>> {
+    let group = preset
+        .fec_group_size()
+        .unwrap_or_else(|| panic!("{} must have FEC on", preset.name()));
+    (0..group as u8)
+        .map(|i| vec![4 * i + 1, 4 * i + 2, 4 * i + 3, 4 * i + 4])
+        .collect()
+}
 
-    let packets = vec![
-        vec![1, 2, 3, 4],
-        vec![5, 6, 7, 8],
-        vec![9, 10, 11, 12],
-        vec![13, 14, 15, 16],
-    ];
+/// Encode a group, then hand a decoder every packet except `lost` and the FEC
+/// packet. Returns what the decoder rebuilt.
+fn rebuild_after_losing(
+    preset: AudioPreset,
+    packets: &[Vec<u8>],
+    lost: &[usize],
+) -> Option<RecoveredPacket> {
+    let group = preset.fec_group_size().expect("FEC is on");
+    let mut encoder = FecEncoder::with_group_size(group);
+    let mut decoder = FecDecoder::with_group_size(group);
 
     let mut fec_packet: Option<FecPacket> = None;
-    for packet in &packets {
+    for packet in packets {
         fec_packet = encoder.add_packet(packet);
     }
     let fec = fec_packet.expect("FEC packet should be generated");
 
-    // Packet 2 is lost in transit.
-    decoder.add_packet(0, 0, &packets[0]);
-    decoder.add_packet(0, 1, &packets[1]);
-    decoder.add_packet(0, 3, &packets[3]);
+    for (index, packet) in packets.iter().enumerate() {
+        if !lost.contains(&index) {
+            decoder.add_packet(0, index, packet);
+        }
+    }
+    decoder.add_fec(fec)
+}
 
-    let recovered = decoder.add_fec(fec);
-    assert!(recovered.is_some(), "Packet should be recovered by FEC");
+/// Given FEC is on at the balanced preset's 25% redundancy (groups of four)
+/// When one packet in a group is lost
+/// Then it is reconstructed from the FEC packet
+#[test]
+fn fec_recovers_a_single_lost_packet() {
+    let packets = fec_group_for(AudioPreset::Balanced);
+    assert_eq!(AudioPreset::Balanced.fec_redundancy(), 0.25);
 
-    let recovered = recovered.unwrap();
+    let recovered = rebuild_after_losing(AudioPreset::Balanced, &packets, &[2])
+        .expect("Packet should be recovered by FEC");
+
     assert_eq!(recovered.packet_index, 2);
     assert_eq!(
         recovered.data, packets[2],
@@ -378,32 +395,18 @@ fn fec_recovers_a_single_lost_packet() {
     );
 }
 
-/// Given FEC is enabled
+/// Given FEC is on at the high-quality preset's 12.5% redundancy (groups of
+/// eight)
 /// When two packets in the same group are lost
 /// Then FEC cannot reconstruct them
 #[test]
 fn fec_cannot_recover_two_lost_packets_in_a_group() {
-    let mut encoder = FecEncoder::with_group_size(4);
-    let mut decoder = FecDecoder::with_group_size(4);
+    let packets = fec_group_for(AudioPreset::HighQuality);
+    assert_eq!(AudioPreset::HighQuality.fec_redundancy(), 0.125);
 
-    let packets = vec![
-        vec![1, 2, 3, 4],
-        vec![5, 6, 7, 8],
-        vec![9, 10, 11, 12],
-        vec![13, 14, 15, 16],
-    ];
+    // Two packets are lost - a single parity packet is not enough.
+    let recovered = rebuild_after_losing(AudioPreset::HighQuality, &packets, &[1, 2]);
 
-    let mut fec_packet: Option<FecPacket> = None;
-    for packet in &packets {
-        fec_packet = encoder.add_packet(packet);
-    }
-    let fec = fec_packet.expect("FEC packet should be generated");
-
-    // Packets 1 and 2 are both lost - a single parity packet is not enough.
-    decoder.add_packet(0, 0, &packets[0]);
-    decoder.add_packet(0, 3, &packets[3]);
-
-    let recovered = decoder.add_fec(fec);
     assert!(
         recovered.is_none(),
         "Should not recover with 2+ missing packets"
