@@ -48,6 +48,7 @@ impl<'a> ConsentScreen<'a> {
     pub fn agree(&self) -> DriverResult<()> {
         self.agree_box().click()?;
         self.adult_box().click()?;
-        self.start_button().click()
+        self.start_button()
+            .click_when_enabled(crate::pom::UI_TIMEOUT)
     }
 }
