@@ -83,6 +83,15 @@ DEFAULT_PORT = 18765
 # that cannot (a release made before) is.
 SCENARIOS = ("good", "crash", "hang", "never-runs", "crash-on-screen", "unwatched")
 SCENARIOS_WITHOUT_KEEPING = ("plain",)
+# The scenarios do not depend on each other, so CI runs them as two jobs
+# (--part 1 and --part 2) side by side. The two parts take about as long as
+# each other, and together they are every scenario (checked below); the
+# release made before has only "plain", which part 1 takes.
+PARTS = {
+    1: ("good", "hang", "unwatched", "plain"),
+    2: ("crash", "never-runs", "crash-on-screen"),
+}
+assert sorted(sum(PARTS.values(), ())) == sorted(SCENARIOS + SCENARIOS_WITHOUT_KEEPING), "every scenario is in one part"
 # Next to config.toml; the drill's builds read what to break from it
 # (src-tauri/src/update_drill.rs).
 BREAK_FILE = "jamjam-update-drill-break"
@@ -704,7 +713,11 @@ def run(args: argparse.Namespace) -> int:
         say("the AppImages are " + ("mounted with FUSE" if args.fuse else "unpacked to run"))
     failed = []
     try:
-        for name in args.scenario or info.scenarios:
+        names = args.scenario or info.scenarios
+        if args.part:
+            names = tuple(n for n in names if n in PARTS[args.part])
+            say(f"part {args.part} of {len(PARTS)}: " + (", ".join(names) or "no scenario of this build"))
+        for name in names:
             try:
                 run_scenario(name, places, app, offer, info)
             except DrillFailed as e:
@@ -858,6 +871,7 @@ def main() -> int:
     r.add_argument("--b", required=True, help=f"bundle directory of the {VERSION_B} build")
     r.add_argument("--port", type=int, default=DEFAULT_PORT)
     r.add_argument("--scenario", action="append", choices=SCENARIOS + SCENARIOS_WITHOUT_KEEPING, help="only these (repeatable)")
+    r.add_argument("--part", type=int, choices=sorted(PARTS), help="only this part of the scenarios (the parts together are all of them)")
     r.add_argument("--fuse", action="store_true", help="on Linux, mount the AppImages instead of unpacking them")
     r.set_defaults(func=run)
     args = parser.parse_args()
