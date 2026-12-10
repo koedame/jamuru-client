@@ -1883,6 +1883,34 @@ mod tests {
         assert_eq!(rooms[0].name, "Test Room");
     }
 
+    /// The bug this guards: the app asks the server who is still in the room to check on a
+    /// participant whose audio stopped arriving, and leaving the room while that question was
+    /// unanswered made the answer come ahead of the room list, so leaving failed with
+    /// "Unexpected response".
+    #[tokio::test]
+    async fn a_presence_answer_comes_ahead_of_the_room_list_is_let_go_and_the_list_returned() {
+        let url = spawn_server_sending(vec![
+            r#"{"type":"Presence","data":{"peers":[{"peer_id":"00000000-0000-0000-0000-000000000002","idle_ms":120}]}}"#
+                .to_string(),
+            r#"{"type":"RoomList","data":{"rooms":[{"id":"t","name":"Test Room","peer_count":0,"max_peers":10,"has_password":false,"invite_code":"HJK567MNP","test_room":true}]}}"#
+                .to_string(),
+        ])
+        .await;
+        let identity = std::sync::Arc::new(jamjam::network::DeviceIdentity::generate());
+        let conn = SignalingClient::new(&url, identity)
+            .connect()
+            .await
+            .unwrap();
+        let app = app_with_connection(conn);
+
+        let rooms = signaling_list_rooms(1, app.state::<SignalingState>())
+            .await
+            .expect("the room list should be returned");
+
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].name, "Test Room");
+    }
+
     /// A connection that drops without a close frame must still surface
     /// through `signaling_poll_events`, or the frontend silently stops
     /// receiving events forever without reconnecting. Exercises the real
