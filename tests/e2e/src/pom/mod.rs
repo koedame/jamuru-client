@@ -33,6 +33,13 @@ const CONSOLE_FILE: &str = "console.txt";
 /// Default for waits on UI transitions.
 pub const UI_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a second window may take to show its first screen after the app
+/// created it. Creating the window is instant, but its webview then has to
+/// start and render from scratch - the same work as the main window's first
+/// paint, which [`LAUNCH_TIMEOUT`] allows 30 s for. On a loaded machine with
+/// software rendering that start can run well past [`UI_TIMEOUT`].
+pub const WINDOW_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// A running jamuru app under test.
 pub struct App {
     driver: Driver,
