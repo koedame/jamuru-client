@@ -738,6 +738,9 @@ fn route_json(link: &LinkSummary) -> serde_json::Value {
         "route_reason": link.facts.route_reason,
         "first_sent_unix_ms": link.facts.first_sent_unix_ms,
         "first_heard_unix_ms": link.facts.first_heard_unix_ms,
+        "started_unix_ms": link.facts.started_unix_ms,
+        "advertised_before_link": link.facts.advertised_before_link,
+        "opener_unix_ms": link.facts.opener_unix_ms,
         "candidates_lan": link.facts.candidates_lan,
         "candidates_public": link.facts.candidates_public,
         "sent_to_other": link.facts.sent_to_other,
@@ -2279,6 +2282,9 @@ mod tests {
             route_reason: Some(jamjam::network::RouteReason::NoAnswerPublic),
             first_sent_unix_ms: Some(1_700_000_000_120),
             first_heard_unix_ms: Some(1_700_000_000_480),
+            started_unix_ms: Some(1_700_000_000_000),
+            advertised_before_link: true,
+            opener_unix_ms: Some(1_700_000_000_050),
             candidates_lan: 1,
             candidates_public: 2,
             sent_to_other: 14,
@@ -2299,6 +2305,9 @@ mod tests {
         assert_eq!(facts["route_reason"], "no_answer_public");
         assert_eq!(facts["first_sent_unix_ms"], 1_700_000_000_120_u64);
         assert_eq!(facts["first_heard_unix_ms"], 1_700_000_000_480_u64);
+        assert_eq!(facts["started_unix_ms"], 1_700_000_000_000_u64);
+        assert_eq!(facts["advertised_before_link"], true);
+        assert_eq!(facts["opener_unix_ms"], 1_700_000_000_050_u64);
         assert_eq!(facts["candidates_lan"], 1);
         assert_eq!(facts["candidates_public"], 2);
         assert_eq!(facts["sent_to_other"], 14);

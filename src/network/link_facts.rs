@@ -215,6 +215,15 @@ pub struct LinkSnapshot {
     pub first_sent_unix_ms: Option<u64>,
     /// When the first packet from the peer arrived, in milliseconds since the Unix epoch.
     pub first_heard_unix_ms: Option<u64>,
+    /// When the check began, that is when this end had the peer's addresses, in milliseconds
+    /// since the Unix epoch. The other times of the link are put in order against it.
+    pub started_unix_ms: Option<u64>,
+    /// Whether this end told the room its address just before the link started, so the peer
+    /// learned of it only after this end learned of the peer's.
+    pub advertised_before_link: bool,
+    /// When the first keep-alive that opens this end's NAT went out, in milliseconds since the
+    /// Unix epoch. `None` when none went out.
+    pub opener_unix_ms: Option<u64>,
     /// How many private and how many other addresses the peer offered for the check.
     pub candidates_lan: u8,
     pub candidates_public: u8,
@@ -245,6 +254,9 @@ pub struct LinkFacts {
     route_reason: AtomicU8,
     first_sent_unix_ms: AtomicU64,
     first_heard_unix_ms: AtomicU64,
+    started_unix_ms: AtomicU64,
+    advertised_before_link: AtomicBool,
+    opener_unix_ms: AtomicU64,
     candidates_lan: AtomicU8,
     candidates_public: AtomicU8,
     sent_to_other: AtomicU64,
@@ -253,6 +265,16 @@ pub struct LinkFacts {
     punched_first: AtomicU8,
     route_moves: AtomicU32,
     up_at: Mutex<Option<Instant>>,
+}
+
+/// Stores the time now in `cell` unless a time is there already.
+fn first_time(cell: &AtomicU64) {
+    let _ = cell.compare_exchange(
+        NOT_MEASURED,
+        unix_ms(),
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+    );
 }
 
 fn unix_ms() -> u64 {
@@ -271,6 +293,9 @@ impl LinkFacts {
             route_reason: AtomicU8::new(0),
             first_sent_unix_ms: AtomicU64::new(NOT_MEASURED),
             first_heard_unix_ms: AtomicU64::new(NOT_MEASURED),
+            started_unix_ms: AtomicU64::new(NOT_MEASURED),
+            advertised_before_link: AtomicBool::new(false),
+            opener_unix_ms: AtomicU64::new(NOT_MEASURED),
             candidates_lan: AtomicU8::new(0),
             candidates_public: AtomicU8::new(0),
             sent_to_other: AtomicU64::new(0),
@@ -322,6 +347,21 @@ impl LinkFacts {
             u8::try_from(candidates.len() - lan).unwrap_or(u8::MAX),
             Ordering::Relaxed,
         );
+    }
+
+    /// The check began, this end having the peer's addresses. Only the first time counts.
+    pub(crate) fn check_started(&self) {
+        first_time(&self.started_unix_ms);
+    }
+
+    /// This end told the room its address just before the link started.
+    pub(crate) fn advertised_before_link(&self) {
+        self.advertised_before_link.store(true, Ordering::Relaxed);
+    }
+
+    /// A keep-alive that opens this end's NAT went out. Only the first one counts.
+    pub(crate) fn opener_sent(&self) {
+        first_time(&self.opener_unix_ms);
     }
 
     /// A packet went to the peer. Only the first one counts.
@@ -388,6 +428,9 @@ impl LinkFacts {
             route_reason: RouteReason::from_u8(self.route_reason.load(Ordering::Relaxed)),
             first_sent_unix_ms: measured(&self.first_sent_unix_ms),
             first_heard_unix_ms: measured(&self.first_heard_unix_ms),
+            started_unix_ms: measured(&self.started_unix_ms),
+            advertised_before_link: self.advertised_before_link.load(Ordering::Relaxed),
+            opener_unix_ms: measured(&self.opener_unix_ms),
             candidates_lan: self.candidates_lan.load(Ordering::Relaxed),
             candidates_public: self.candidates_public.load(Ordering::Relaxed),
             sent_to_other: self.sent_to_other.load(Ordering::Relaxed),
@@ -561,6 +604,34 @@ mod tests {
             "only the first counts"
         );
         assert_eq!(snapshot.sent_to_other, 2);
+    }
+
+    #[test]
+    fn when_the_check_starts_and_the_nat_is_opened_the_times_and_the_order_of_telling_are_kept() {
+        let facts = LinkFacts::new();
+        assert_eq!(facts.snapshot().started_unix_ms, None);
+        assert_eq!(facts.snapshot().opener_unix_ms, None);
+        assert!(!facts.snapshot().advertised_before_link);
+
+        facts.advertised_before_link();
+        facts.check_started();
+        let started = facts.snapshot().started_unix_ms;
+        facts.opener_sent();
+        let opener = facts.snapshot().opener_unix_ms;
+        facts.sent_first();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        facts.check_started();
+        facts.opener_sent();
+
+        let snapshot = facts.snapshot();
+        assert!(snapshot.advertised_before_link);
+        assert!(started.is_some() && opener.is_some());
+        assert_eq!(snapshot.started_unix_ms, started, "only the first counts");
+        assert_eq!(snapshot.opener_unix_ms, opener, "only the first counts");
+        assert!(
+            started <= opener && opener <= snapshot.first_sent_unix_ms,
+            "the order the packets went in is kept: {snapshot:?}"
+        );
     }
 
     #[test]
