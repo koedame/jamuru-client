@@ -71,11 +71,16 @@ impl<'a> SettingsScreen<'a> {
             .any(|label| label == windows::SETTINGS))
     }
 
+    /// Waits for the settings window to exist and show its panel. The window
+    /// appears as soon as the app creates it, but the panel only shows once
+    /// the new window's webview has started, which on a loaded machine takes
+    /// longer than an ordinary UI transition - so the panel is given at least
+    /// [`WINDOW_OPEN_TIMEOUT`] whatever `timeout` is.
     pub fn wait_until_open(&self, timeout: std::time::Duration) -> DriverResult<()> {
         crate::pom::wait_for(timeout, || self.is_open().unwrap_or(false))
             .map_err(|_| format!("settings window did not open within {:?}", timeout))?;
         self.element(ROOT, "settings panel")
-            .wait_until_visible(timeout)
+            .wait_until_visible(timeout.max(crate::pom::WINDOW_OPEN_TIMEOUT))
     }
 
     pub fn is_displayed(&self) -> DriverResult<bool> {
