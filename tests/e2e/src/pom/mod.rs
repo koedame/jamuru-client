@@ -33,6 +33,15 @@ const CONSOLE_FILE: &str = "console.txt";
 /// Default for waits on UI transitions.
 pub const UI_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a window the app creates on demand (the settings window) may take
+/// to load its page after the app has created it. It is a second webview, so
+/// it pays the same start-up cost as the main window: well under a second on
+/// an idle machine, but on a loaded runner with software rendering a fresh
+/// webview has been seen to run no script for more than [`UI_TIMEOUT`]
+/// although the window already existed and the press that opened it had been
+/// delivered.
+pub const WINDOW_LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// A running jamuru app under test.
 pub struct App {
     driver: Driver,
