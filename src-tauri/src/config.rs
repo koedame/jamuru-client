@@ -320,6 +320,16 @@ pub fn config_set_voice_priority(
     Ok(())
 }
 
+/// Turn Windows' Wi-Fi media streaming mode on or off for a session; takes effect when the next session starts
+#[tauri::command]
+pub fn config_set_wifi_media_streaming(
+    enabled: bool,
+    state: tauri::State<'_, ConfigState>,
+) -> Result<(), String> {
+    state.modify(|config| config.wifi_media_streaming = enabled)?;
+    Ok(())
+}
+
 /// Turn asking the router to forward the audio port on or off; takes effect when the room is next entered
 #[tauri::command]
 pub fn config_set_open_router_port(

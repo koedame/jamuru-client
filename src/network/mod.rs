@@ -34,6 +34,7 @@ mod stun;
 mod transport;
 mod udp_mux;
 mod wifi;
+mod wifi_mode;
 
 pub use bandwidth::{
     audio_packet_duration_ms, required_bps, status_label, BandwidthEstimator, BandwidthStatus,
@@ -85,3 +86,4 @@ pub use stun::{StunClient, StunResult, DEFAULT_STUN_SERVERS};
 pub use transport::{bind_audio_std, bind_std, canonical_addr, IpFamilies, UdpTransport};
 pub use udp_mux::{MuxStun, UdpMux};
 pub use wifi::{default_route_is_wifi, has_default_route};
+pub use wifi_mode::MediaStreamingMode;
