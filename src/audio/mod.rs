@@ -74,7 +74,9 @@ pub use flight::{
     Event as FlightEvent, FlightRecorder, Kind as FlightKind, Report as FlightReport,
     CAPACITY as FLIGHT_CAPACITY,
 };
-pub use heartbeat::{Heartbeat, StallGuard, Verdict, MAX_REOPENS, STALL_AFTER};
+pub use heartbeat::{
+    Heartbeat, StallGuard, Verdict, XrunStorm, MAX_REOPENS, STALL_AFTER, STORM_WINDOW, STORM_XRUNS,
+};
 pub use limiter::{
     Limiter, SwitchedLimiter, CEILING as LIMITER_CEILING, RELEASE_MS as LIMITER_RELEASE_MS,
 };
