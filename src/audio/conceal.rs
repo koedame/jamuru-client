@@ -370,6 +370,10 @@ struct Scratch {
     mono: Vec<f32>,
     /// Running sum of squares of `mono`, for the energy of any stretch of it.
     energy: Vec<f64>,
+    /// `mono` averaged over `pitch_coarse_step` samples, for the coarse pitch search.
+    coarse: Vec<f32>,
+    /// Running sum of squares of `coarse`.
+    coarse_energy: Vec<f64>,
     /// The windowed, pre-emphasised stretch LPC is computed on.
     window: Vec<f32>,
     /// Predictions run forwards from the past and backwards from the future of a gap.
@@ -463,6 +467,7 @@ impl Concealer {
         let lengths = Lengths::new(sample_rate);
         let tail_room = lengths.rejoin_max.max(lengths.join);
         let mono_room = lengths.pitch_window + lengths.pitch_max_period;
+        let coarse_room = mono_room / lengths.pitch_coarse_step.max(1);
         Self {
             channels,
             rate: sample_rate,
@@ -476,6 +481,8 @@ impl Concealer {
             scratch: Scratch {
                 mono: vec![0.0; mono_room],
                 energy: vec![0.0; mono_room + 1],
+                coarse: vec![0.0; coarse_room],
+                coarse_energy: vec![0.0; coarse_room + 1],
                 window: vec![0.0; lengths.lpc_window + 1],
                 forward: vec![0.0; LPC_ORDER + lengths.history],
                 backward: vec![0.0; LPC_ORDER + lengths.history],
@@ -1036,14 +1043,33 @@ impl Concealer {
         };
 
         // Coarsely first
+        let step = l.pitch_coarse_step.max(1);
+        let coarse_total = total / step;
+        let coarse_window = window / step;
+        let skip = total - coarse_total * step;
+        let coarse = &mut self.scratch.coarse[..coarse_total];
+        let coarse_energy = &mut self.scratch.coarse_energy[..coarse_total + 1];
+        coarse_energy[0] = 0.0;
+        for (i, slot) in coarse.iter_mut().enumerate() {
+            let from = skip + i * step;
+            *slot = mono[from..from + step].iter().sum::<f32>() / step as f32;
+            coarse_energy[i + 1] = coarse_energy[i] + f64::from(*slot) * f64::from(*slot);
+        }
+        let coarse = &self.scratch.coarse[..coarse_total];
+        let coarse_energy = &self.scratch.coarse_energy[..coarse_total + 1];
+        let coarse_recent = &coarse[coarse_total - coarse_window..];
+        let coarse_recent_energy =
+            (coarse_energy[coarse_total] - coarse_energy[coarse_total - coarse_window]) as f32;
         let mut best = (0usize, 0.0f32);
-        let mut period = l.pitch_min_period;
-        while period <= max_period {
-            let value = correlation(period);
+        for coarse_period in l.pitch_min_period.div_ceil(step)..=max_period / step {
+            let from = coarse_total - coarse_window - coarse_period;
+            let earlier = &coarse[from..from + coarse_window];
+            let earlier_energy = (coarse_energy[from + coarse_window] - coarse_energy[from]) as f32;
+            let value = dot(coarse_recent, earlier)
+                / (coarse_recent_energy * earlier_energy + 1e-20).sqrt();
             if value > best.1 {
-                best = (period, value);
+                best = (coarse_period * step, value);
             }
-            period += l.pitch_coarse_step;
         }
         if best.0 == 0 || best.1 < PITCH_COARSE_MIN_CORRELATION {
             return None;
