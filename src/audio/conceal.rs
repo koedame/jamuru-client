@@ -377,6 +377,10 @@ struct Scratch {
     backward: Vec<f32>,
     /// What [`Concealer::interpolate`] made, interleaved.
     interp: Vec<f32>,
+    /// Per channel: running sum of squares of the stretch of history a gap fill searches.
+    square_sums: Vec<Vec<f64>>,
+    /// Per channel: the samples after the gap, de-interleaved.
+    next_by_channel: Vec<Vec<f32>>,
 }
 
 /// Fits a linear predictor to the last `window.len()` samples of `history` (pre-emphasised,
@@ -476,6 +480,8 @@ impl Concealer {
                 forward: vec![0.0; LPC_ORDER + lengths.history],
                 backward: vec![0.0; LPC_ORDER + lengths.history],
                 interp: vec![0.0; lengths.history * channels],
+                square_sums: vec![vec![0.0; lengths.max_lag + lengths.template + 1]; channels],
+                next_by_channel: vec![vec![0.0; lengths.template]; channels],
             },
             lengths,
         }
@@ -606,7 +612,7 @@ impl Concealer {
     /// The lag at which the recent past, followed by the periodic continuation of the stretch
     /// that follows it, best resembles the end of what was played and (if `next` is known) the
     /// start of what follows the gap. Positive score: it is copied as it is; negative: inverted.
-    fn find_match(&self, hole: usize, next: Option<&[f32]>) -> Option<(usize, f32)> {
+    fn find_match(&mut self, hole: usize, next: Option<&[f32]>) -> Option<(usize, f32)> {
         let ch = self.channels;
         let l = self.lengths;
         let available = self.history.len;
@@ -631,6 +637,26 @@ impl Concealer {
             return None;
         }
 
+        let low = available - max_lag - l.template;
+        for c in 0..ch {
+            let h = self.history.channel_samples(c);
+            let sums = &mut self.scratch.square_sums[c];
+            let mut acc = 0.0f64;
+            sums[0] = 0.0;
+            for (slot, v) in sums[1..].iter_mut().zip(&h[low..available]) {
+                acc += f64::from(*v) * f64::from(*v);
+                *slot = acc;
+            }
+            if let Some(next) = next {
+                for (j, slot) in self.scratch.next_by_channel[c][..after]
+                    .iter_mut()
+                    .enumerate()
+                {
+                    *slot = next[j * ch + c];
+                }
+            }
+        }
+
         let mut best = (0usize, 0.0f32);
         for lag in l.min_lag..=max_lag {
             let start = available - lag;
@@ -638,14 +664,21 @@ impl Concealer {
             let mut energy = 0.0f32;
             for c in 0..ch {
                 let h = self.history.channel_samples(c);
-                let candidate = &h[start - l.template..start];
-                cross += dot(candidate, &h[available - l.template..]);
-                energy += dot(candidate, candidate);
-                if let Some(next) = next {
-                    for j in 0..after {
-                        let v = h[start + wrap(hole + j, lag)];
-                        cross += v * next[j * ch + c];
-                        energy += v * v;
+                let sums = &self.scratch.square_sums[c];
+                let candidate = start - l.template;
+                cross += dot(&h[candidate..start], &h[available - l.template..]);
+                energy += (sums[start - low] - sums[candidate - low]).max(0.0) as f32;
+                if next.is_some() {
+                    let upcoming = &self.scratch.next_by_channel[c];
+                    let mut taken = 0;
+                    let mut offset = wrap(hole, lag);
+                    while taken < after {
+                        let len = (lag - offset).min(after - taken);
+                        let from = start + offset;
+                        cross += dot(&h[from..from + len], &upcoming[taken..taken + len]);
+                        energy += (sums[from + len - low] - sums[from - low]).max(0.0) as f32;
+                        taken += len;
+                        offset = 0;
                     }
                 }
             }
