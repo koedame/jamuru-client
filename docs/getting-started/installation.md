@@ -10,7 +10,7 @@ jamuruをインストールする方法を説明します。
 - macOS 11.0 (Big Sur) 以降
 - Linux (Ubuntu 22.04, Fedora 38 等)
 - Linux の 64bit ARM（aarch64 / arm64。NanoPi R3S など）: x86_64 と同じアプリ（AppImage・deb）とコマンドラインの `jamuru` がある（後述の「64bit ARM の Linux」）
-- Linux の 32bit ARM（armv7 / armhf。NanoPi NEO、32bit OS の Raspberry Pi など）: アプリ（AppImage・deb。メモリの大きい機器向け）と、画面のないコマンドラインの `jamuru` の両方（後述の「32bit ARM の Linux」）
+- Linux の 32bit ARM（armv7 / armhf。NanoPi NEO、32bit OS の Raspberry Pi など）: アプリ（AppImage のみ。メモリの大きい機器向け）と、画面のないコマンドラインの `jamuru` の両方（後述の「32bit ARM の Linux」）
 
 ### ハードウェア要件
 
@@ -137,9 +137,9 @@ NanoPi R3S のような 64bit ARM（aarch64 / arm64）の Linux 向けには、x
 
 #### 32bit ARM の Linux
 
-32bit ARM（armv7 / armhf。NanoPi NEO、32bit OS の Raspberry Pi など）の Linux 向けには、アプリ本体（AppImage・deb）と、画面のないコマンドラインの `jamuru` の両方を配っています。アプリの画面は WebKitGTK を使うので、メモリの小さい機器（NanoPi NEO の 256〜512MB など）では重くなる見込みです（実機では確かめていません）。重いときは、コマンドラインの `jamuru` を使ってください。
+32bit ARM（armv7 / armhf。NanoPi NEO、32bit OS の Raspberry Pi など）の Linux 向けには、アプリ本体（AppImage）と、画面のないコマンドラインの `jamuru` の両方を配っています。アプリの画面は WebKitGTK を使うので、メモリの小さい機器（NanoPi NEO の 256〜512MB など）では重くなる見込みです（実機では確かめていません）。重いときは、コマンドラインの `jamuru` を使ってください。
 
-アプリ本体は、[GitHub Releases](https://github.com/koedame/jamuru-client/releases) の `jamuru_*_armhf.AppImage` か `jamuru_*_armhf.deb` です（x86_64 の `amd64` と取り違えないでください）。入れ方は上の「Linux」と同じです。AppImage は自動で更新されます。
+アプリ本体は、[GitHub Releases](https://github.com/koedame/jamuru-client/releases) の `jamuru_*_armhf.AppImage` です（x86_64 の `amd64` と取り違えないでください）。入れ方は上の「Linux」の AppImage と同じで、自動で更新されます。32bit ARM 向けの `.deb` は配っていません。Debian 13・Ubuntu 24.04 の 32bit ARM では `libgtk-3-0` が `libgtk-3-0t64` に名前を変えており、Ubuntu 22.04 のライブラリで組んだ `.deb` は依存が満たせず入らないためです。AppImage は必要なライブラリを同梱しているので、どちらの OS でも動きます。
 
 コマンドラインの `jamuru` は次の手順で入れます。
 
