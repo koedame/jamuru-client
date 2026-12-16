@@ -35,6 +35,7 @@ pub(crate) mod priority;
 mod probe;
 mod resampler;
 mod room_recorder;
+mod sample_format;
 mod slot;
 mod stream;
 mod stretch;
