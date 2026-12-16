@@ -975,7 +975,7 @@ fn open_channel_count(device: &cpal::Device, input: bool, sample_rate: u32, need
 /// threshold) never gets past its first write and plays nothing.
 pub const LINUX_MIN_OUTPUT_PERIOD: u32 = 64;
 
-pub const PLUGHW_MIN_OUTPUT_PERIOD: u32 = 80;
+pub const PLUGHW_MIN_OUTPUT_PERIOD: u32 = 96;
 
 fn is_plughw(device: Option<&AudioDeviceId>) -> bool {
     device.is_some_and(|id| {
@@ -1363,10 +1363,10 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn on_linux_a_plughw_output_at_64_frames_opens_with_a_period_of_80() {
+    fn on_linux_a_plughw_output_at_64_frames_opens_with_a_period_of_96() {
         let plug = AudioDeviceId("alsa:plughw:CARD=Audio,DEV=0".to_string());
-        assert_eq!(output_period_frames(32, Some(&plug)), 80);
-        assert_eq!(output_period_frames(64, Some(&plug)), 80);
+        assert_eq!(output_period_frames(32, Some(&plug)), 96);
+        assert_eq!(output_period_frames(64, Some(&plug)), 96);
         assert_eq!(output_period_frames(128, Some(&plug)), 128);
     }
 
