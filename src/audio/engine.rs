@@ -11,8 +11,8 @@ use tracing::{debug, error, info, warn};
 
 use super::channels::{pick_channels, place_stereo, smallest_channel_count, OutputRoute};
 use super::device::{
-    display_name, input_open_rate, offered_channel_counts, output_open_rate, resolve_input_device,
-    resolve_output_device, AudioDeviceId,
+    display_name, input_open_rate, offered_channel_counts, open_sample_format, output_open_rate,
+    resolve_input_device, resolve_output_device, AudioDeviceId,
 };
 use super::driver::{StreamHost, OPEN_TIMEOUT};
 use super::error::AudioError;
@@ -21,6 +21,7 @@ use super::heartbeat::Heartbeat;
 use super::open::DeviceSide;
 use super::playout::widest_frame_samples;
 use super::resampler::{CaptureResampler, ResamplerError};
+use super::sample_format::{converting_input, converting_output, format_name};
 use super::wasapi_mode::{
     next_note, note_opened, opened_through_wasapi, standard_period_us, Noted, OpenedWay, WasapiMode,
 };
@@ -428,17 +429,48 @@ impl AudioEngine {
             )?;
 
             // Callback is moved directly (no Arc) - allows FnMut without Sync requirement
-            let stream = device
-                .build_input_stream(
+            let format = open_sample_format(&device, true, device_channels as u16, device_rate);
+            let scratch = frame_size as usize * device_channels * 4;
+            let deliver = move |data: &[f32]| {
+                super::priority::promote_callback_thread("capture");
+                deliver(data);
+            };
+            let stream = match format {
+                cpal::SampleFormat::I16 => device.build_input_stream(
                     stream_config,
-                    move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                        super::priority::promote_callback_thread("capture");
-                        deliver(data);
-                    },
+                    converting_input::<i16>(deliver, scratch),
                     err_fn,
                     None,
-                )
-                .map_err(stream_open_error)?;
+                ),
+                cpal::SampleFormat::I24 => device.build_input_stream(
+                    stream_config,
+                    converting_input::<cpal::I24>(deliver, scratch),
+                    err_fn,
+                    None,
+                ),
+                cpal::SampleFormat::I32 => device.build_input_stream(
+                    stream_config,
+                    converting_input::<i32>(deliver, scratch),
+                    err_fn,
+                    None,
+                ),
+                _ => {
+                    let mut deliver = deliver;
+                    device.build_input_stream(
+                        stream_config,
+                        move |data: &[f32], _: &cpal::InputCallbackInfo| deliver(data),
+                        err_fn,
+                        None,
+                    )
+                }
+            }
+            .map_err(stream_open_error)?;
+            if format != cpal::SampleFormat::F32 {
+                info!(
+                    "Capture opens in {}, not f32, and is converted",
+                    format_name(format)
+                );
+            }
 
             stream
                 .play()
@@ -645,17 +677,48 @@ impl AudioEngine {
                 serial,
             )?;
 
-            let stream = device
-                .build_output_stream(
+            let format = open_sample_format(&device, false, device_channels as u16, device_rate);
+            let scratch = period as usize * device_channels * 4;
+            let deliver = move |data: &mut [f32]| {
+                super::priority::promote_callback_thread("playback");
+                deliver(data);
+            };
+            let stream = match format {
+                cpal::SampleFormat::I16 => device.build_output_stream(
                     stream_config,
-                    move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                        super::priority::promote_callback_thread("playback");
-                        deliver(data);
-                    },
+                    converting_output::<i16>(deliver, scratch),
                     err_fn,
                     None,
-                )
-                .map_err(stream_open_error)?;
+                ),
+                cpal::SampleFormat::I24 => device.build_output_stream(
+                    stream_config,
+                    converting_output::<cpal::I24>(deliver, scratch),
+                    err_fn,
+                    None,
+                ),
+                cpal::SampleFormat::I32 => device.build_output_stream(
+                    stream_config,
+                    converting_output::<i32>(deliver, scratch),
+                    err_fn,
+                    None,
+                ),
+                _ => {
+                    let mut deliver = deliver;
+                    device.build_output_stream(
+                        stream_config,
+                        move |data: &mut [f32], _: &cpal::OutputCallbackInfo| deliver(data),
+                        err_fn,
+                        None,
+                    )
+                }
+            }
+            .map_err(stream_open_error)?;
+            if format != cpal::SampleFormat::F32 {
+                info!(
+                    "Playback opens in {}, not f32, and is converted",
+                    format_name(format)
+                );
+            }
 
             stream
                 .play()
