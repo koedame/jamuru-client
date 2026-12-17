@@ -1614,17 +1614,20 @@ mod tests {
     }
 
     /// A server that accepts and never answers, so an attempt to reach it
-    /// hangs. Returns its URL and keeps the connections open.
-    async fn spawn_black_hole() -> String {
+    /// hangs. Returns its URL and a receiver that gets one message for each
+    /// connection it accepts, and keeps the connections open.
+    async fn spawn_black_hole() -> (String, tokio::sync::mpsc::UnboundedReceiver<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("{TEST_HTTP_SCHEME}{}", listener.local_addr().unwrap());
+        let (accepted, heard) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(async move {
             let mut held = Vec::new();
             while let Ok((stream, _)) = listener.accept().await {
                 held.push(stream);
+                let _ = accepted.send(());
             }
         });
-        url
+        (url, heard)
     }
 
     #[tokio::test]
@@ -1633,7 +1636,7 @@ mod tests {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
         let app = in_a_room(&server, &dir).await;
-        let hanging = spawn_black_hole().await;
+        let (hanging, _heard) = spawn_black_hole().await;
         let good_url = server.url.clone();
         app.state::<ConfigState>()
             .modify(|config| config.server_url = Some(hanging))
@@ -1668,13 +1671,17 @@ mod tests {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
         let app = app_for(&server, &dir);
-        let hanging = spawn_black_hole().await;
+        let (hanging, mut heard) = spawn_black_hole().await;
         let good_url = server.url.clone();
         app.state::<ConfigState>()
             .modify(|config| config.server_url = Some(hanging))
             .unwrap();
         spawn(app.handle().clone());
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The attempt that hangs has reached the server. Until it has, the
+        // retry below can start first and be the one that gets ended.
+        tokio::time::timeout(Duration::from_secs(60), heard.recv())
+            .await
+            .expect("the first attempt never reached the server");
         app.state::<ConfigState>()
             .modify(|config| config.server_url = Some(good_url))
             .unwrap();
