@@ -43,6 +43,7 @@ pub enum DeviceTrouble {
     /// The stream is open but its callback is no longer called, and opening it
     /// again did not bring it back
     Stalled,
+    Xruns,
     /// The system is asking whether the app may use the microphone, and the
     /// answer has not come. The input is not opened until it does: opening it
     /// waits on the same question and stalls the output with it.
