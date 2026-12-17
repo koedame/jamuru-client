@@ -1564,7 +1564,14 @@ mod tests {
 
         let room = snapshot.room.unwrap();
         let names: Vec<_> = room.participants.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, vec!["Aki"]);
+        assert_eq!(
+            names,
+            vec!["Aki"],
+            "JoinRoom came from connections {:?}, the app is in the room as {}, the session is at {:?}",
+            server.connections_that_sent("JoinRoom"),
+            room.peer_id,
+            app.state::<SessionState>().snapshot()
+        );
         assert_ne!(room.peer_id, Uuid::from_u128(ME).to_string());
     }
 
