@@ -47,6 +47,10 @@ pub fn count_output_xrun() {
     OUTPUT_XRUNS.fetch_add(1, Ordering::Relaxed);
 }
 
+pub fn output_xruns_total() -> u64 {
+    OUTPUT_XRUNS.load(Ordering::Relaxed)
+}
+
 /// Counts an input stream opened again because it had stopped calling back.
 pub fn count_input_reopen() {
     INPUT_REOPENS.fetch_add(1, Ordering::Relaxed);

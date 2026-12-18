@@ -861,6 +861,9 @@
         "input": "The input device{{name}} stopped delivering audio, and opening it again didn't help. Leave the room and join again",
         "output": "The output device{{name}} stopped playing audio, and opening it again didn't help. Leave the room and join again"
       },
+      "xruns": {
+        "output": "The output device{{name}} kept dropping out, so it was stopped. Raise the buffer size in Settings, then leave the room and join again"
+      },
       "permission_pending": {
         "input": "Waiting for you to allow the microphone. Press Allow in the dialog that appeared"
       },

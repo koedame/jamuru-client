@@ -11,8 +11,8 @@ use tracing::{debug, error, info, warn};
 
 use super::channels::{pick_channels, place_stereo, smallest_channel_count, OutputRoute};
 use super::device::{
-    display_name, input_open_rate, offered_channel_counts, output_open_rate, resolve_input_device,
-    resolve_output_device, AudioDeviceId,
+    display_name, input_open_rate, offered_channel_counts, open_sample_format, output_open_rate,
+    resolve_input_device, resolve_output_device, AudioDeviceId,
 };
 use super::driver::{StreamHost, OPEN_TIMEOUT};
 use super::error::AudioError;
@@ -21,6 +21,7 @@ use super::heartbeat::Heartbeat;
 use super::open::DeviceSide;
 use super::playout::widest_frame_samples;
 use super::resampler::{CaptureResampler, ResamplerError};
+use super::sample_format::{converting_input, converting_output, format_name};
 use super::wasapi_mode::{
     next_note, note_opened, opened_through_wasapi, standard_period_us, Noted, OpenedWay, WasapiMode,
 };
@@ -35,6 +36,34 @@ pub enum AudioEvent {
     /// Stream error occurred
     StreamError(String),
 }
+
+struct ErrorLogGate {
+    last: Option<std::time::Instant>,
+    skipped: u64,
+}
+
+impl ErrorLogGate {
+    fn new() -> Self {
+        Self {
+            last: None,
+            skipped: 0,
+        }
+    }
+
+    fn admit(&mut self, now: std::time::Instant) -> Option<u64> {
+        let due = self
+            .last
+            .is_none_or(|last| now.duration_since(last) >= ERROR_LOG_EVERY);
+        if !due {
+            self.skipped += 1;
+            return None;
+        }
+        self.last = Some(now);
+        Some(std::mem::take(&mut self.skipped))
+    }
+}
+
+const ERROR_LOG_EVERY: Duration = Duration::from_secs(1);
 
 /// Bit depth for audio samples
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -308,10 +337,16 @@ impl AudioEngine {
         #[cfg(target_os = "windows")]
         let on_fault =
             wasapi_fault_handler(self.event_tx.clone(), AudioEvent::InputDeviceDisconnected);
+        let mut log_gate = ErrorLogGate::new();
         let err_fn = move |err: cpal::Error| {
-            error!("Capture stream error: {:?}", err);
             if matches!(err.kind(), cpal::ErrorKind::Xrun) {
                 crate::perf::count_input_xrun();
+            }
+            if let Some(skipped) = log_gate.admit(std::time::Instant::now()) {
+                error!(
+                    "Capture stream error: {:?} ({} more before this)",
+                    err, skipped
+                );
             }
             match err.kind() {
                 cpal::ErrorKind::DeviceNotAvailable => {
@@ -428,17 +463,48 @@ impl AudioEngine {
             )?;
 
             // Callback is moved directly (no Arc) - allows FnMut without Sync requirement
-            let stream = device
-                .build_input_stream(
+            let format = open_sample_format(&device, true, device_channels as u16, device_rate);
+            let scratch = frame_size as usize * device_channels * 4;
+            let deliver = move |data: &[f32]| {
+                super::priority::promote_callback_thread("capture");
+                deliver(data);
+            };
+            let stream = match format {
+                cpal::SampleFormat::I16 => device.build_input_stream(
                     stream_config,
-                    move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                        super::priority::promote_callback_thread("capture");
-                        deliver(data);
-                    },
+                    converting_input::<i16>(deliver, scratch),
                     err_fn,
                     None,
-                )
-                .map_err(stream_open_error)?;
+                ),
+                cpal::SampleFormat::I24 => device.build_input_stream(
+                    stream_config,
+                    converting_input::<cpal::I24>(deliver, scratch),
+                    err_fn,
+                    None,
+                ),
+                cpal::SampleFormat::I32 => device.build_input_stream(
+                    stream_config,
+                    converting_input::<i32>(deliver, scratch),
+                    err_fn,
+                    None,
+                ),
+                _ => {
+                    let mut deliver = deliver;
+                    device.build_input_stream(
+                        stream_config,
+                        move |data: &[f32], _: &cpal::InputCallbackInfo| deliver(data),
+                        err_fn,
+                        None,
+                    )
+                }
+            }
+            .map_err(stream_open_error)?;
+            if format != cpal::SampleFormat::F32 {
+                info!(
+                    "Capture opens in {}, not f32, and is converted",
+                    format_name(format)
+                );
+            }
 
             stream
                 .play()
@@ -471,10 +537,16 @@ impl AudioEngine {
     /// app can tell the user, rather than going quiet.
     fn stream_error_handler(&self) -> impl FnMut(cpal::Error) + Send + 'static {
         let event_tx = self.event_tx.clone();
+        let mut log_gate = ErrorLogGate::new();
         move |err: cpal::Error| {
-            error!("Playback stream error: {:?}", err);
             if matches!(err.kind(), cpal::ErrorKind::Xrun) {
                 crate::perf::count_output_xrun();
+            }
+            if let Some(skipped) = log_gate.admit(std::time::Instant::now()) {
+                error!(
+                    "Playback stream error: {:?} ({} more before this)",
+                    err, skipped
+                );
             }
             match err.kind() {
                 cpal::ErrorKind::DeviceNotAvailable => {
@@ -527,7 +599,7 @@ impl AudioEngine {
         let route = self.playback_route;
         let sample_rate = self.config.sample_rate;
         let mode = self.config.wasapi_mode;
-        let period = output_period_frames(self.config.frame_size);
+        let period = output_period_frames(self.config.frame_size, device_id);
         if period != self.config.frame_size {
             info!(
                 "Playback opens with a period of {} frames, not the frame size {}",
@@ -645,17 +717,48 @@ impl AudioEngine {
                 serial,
             )?;
 
-            let stream = device
-                .build_output_stream(
+            let format = open_sample_format(&device, false, device_channels as u16, device_rate);
+            let scratch = period as usize * device_channels * 4;
+            let deliver = move |data: &mut [f32]| {
+                super::priority::promote_callback_thread("playback");
+                deliver(data);
+            };
+            let stream = match format {
+                cpal::SampleFormat::I16 => device.build_output_stream(
                     stream_config,
-                    move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                        super::priority::promote_callback_thread("playback");
-                        deliver(data);
-                    },
+                    converting_output::<i16>(deliver, scratch),
                     err_fn,
                     None,
-                )
-                .map_err(stream_open_error)?;
+                ),
+                cpal::SampleFormat::I24 => device.build_output_stream(
+                    stream_config,
+                    converting_output::<cpal::I24>(deliver, scratch),
+                    err_fn,
+                    None,
+                ),
+                cpal::SampleFormat::I32 => device.build_output_stream(
+                    stream_config,
+                    converting_output::<i32>(deliver, scratch),
+                    err_fn,
+                    None,
+                ),
+                _ => {
+                    let mut deliver = deliver;
+                    device.build_output_stream(
+                        stream_config,
+                        move |data: &mut [f32], _: &cpal::OutputCallbackInfo| deliver(data),
+                        err_fn,
+                        None,
+                    )
+                }
+            }
+            .map_err(stream_open_error)?;
+            if format != cpal::SampleFormat::F32 {
+                info!(
+                    "Playback opens in {}, not f32, and is converted",
+                    format_name(format)
+                );
+            }
 
             stream
                 .play()
@@ -935,16 +1038,30 @@ fn open_channel_count(device: &cpal::Device, input: bool, sample_rate: u32, need
 /// threshold) never gets past its first write and plays nothing.
 pub const LINUX_MIN_OUTPUT_PERIOD: u32 = 64;
 
+pub const PLUGHW_MIN_OUTPUT_PERIOD: u32 = 96;
+
+fn is_plughw(device: Option<&AudioDeviceId>) -> bool {
+    device.is_some_and(|id| {
+        id.0.strip_prefix("alsa:")
+            .unwrap_or(&id.0)
+            .starts_with("plughw:")
+    })
+}
+
 /// How many frames the output device is asked for at a time. The frame source
 /// carries the remainder of a request over to the next (`FramePuller`), so a
 /// period longer than the session's frame costs no samples; PipeWire's period
 /// floor is this value already, so it costs no latency there either.
-fn output_period_frames(frame_size: u32) -> u32 {
-    if cfg!(target_os = "linux") {
-        frame_size.max(LINUX_MIN_OUTPUT_PERIOD)
-    } else {
-        frame_size
+fn output_period_frames(frame_size: u32, device: Option<&AudioDeviceId>) -> u32 {
+    if !cfg!(target_os = "linux") {
+        return frame_size;
     }
+    let floor = if is_plughw(device) {
+        PLUGHW_MIN_OUTPUT_PERIOD
+    } else {
+        LINUX_MIN_OUTPUT_PERIOD
+    };
+    frame_size.max(floor)
 }
 
 /// Hands the device the stereo a frame source produces, on the channels the
@@ -1120,6 +1237,20 @@ impl Drop for AudioEngine {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
+    #[test]
+    fn when_errors_come_in_a_burst_only_the_first_is_logged_with_the_count_of_the_rest_after_a_second(
+    ) {
+        let t0 = Instant::now();
+        let mut gate = ErrorLogGate::new();
+
+        assert_eq!(gate.admit(t0), Some(0));
+        assert_eq!(gate.admit(t0 + Duration::from_millis(2)), None);
+        assert_eq!(gate.admit(t0 + Duration::from_millis(500)), None);
+        assert_eq!(gate.admit(t0 + Duration::from_millis(1000)), Some(2));
+    }
+
     use super::*;
 
     #[test]
@@ -1287,16 +1418,32 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn on_linux_an_output_period_is_never_under_64_frames() {
-        assert_eq!(output_period_frames(32), 64);
-        assert_eq!(output_period_frames(48), 64);
-        assert_eq!(output_period_frames(64), 64);
-        assert_eq!(output_period_frames(128), 128);
+        assert_eq!(output_period_frames(32, None), 64);
+        assert_eq!(output_period_frames(48, None), 64);
+        assert_eq!(output_period_frames(64, None), 64);
+        assert_eq!(output_period_frames(128, None), 128);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_a_plughw_output_at_64_frames_opens_with_a_period_of_96() {
+        let plug = AudioDeviceId("alsa:plughw:CARD=Audio,DEV=0".to_string());
+        assert_eq!(output_period_frames(32, Some(&plug)), 96);
+        assert_eq!(output_period_frames(64, Some(&plug)), 96);
+        assert_eq!(output_period_frames(128, Some(&plug)), 128);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_a_hw_output_at_64_frames_keeps_a_period_of_64() {
+        let hw = AudioDeviceId("alsa:hw:CARD=Audio,DEV=0".to_string());
+        assert_eq!(output_period_frames(64, Some(&hw)), 64);
     }
 
     #[cfg(not(target_os = "linux"))]
     #[test]
     fn off_linux_the_output_period_is_the_frame_size() {
-        assert_eq!(output_period_frames(32), 32);
+        assert_eq!(output_period_frames(32, None), 32);
     }
 
     /// The period alone proves nothing about the device: this opens the
