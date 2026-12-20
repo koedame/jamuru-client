@@ -506,7 +506,7 @@ impl std::fmt::Display for Untrusted<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use std::fmt::Write as _;
         for c in self.0.chars() {
-            if c.is_control() {
+            if c.is_control() || reorders_or_hides(c) {
                 write!(f, "{}", c.escape_unicode())?;
             } else {
                 f.write_char(c)?;
@@ -514,6 +514,19 @@ impl std::fmt::Display for Untrusted<'_> {
         }
         Ok(())
     }
+}
+
+fn reorders_or_hides(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
 }
 
 /// Print session statistics with latency breakdown
@@ -2049,8 +2062,17 @@ mod tests {
     }
 
     #[test]
+    fn text_from_someone_else_cannot_reorder_or_hide_what_is_printed_after_it() {
+        let name = "a\u{202E}b\u{2066}c\u{200B}d\u{FEFF}e";
+        assert_eq!(
+            Untrusted(name).to_string(),
+            "a\\u{202e}b\\u{2066}c\\u{200b}d\\u{feff}e"
+        );
+    }
+
+    #[test]
     fn text_from_someone_else_without_control_characters_is_printed_as_it_is() {
-        let name = "Ålice 🎸 \"quoted\" \\ 名前";
+        let name = "Ålice 🎸 👩\u{200D}👩\u{200D}👧 \"quoted\" \\ 名前";
         assert_eq!(Untrusted(name).to_string(), name);
     }
 
