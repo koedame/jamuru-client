@@ -519,13 +519,18 @@ impl std::fmt::Display for Untrusted<'_> {
 fn reorders_or_hides(c: char) -> bool {
     matches!(
         c,
-        '\u{061C}'
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
             | '\u{200B}'
             | '\u{200E}'
             | '\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
             | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
     )
 }
 
@@ -1535,7 +1540,7 @@ impl Backend for CliBackend {
         };
         println!(
             "\nConnecting to {} ({} address candidate(s))...",
-            name,
+            Untrusted(&name),
             candidates.len()
         );
         session
@@ -2063,10 +2068,10 @@ mod tests {
 
     #[test]
     fn text_from_someone_else_cannot_reorder_or_hide_what_is_printed_after_it() {
-        let name = "a\u{202E}b\u{2066}c\u{200B}d\u{FEFF}e";
+        let name = "a\u{202E}b\u{2066}c\u{200B}d\u{FEFF}e\u{2060}f\u{2028}g\u{E0041}h\u{AD}i";
         assert_eq!(
             Untrusted(name).to_string(),
-            "a\\u{202e}b\\u{2066}c\\u{200b}d\\u{feff}e"
+            "a\\u{202e}b\\u{2066}c\\u{200b}d\\u{feff}e\\u{2060}f\\u{2028}g\\u{e0041}h\\u{ad}i"
         );
     }
 
