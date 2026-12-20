@@ -500,6 +500,22 @@ fn use_preset(name: &str) -> Result<()> {
     Ok(())
 }
 
+struct Untrusted<'a>(&'a str);
+
+impl std::fmt::Display for Untrusted<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::fmt::Write as _;
+        for c in self.0.chars() {
+            if c.is_control() {
+                write!(f, "{}", c.escape_unicode())?;
+            } else {
+                f.write_char(c)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Print session statistics with latency breakdown
 fn print_session_stats(
     stats: &ConnectionStats,
@@ -514,7 +530,7 @@ fn print_session_stats(
         stats.rtt_ms.unwrap_or(0.0),
         stats.jitter_ms,
     );
-    let peer_label = peer_name.unwrap_or("Peer");
+    let peer_label = Untrusted(peer_name.unwrap_or("Peer"));
 
     println!("\n═══════════════════════════════════════════════════════════════");
     println!(" Session Statistics");
@@ -1050,7 +1066,11 @@ async fn run_room_session(
                 break;
             }
             Some(line) = rx_chat.recv() => {
-                println!("\n💬 {}: {}", line.sender_name, line.content);
+                println!(
+                    "\n💬 {}: {}",
+                    Untrusted(&line.sender_name),
+                    Untrusted(&line.content)
+                );
                 print_prompt();
             }
             _ = announce.tick(), if !chat_only => {
@@ -1060,7 +1080,7 @@ async fn run_room_session(
                         observed
                             .connected_after
                             .insert(name.clone(), entered_at.elapsed().as_secs_f64());
-                        println!("\nConnected to {}. Audio is flowing.\n", name);
+                        println!("\nConnected to {}. Audio is flowing.\n", Untrusted(&name));
                         print_prompt();
                     }
                 }
@@ -1284,7 +1304,7 @@ impl CliBackend {
             for peer in &entered.peers {
                 println!(
                     "  - {} (id: {}, addr: {:?})",
-                    peer.name,
+                    Untrusted(&peer.name),
                     peer.id,
                     peer.get_sorted_candidates().first()
                 );
@@ -1403,7 +1423,7 @@ impl Backend for CliBackend {
         match event {
             RoomEvent::PeerJoined(peer) => {
                 self.names().insert(peer.id, peer.name.clone());
-                println!("\n📥 {} joined the room", peer.name);
+                println!("\n📥 {} joined the room", Untrusted(&peer.name));
                 print_prompt();
             }
             RoomEvent::PeerUpdated(peer) => {
@@ -1922,7 +1942,11 @@ async fn run_single_message(
     while start.elapsed() <= deadline {
         tokio::select! {
             Some(line) = rx_chat.recv() => {
-                println!("📥 {}: {}", line.sender_name, line.content);
+                println!(
+                    "📥 {}: {}",
+                    Untrusted(&line.sender_name),
+                    Untrusted(&line.content)
+                );
                 received_response = true;
                 // A small window for anything that follows.
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2012,6 +2036,23 @@ async fn run() -> Result<()> {
 mod tests {
     use super::*;
     use jamjam::audio::AudioDeviceId;
+
+    #[test]
+    fn text_from_someone_else_is_printed_without_its_control_characters() {
+        let name = "Mallory\u{1b}]52;c;ZWNobyBoaQ==\u{7}\u{1b}[2J\r\u{9b}x";
+        let shown = Untrusted(name).to_string();
+        assert!(!shown.chars().any(char::is_control), "{shown:?}");
+        assert_eq!(
+            shown,
+            "Mallory\\u{1b}]52;c;ZWNobyBoaQ==\\u{7}\\u{1b}[2J\\u{d}\\u{9b}x"
+        );
+    }
+
+    #[test]
+    fn text_from_someone_else_without_control_characters_is_printed_as_it_is() {
+        let name = "Ålice 🎸 \"quoted\" \\ 名前";
+        assert_eq!(Untrusted(name).to_string(), name);
+    }
 
     /// A session that is not running: the commands it is sent arrive on the returned receiver.
     fn controls() -> (Controls, std_mpsc::Receiver<Command>) {
