@@ -106,9 +106,11 @@ jobs:
       # the release job that holds the signing key restores none, and what the
       # drill builds (a release profile of the app, twice) is its own.
       # Only a run on develop saves them (the weekly rehearsal of the release,
-      # or one started by hand); runs for pull requests and tags only read, so
-      # they do not fill the repository's cache space.
+      # or one started by hand); runs for pull requests only read, so they do
+      # not fill the repository's cache space. A run for a tag reads none and
+      # builds from scratch, as the release build does.
       - name: Restore cargo registry
+        if: github.ref_type != 'tag'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/registry
@@ -117,6 +119,7 @@ jobs:
             cargo-registry-
 
       - name: Restore cargo git
+        if: github.ref_type != 'tag'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/git
@@ -126,6 +129,7 @@ jobs:
 
       - name: Restore cargo target
         id: cargo-target
+        if: github.ref_type != 'tag'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -139,7 +143,7 @@ jobs:
       # pins its version. Saved only by a run on develop, like the caches above.
       - name: Restore Tauri CLI (arm64 Linux)
         id: tauri-cli
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        if: github.ref_type != 'tag' && matrix.target == 'aarch64-unknown-linux-gnu'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-tauri

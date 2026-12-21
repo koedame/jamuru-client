@@ -715,6 +715,40 @@ fn the_release_job_publishes_sha256sums_and_attests_the_files_it_publishes() {
     }
 }
 
+#[test]
+fn the_update_drill_run_by_a_release_restores_nothing_from_a_cache() {
+    let workflow = std::fs::read_to_string(repo_file(".github/workflows/update-drill.yml"))
+        .expect("update-drill.yml");
+    let lines: Vec<&str> = workflow.lines().collect();
+    let restores: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.contains("uses: actions/cache") && !l.contains("actions/cache/save"))
+        .map(|(i, _)| i)
+        .collect();
+    assert!(
+        restores.len() >= 4,
+        "found no cache restore in update-drill.yml"
+    );
+    for at in restores {
+        let start = (0..=at)
+            .rev()
+            .find(|&i| lines[i].trim_start().starts_with("- "))
+            .expect("a step around the cache restore");
+        let condition = lines[start..=at]
+            .iter()
+            .map(|l| l.trim())
+            .find_map(|l| l.strip_prefix("if:"))
+            .map(str::trim);
+        assert!(
+            condition.is_some_and(|c| c.starts_with("github.ref_type != 'tag'")),
+            "the step at line {} of update-drill.yml restores a cache in a run for a tag: {:?}",
+            start + 1,
+            condition
+        );
+    }
+}
+
 fn repo_file(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)
 }
