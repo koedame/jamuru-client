@@ -141,8 +141,8 @@ pub fn validate_peer_name(name: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
-/// The starting value of [`AppConfig::usage_reporting`]: on only in a beta
-/// build. Reporting still waits for the terms of use to be agreed to.
+/// What [`AppConfig::usage_reporting_on`] answers until the user chooses: on
+/// only in a beta build. Reporting still waits for the terms of use.
 pub const fn default_usage_reporting() -> bool {
     cfg!(feature = "usage-reporting-default-on")
 }
@@ -285,12 +285,12 @@ pub struct AppConfig {
     #[serde(default)]
     pub language: Option<String>,
 
-    /// Whether the app may tell the jamuru server how it runs (`telemetry`).
-    /// A release build starts with it off until the user turns it on; a beta
-    /// build (feature `usage-reporting-default-on`) starts with it on, and
-    /// the user can turn it off at any time. A saved setting is kept as it is.
-    #[serde(default = "default_usage_reporting")]
-    pub usage_reporting: bool,
+    /// The user's choice on telling the jamuru server how the app runs
+    /// (`telemetry`). `None` until they choose, and then not written to the
+    /// file, so a beta build's starting value never carries into a release
+    /// build. Read it through [`AppConfig::usage_reporting_on`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_reporting: Option<bool>,
 
     /// Whether the app installs a new release by itself. On unless
     /// the user turns it off in `config.toml`.
@@ -364,7 +364,7 @@ impl Default for AppConfig {
             output_limiter: true,
             wasapi_mode: WasapiMode::default(),
             language: None,
-            usage_reporting: default_usage_reporting(),
+            usage_reporting: None,
             auto_update: true,
             buffer_asks: crate::network::buffer_request::Policy::default(),
             terms_version: None,
@@ -375,6 +375,22 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn usage_reporting_on(&self) -> bool {
+        self.usage_reporting.unwrap_or_else(default_usage_reporting)
+    }
+
+    pub fn with_usage_reporting_resolved(mut self) -> Self {
+        self.usage_reporting = Some(self.usage_reporting_on());
+        self
+    }
+
+    pub fn after_damaged_file() -> Self {
+        Self {
+            usage_reporting: Some(false),
+            ..Self::default()
+        }
+    }
+
     /// Whether the user has agreed to the terms of use in force
     /// ([`TERMS_VERSION`]).
     pub fn terms_accepted(&self) -> bool {
@@ -641,7 +657,7 @@ fn load_or_set_aside(
             };
             tracing::warn!("{set_aside}");
             Ok(LoadedConfig {
-                config: AppConfig::default(),
+                config: AppConfig::after_damaged_file(),
                 set_aside: Some(set_aside),
             })
         }
@@ -1234,7 +1250,7 @@ mod tests {
 
         let loaded = load_config_or_set_aside_from(&path).unwrap();
 
-        assert_eq!(loaded.config, AppConfig::default());
+        assert_eq!(loaded.config, AppConfig::after_damaged_file());
         let set_aside = loaded.set_aside.expect("the file was set aside");
         assert_eq!(set_aside.to, dir.path().join("config.toml.bak"));
         assert_eq!(fs::read_to_string(&set_aside.to).unwrap(), "preset = [");

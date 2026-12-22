@@ -890,14 +890,14 @@ async fn client_info() -> jamjam::network::ClientInfo {
         .map(|loaded| loaded.config)
         .unwrap_or_else(|e| {
             warn!("Could not read the saved settings for the client info: {e}");
-            jamjam::config::AppConfig::default()
+            jamjam::config::AppConfig::after_damaged_file()
         });
     tokio::task::spawn_blocking(move || {
         jamjam::telemetry::client_info(
             env!("CARGO_PKG_VERSION"),
             jamjam::telemetry::snapshot::app_start(&config),
             &config,
-            config.usage_reporting,
+            config.usage_reporting_on(),
             std::sync::Arc::new(jamjam::telemetry::snapshot::audio_env),
             jamjam::audio::LIST_TIMEOUT,
         )

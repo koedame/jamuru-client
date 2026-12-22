@@ -46,7 +46,8 @@ const MAX_STRING_LEN: usize = 128;
 /// a string longer than the schema allows, is dropped instead of making the
 /// whole line invalid.
 pub fn settings_for_report(config: &AppConfig) -> Map<String, Value> {
-    let Ok(Value::Object(items)) = serde_json::to_value(config) else {
+    let resolved = config.clone().with_usage_reporting_resolved();
+    let Ok(Value::Object(items)) = serde_json::to_value(resolved) else {
         return Map::new();
     };
     items

@@ -51,7 +51,7 @@ fn startup_from(loaded: Result<jamjam::config::LoadedConfig, String>) -> Startup
                 e
             );
             StartupConfig {
-                config: AppConfig::default(),
+                config: AppConfig::after_damaged_file(),
                 save_blocked: Some(e),
             }
         }
@@ -193,7 +193,7 @@ impl Default for ConfigState {
 /// Returns the current configuration (from file or defaults if file doesn't exist).
 #[tauri::command]
 pub fn config_load(state: tauri::State<'_, ConfigState>) -> Result<AppConfig, String> {
-    state.get()
+    state.get().map(AppConfig::with_usage_reporting_resolved)
 }
 
 /// Turn usage reporting on or off
@@ -202,7 +202,7 @@ pub fn config_set_usage_reporting(
     enabled: bool,
     state: tauri::State<'_, ConfigState>,
 ) -> Result<(), String> {
-    state.modify(|config| config.usage_reporting = enabled)?;
+    state.modify(|config| config.usage_reporting = Some(enabled))?;
     Ok(())
 }
 
@@ -419,7 +419,7 @@ mod tests {
     fn when_the_damaged_file_could_not_be_set_aside_the_defaults_are_used_and_saving_is_blocked() {
         let startup = startup_from(Err("no room for a backup".to_string()));
 
-        assert_eq!(startup.config, AppConfig::default());
+        assert_eq!(startup.config, AppConfig::after_damaged_file());
         assert_eq!(
             startup.save_blocked.as_deref(),
             Some("no room for a backup")
@@ -434,12 +434,12 @@ mod tests {
         let mut state = ConfigState::at(path.clone(), AppConfig::default());
         state.save_blocked = Some("no room for a backup".to_string());
 
-        let before = state.get().unwrap().usage_reporting;
+        let before = state.get().unwrap().usage_reporting_on();
 
-        let result = state.modify(|config| config.usage_reporting = !before);
+        let result = state.modify(|config| config.usage_reporting = Some(!before));
 
         assert!(result.is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "preset = [");
-        assert_eq!(state.get().unwrap().usage_reporting, before);
+        assert_eq!(state.get().unwrap().usage_reporting_on(), before);
     }
 }

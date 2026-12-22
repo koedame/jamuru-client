@@ -69,7 +69,9 @@ fn load_startup_config() -> config::StartupConfig {
 /// `config` as the usage reporter should read it: reporting is on only for a
 /// user who has agreed to the terms of use, whatever the saved setting says.
 fn with_usage_reporting_only_after_the_terms(mut config: config::AppConfig) -> config::AppConfig {
-    config.usage_reporting &= config.terms_accepted();
+    if !config.terms_accepted() {
+        config.usage_reporting = Some(false);
+    }
     config
 }
 

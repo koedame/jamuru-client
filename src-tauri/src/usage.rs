@@ -110,7 +110,7 @@ impl UsageState {
             jamjam::telemetry::state_dir(),
             app_version,
             transport,
-            config.usage_reporting,
+            config.usage_reporting_on(),
         ))
     }
 
@@ -291,7 +291,7 @@ impl UsageState {
     /// Follows a change of the `usage_reporting` setting. Turning it on
     /// reports this launch at once; turning it off throws away what was kept.
     pub fn apply_setting(&self, config: &AppConfig) {
-        match (config.usage_reporting, self.reporter.is_enabled()) {
+        match (config.usage_reporting_on(), self.reporter.is_enabled()) {
             (true, false) => {
                 self.reporter.set_enabled(true);
                 if self.reporter.is_enabled() {
@@ -956,7 +956,7 @@ mod tests {
     /// The settings of a user who has reporting on.
     fn reporting_config() -> AppConfig {
         AppConfig {
-            usage_reporting: true,
+            usage_reporting: Some(true),
             ..AppConfig::default()
         }
     }
@@ -1007,7 +1007,7 @@ mod tests {
         let usage = reading_devices_with(&app, named_microphone_reader());
         let config = AppConfig {
             input_device_id: Some("coreaudio:Taro's AirPods".to_string()),
-            usage_reporting: true,
+            usage_reporting: Some(true),
             ..AppConfig::default()
         };
 

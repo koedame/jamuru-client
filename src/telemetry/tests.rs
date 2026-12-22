@@ -155,20 +155,52 @@ fn when_usage_reporting_is_off_no_install_id_is_made() {
 fn when_the_user_config_defaults_are_used_usage_reporting_follows_the_build() {
     // A beta build starts with it on, a release build with it off.
     let on_in_this_build = cfg!(feature = "usage-reporting-default-on");
-    assert_eq!(AppConfig::default().usage_reporting, on_in_this_build);
+    assert_eq!(AppConfig::default().usage_reporting_on(), on_in_this_build);
 
     // A settings file from before the setting existed.
     let config: AppConfig = toml::from_str("buffer_size = 128").unwrap();
-    assert_eq!(config.usage_reporting, on_in_this_build);
+    assert_eq!(config.usage_reporting_on(), on_in_this_build);
 }
 
 #[test]
 fn when_the_user_chose_usage_reporting_the_saved_choice_wins_in_every_build() {
     let off: AppConfig = toml::from_str("usage_reporting = false").unwrap();
-    assert!(!off.usage_reporting);
+    assert!(!off.usage_reporting_on());
 
     let on: AppConfig = toml::from_str("usage_reporting = true").unwrap();
-    assert!(on.usage_reporting);
+    assert!(on.usage_reporting_on());
+}
+
+#[test]
+fn when_the_user_never_chose_usage_reporting_saving_the_settings_does_not_write_it() {
+    let config = AppConfig {
+        terms_version: Some(1),
+        ..AppConfig::default()
+    };
+
+    let saved = toml::to_string(&config).unwrap();
+
+    assert!(!saved.contains("usage_reporting"), "{saved}");
+}
+
+#[test]
+fn when_the_user_never_chose_usage_reporting_what_is_read_out_carries_the_value_in_effect() {
+    let config = AppConfig::default();
+
+    let resolved = config.clone().with_usage_reporting_resolved();
+
+    assert_eq!(resolved.usage_reporting, Some(config.usage_reporting_on()));
+}
+
+#[test]
+fn when_the_settings_file_is_damaged_usage_reporting_stays_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "usage_reporting = false\npreset = [").unwrap();
+
+    let loaded = crate::config::load_config_or_set_aside_from(&path).unwrap();
+
+    assert!(!loaded.config.usage_reporting_on());
 }
 
 #[test]
@@ -661,7 +693,8 @@ fn when_a_setting_is_added_it_is_sent_unless_it_is_left_out() {
     // Whatever the settings file can hold (every item, set or not) is what is
     // sent, minus the two. A setting added to `AppConfig` tomorrow appears
     // here without this test or the reporter being touched.
-    let everything = serde_json::to_value(AppConfig::default()).unwrap();
+    let everything =
+        serde_json::to_value(AppConfig::default().with_usage_reporting_resolved()).unwrap();
     let mut expected: Vec<&String> = everything
         .as_object()
         .unwrap()
