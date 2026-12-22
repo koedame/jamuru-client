@@ -72,6 +72,11 @@ updates:
       # unrelated. Move it together with `windows`, by hand.
       - dependency-name: "windows-core"
         update-types: ["version-update:semver-major"]
+      # `windows` itself for the same reason: the app's copy is the one
+      # webview2-com is built on, so a newer line does not compile in src-tauri.
+      # Patch releases and security updates still arrive.
+      - dependency-name: "windows"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "npm"
     target-branch: "develop"
