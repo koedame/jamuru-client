@@ -160,6 +160,8 @@ pub struct Shared {
     pub reconnect_count: Arc<AtomicU64>,
     /// How many times an established link was given up for silence, over every link
     pub silence_giveups: Arc<AtomicU64>,
+    /// How many links never came up: the check of the peer's addresses ended in an error or ended early
+    pub link_failures: Arc<AtomicU64>,
     /// How the session's first link came up, once the audio thread has one
     pub link_facts: Arc<RwLock<Option<Arc<LinkFacts>>>>,
     /// What went wrong with the audio received on each link and when. The last session's stay
@@ -217,6 +219,7 @@ impl Shared {
             adjusted_delay_us: Arc::new(AtomicU32::new(0)),
             reconnect_count: Arc::new(AtomicU64::new(0)),
             silence_giveups: Arc::new(AtomicU64::new(0)),
+            link_failures: Arc::new(AtomicU64::new(0)),
             link_facts: Arc::new(RwLock::new(None)),
             flights: Arc::new(RwLock::new(Vec::new())),
             input_limited_frames: Arc::new(AtomicU64::new(0)),
@@ -250,6 +253,7 @@ impl Shared {
         self.adjusted_delay_us.store(0, Ordering::SeqCst);
         self.reconnect_count.store(0, Ordering::SeqCst);
         self.silence_giveups.store(0, Ordering::SeqCst);
+        self.link_failures.store(0, Ordering::SeqCst);
         if let Ok(mut facts) = self.link_facts.write() {
             *facts = None;
         }

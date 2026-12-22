@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
-pub use crate::network::LinkRoute;
+pub use crate::network::{CandidateOrigin, LinkRoute, UpnpResult};
 
 /// The schema version written to every line (`v`).
 pub const SCHEMA_VERSION: u32 = 1;
@@ -184,6 +184,19 @@ pub struct SessionEnd {
     /// Whether that address was picked because it answered a probe.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route_confirmed: Option<bool>,
+    /// How the peer came to publish that address: one of its own interfaces, what STUN saw, or
+    /// a port its router was asked to forward. Left out when the peer did not publish it as a
+    /// candidate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_origin: Option<CandidateOrigin>,
+    /// How asking the user's own router to forward the audio port went. Left out when the
+    /// room was not told an address of the session (no audio socket was there to ask for).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upnp: Option<UpnpResult>,
+    /// How many links never came up: the check of a peer's addresses ended in an error, or
+    /// ended early. A link that came up and fell silent later is not one of these (it is
+    /// the error `no_packets`).
+    pub link_failures: u32,
     /// Milliseconds from starting to connect to the link going up.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connect_ms: Option<u64>,

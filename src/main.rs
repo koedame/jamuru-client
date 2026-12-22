@@ -23,10 +23,10 @@ use jamjam::audio_session::{self, Command, InputSignal, LinkTarget, Params, Runn
 use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::{
     bind_audio_std, gather_candidates_on, server_clock_offset_secs, with_mappings_seen,
-    AddressCandidate, ConnectionStats, EnterError, EnterRequest, Entered, Gathered,
-    LatencyBreakdown, LinkClaim, LinkHealth, LinkIdentity, LinkSnapshot, LocalLatencyInfo,
-    NetworkError, PeerLatencyInfo, PortMapping, RoomEntry, RoomInfo, SignalingClient,
-    SignalingConnection, SignalingMessage, CLOCK_SKEW_NOTICE_SECS,
+    AddressCandidate, CandidateOrigins, ConnectionStats, EnterError, EnterRequest, Entered,
+    Gathered, LatencyBreakdown, LinkClaim, LinkHealth, LinkIdentity, LinkSnapshot,
+    LocalLatencyInfo, NetworkError, PeerLatencyInfo, PortMapping, RoomEntry, RoomInfo,
+    SignalingClient, SignalingConnection, SignalingMessage, UpnpResult, CLOCK_SKEW_NOTICE_SECS,
 };
 use uuid::Uuid;
 
@@ -890,14 +890,14 @@ async fn client_info() -> jamjam::network::ClientInfo {
         .map(|loaded| loaded.config)
         .unwrap_or_else(|e| {
             warn!("Could not read the saved settings for the client info: {e}");
-            jamjam::config::AppConfig::default()
+            jamjam::config::AppConfig::after_damaged_file()
         });
     tokio::task::spawn_blocking(move || {
         jamjam::telemetry::client_info(
             env!("CARGO_PKG_VERSION"),
             jamjam::telemetry::snapshot::app_start(&config),
             &config,
-            config.usage_reporting,
+            config.usage_reporting_on(),
             std::sync::Arc::new(jamjam::telemetry::snapshot::audio_env),
             jamjam::audio::LIST_TIMEOUT,
         )
@@ -1530,6 +1530,7 @@ impl Backend for CliBackend {
         _conn: u32,
         peer: Uuid,
         candidates: Vec<SocketAddr>,
+        origins: CandidateOrigins,
         link_key: String,
         advertised_just_now: bool,
     ) -> Result<(), String> {
@@ -1544,7 +1545,14 @@ impl Backend for CliBackend {
             candidates.len()
         );
         session
-            .link(peer, &name, candidates, link_key, advertised_just_now)
+            .link(
+                peer,
+                &name,
+                candidates,
+                origins,
+                link_key,
+                advertised_just_now,
+            )
             .map_err(|e| e.to_string())
     }
 
@@ -1661,11 +1669,13 @@ impl AudioSession {
         let Gathered {
             candidates,
             port_mapping,
+            ..
         } = gather_candidates_on(&socket, settings.open_router_port)
             .await
             .unwrap_or(Gathered {
                 candidates: Vec::new(),
                 port_mapping: None,
+                router: UpnpResult::Off,
             });
         info!("Gathered {} address candidates", candidates.len());
 
@@ -1767,6 +1777,7 @@ impl AudioSession {
         peer: Uuid,
         name: &str,
         candidates: Vec<SocketAddr>,
+        origins: CandidateOrigins,
         link_key: String,
         advertised_just_now: bool,
     ) -> Result<()> {
@@ -1777,6 +1788,7 @@ impl AudioSession {
             .send(Command::Link(Box::new(LinkTarget {
                 peer,
                 candidates,
+                origins,
                 link: (self.identity.clone(), link_key),
                 advertised_just_now,
             })))

@@ -7,7 +7,8 @@ use serde_json::Value;
 
 use super::*;
 use crate::config::{config_dir, AppConfig};
-use crate::network::{AddressCandidate, LinkFacts, LinkSnapshot};
+use crate::network::{AddressCandidate, CandidateOrigin, LinkFacts, LinkSnapshot, UpnpResult};
+use std::net::SocketAddr;
 
 // -- helpers ------------------------------------------------------------
 
@@ -122,8 +123,6 @@ fn audio_env() -> EventBody {
     })
 }
 
-// -- off by default -----------------------------------------------------
-
 #[tokio::test]
 async fn when_usage_reporting_is_off_nothing_is_collected_or_sent() {
     let dir = tempfile::tempdir().unwrap();
@@ -151,12 +150,55 @@ fn when_usage_reporting_is_off_no_install_id_is_made() {
 }
 
 #[test]
-fn when_the_user_config_defaults_are_used_usage_reporting_is_off() {
-    assert!(!AppConfig::default().usage_reporting);
+fn when_the_user_config_defaults_are_used_usage_reporting_follows_the_build() {
+    // A beta build starts with it on, a release build with it off.
+    let on_in_this_build = cfg!(feature = "usage-reporting-default-on");
+    assert_eq!(AppConfig::default().usage_reporting_on(), on_in_this_build);
 
     // A settings file from before the setting existed.
     let config: AppConfig = toml::from_str("buffer_size = 128").unwrap();
-    assert!(!config.usage_reporting);
+    assert_eq!(config.usage_reporting_on(), on_in_this_build);
+}
+
+#[test]
+fn when_the_user_chose_usage_reporting_the_saved_choice_wins_in_every_build() {
+    let off: AppConfig = toml::from_str("usage_reporting = false").unwrap();
+    assert!(!off.usage_reporting_on());
+
+    let on: AppConfig = toml::from_str("usage_reporting = true").unwrap();
+    assert!(on.usage_reporting_on());
+}
+
+#[test]
+fn when_the_user_never_chose_usage_reporting_saving_the_settings_does_not_write_it() {
+    let config = AppConfig {
+        terms_version: Some(1),
+        ..AppConfig::default()
+    };
+
+    let saved = toml::to_string(&config).unwrap();
+
+    assert!(!saved.contains("usage_reporting"), "{saved}");
+}
+
+#[test]
+fn when_the_user_never_chose_usage_reporting_what_is_read_out_carries_the_value_in_effect() {
+    let config = AppConfig::default();
+
+    let resolved = config.clone().with_usage_reporting_resolved();
+
+    assert_eq!(resolved.usage_reporting, Some(config.usage_reporting_on()));
+}
+
+#[test]
+fn when_the_settings_file_is_damaged_usage_reporting_stays_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "usage_reporting = false\npreset = [").unwrap();
+
+    let loaded = crate::config::load_config_or_set_aside_from(&path).unwrap();
+
+    assert!(!loaded.config.usage_reporting_on());
 }
 
 #[test]
@@ -649,7 +691,8 @@ fn when_a_setting_is_added_it_is_sent_unless_it_is_left_out() {
     // Whatever the settings file can hold (every item, set or not) is what is
     // sent, minus the two. A setting added to `AppConfig` tomorrow appears
     // here without this test or the reporter being touched.
-    let everything = serde_json::to_value(AppConfig::default()).unwrap();
+    let everything =
+        serde_json::to_value(AppConfig::default().with_usage_reporting_resolved()).unwrap();
     let mut expected: Vec<&String> = everything
         .as_object()
         .unwrap()
@@ -1006,9 +1049,136 @@ fn when_the_link_came_up_the_session_end_says_which_kind_of_route_and_how_long_i
 fn when_no_link_came_up_the_route_and_the_times_are_left_out_of_session_end() {
     let json = serde_json::to_value(SessionTally::new().finish(EndReason::Disconnected)).unwrap();
 
-    for key in ["route", "route_confirmed", "connect_ms", "first_audio_ms"] {
+    for key in [
+        "route",
+        "route_confirmed",
+        "route_origin",
+        "upnp",
+        "connect_ms",
+        "first_audio_ms",
+    ] {
         assert!(json.get(key).is_none(), "{key} was written as {json}");
     }
+}
+
+/// A line of `end`, checked against the schema, as the reporter would send it.
+fn sent_as_line(end: SessionEnd) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let (reporter, _) = reporter(dir.path(), true);
+    reporter.record(EventBody::SessionEnd(end));
+    let line = lines(&reporter.preview_ndjson()).remove(0);
+    assert_valid(&line);
+    line
+}
+
+#[test]
+fn when_the_router_was_asked_the_session_end_says_how_it_went_in_the_words_the_schema_lists() {
+    let words = [
+        (UpnpResult::Opened, "opened"),
+        (UpnpResult::Off, "off"),
+        (UpnpResult::NoRouter, "no_router"),
+        (UpnpResult::NotPublic, "not_public"),
+        (UpnpResult::Refused, "refused"),
+        (UpnpResult::TimedOut, "timed_out"),
+    ];
+    for (result, word) in words {
+        let mut tally = SessionTally::new();
+        tally.set_upnp(Some(result));
+
+        let line = sent_as_line(tally.finish(EndReason::Left));
+
+        assert_eq!(line["upnp"], word);
+    }
+}
+
+#[test]
+fn when_no_address_was_told_with_the_router_asked_the_upnp_is_left_out() {
+    let mut tally = SessionTally::new();
+    tally.set_upnp(Some(UpnpResult::Opened));
+    tally.set_upnp(None);
+
+    let json = serde_json::to_value(tally.finish(EndReason::Left)).unwrap();
+
+    assert!(json.get("upnp").is_none(), "{json}");
+}
+
+#[test]
+fn when_the_link_is_on_an_address_the_peer_published_the_session_end_says_how_it_came_to_be() {
+    let peer: SocketAddr = "203.0.113.7:5000".parse().unwrap();
+    let lan: SocketAddr = "192.168.1.20:5000".parse().unwrap();
+    let words = [
+        (CandidateOrigin::RouterMapped, "router_mapped"),
+        (CandidateOrigin::Stun, "stun"),
+        (CandidateOrigin::Host, "host"),
+    ];
+    for (origin, word) in words {
+        let facts = LinkFacts::new();
+        facts.set_candidate_origins(vec![(lan, CandidateOrigin::Host), (peer, origin)]);
+        facts.link_up(peer, true, Instant::now());
+        let mut tally = SessionTally::new();
+        tally.set_link(facts.snapshot());
+
+        let line = sent_as_line(tally.finish(EndReason::Left));
+
+        assert_eq!(line["route_origin"], word);
+    }
+}
+
+#[test]
+fn when_the_link_is_on_an_address_the_peer_did_not_publish_the_origin_is_left_out() {
+    let facts = LinkFacts::new();
+    facts.set_candidate_origins(vec![(
+        "192.168.1.20:5000".parse().unwrap(),
+        CandidateOrigin::Host,
+    )]);
+    facts.link_up("203.0.113.7:5000".parse().unwrap(), false, Instant::now());
+    let mut tally = SessionTally::new();
+    tally.set_link(facts.snapshot());
+
+    let json = serde_json::to_value(tally.finish(EndReason::Left)).unwrap();
+
+    assert_eq!(json["route"], "public");
+    assert!(json.get("route_origin").is_none(), "{json}");
+}
+
+#[test]
+fn when_the_link_moves_to_another_address_the_origin_follows_it() {
+    let first: SocketAddr = "203.0.113.7:5000".parse().unwrap();
+    let second: SocketAddr = "203.0.113.7:5001".parse().unwrap();
+    let facts = LinkFacts::new();
+    facts.set_candidate_origins(vec![
+        (first, CandidateOrigin::Stun),
+        (second, CandidateOrigin::RouterMapped),
+    ]);
+    facts.link_up(first, true, Instant::now());
+    assert_eq!(facts.snapshot().route_origin, Some(CandidateOrigin::Stun));
+
+    facts.route_moved(second);
+
+    assert_eq!(
+        facts.snapshot().route_origin,
+        Some(CandidateOrigin::RouterMapped)
+    );
+}
+
+#[test]
+fn when_links_never_came_up_the_session_end_counts_them_even_with_no_link_at_all() {
+    let mut tally = SessionTally::new();
+    assert_eq!(
+        serde_json::to_value(tally.finish(EndReason::Left)).unwrap()["link_failures"],
+        0
+    );
+
+    tally.add_link_failures_total(1);
+    tally.add_link_failures_total(1);
+    tally.add_link_failures_total(2);
+    // The audio session started over: its counter restarted from zero
+    tally.add_link_failures_total(1);
+
+    let line = sent_as_line(tally.finish(EndReason::Disconnected));
+
+    assert_eq!(line["link_failures"], 3);
+    assert!(line.get("route").is_none(), "{line}");
 }
 
 #[test]

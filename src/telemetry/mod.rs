@@ -1,8 +1,7 @@
 //! Usage reporting: what the app tells the jamuru server about how it runs,
 //! when the user has turned "usage reporting" on.
 //!
-//! - **Off by default.** While it is off nothing is collected or sent, and
-//!   there is no install ID.
+//! - While it is off nothing is collected or sent, and there is no install ID.
 //! - **What is sent** is defined by `schema.json`: seven events (`app_start`,
 //!   `audio_env`, `session_start`, `session_end`, `error`, `crash`, `hang`),
 //!   each a line of JSON with the same envelope. Totals only; no audio, no

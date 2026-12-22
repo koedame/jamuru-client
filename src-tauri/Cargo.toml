@@ -151,7 +151,7 @@ debug-tools = [
 # Remote debugging: the beta build asks the server whether this installation is
 # enrolled and, if so, keeps a connection to the relay that lets it be operated.
 # Deliberately absent from `default`, like `e2e-control`.
-debug-remote = ["debug-tools"]
+debug-remote = ["debug-tools", "jamjam/usage-reporting-default-on"]
 # Lets the update drill (scripts/update-drill.py) break a build on
 # purpose. Absent from `default` and from every release build.
 update-drill = []

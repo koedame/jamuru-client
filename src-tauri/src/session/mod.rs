@@ -382,6 +382,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
         conn: u32,
         peer: Uuid,
         candidates: Vec<std::net::SocketAddr>,
+        origins: jamjam::network::CandidateOrigins,
         link_key: String,
         mut advertised_just_now: bool,
     ) -> Result<(), String> {
@@ -408,6 +409,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
             streaming::LinkTarget {
                 peer,
                 candidates,
+                origins,
                 link: (ours, link_key),
                 advertised_just_now,
             },

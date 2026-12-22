@@ -69,7 +69,9 @@ fn load_startup_config() -> config::StartupConfig {
 /// `config` as the usage reporter should read it: reporting is on only for a
 /// user who has agreed to the terms of use, whatever the saved setting says.
 fn with_usage_reporting_only_after_the_terms(mut config: config::AppConfig) -> config::AppConfig {
-    config.usage_reporting &= config.terms_accepted();
+    if !config.terms_accepted() {
+        config.usage_reporting = Some(false);
+    }
     config
 }
 
@@ -225,7 +227,6 @@ pub fn run() {
     // identity once at startup; it replaces account sign-in.
     app.manage(DeviceIdentityState::load());
 
-    // Usage reporting is off unless the user turned it on (`usage_reporting`).
     // The panic hook goes in after the logger's, so both run on a panic.
     let usage = UsageState::new(
         &with_usage_reporting_only_after_the_terms(startup_config.clone()),
