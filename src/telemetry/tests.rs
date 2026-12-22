@@ -123,8 +123,6 @@ fn audio_env() -> EventBody {
     })
 }
 
-// -- off by default -----------------------------------------------------
-
 #[tokio::test]
 async fn when_usage_reporting_is_off_nothing_is_collected_or_sent() {
     let dir = tempfile::tempdir().unwrap();
