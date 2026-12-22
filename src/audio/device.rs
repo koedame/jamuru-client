@@ -273,6 +273,30 @@ pub(crate) fn offered_channel_counts(
     counts
 }
 
+/// The sample format to open `device` with at `channels` channels and
+/// `sample_rate` Hz. `f32` when the device does not say what it offers.
+pub(crate) fn open_sample_format(
+    device: &cpal::Device,
+    input: bool,
+    channels: u16,
+    sample_rate: u32,
+) -> cpal::SampleFormat {
+    let chosen = if input {
+        super::sample_format::format_to_open(
+            device.supported_input_configs().into_iter().flatten(),
+            channels,
+            sample_rate,
+        )
+    } else {
+        super::sample_format::format_to_open(
+            device.supported_output_configs().into_iter().flatten(),
+            channels,
+            sample_rate,
+        )
+    };
+    chosen.unwrap_or(cpal::SampleFormat::F32)
+}
+
 /// The sample rate to open `input` devices at: `wanted` when the device offers
 /// it with at least `needed` channels, otherwise the offered rate nearest to
 /// it (the higher one when two are equally near). A device that does not say

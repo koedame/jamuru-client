@@ -130,6 +130,23 @@ impl<'a> Element<'a> {
             .map_err(|_| format!("{} did not become visible within {:?}", self.name, timeout))
     }
 
+    /// Waits until a user could operate the element: visible and not
+    /// disabled. Typing into a field reaches the app through an IPC
+    /// round-trip and a re-render, so a button that depends on the field
+    /// turns on a moment later - sooner on an idle machine, much later on a
+    /// loaded one.
+    pub fn wait_until_enabled(&self, timeout: std::time::Duration) -> DriverResult<()> {
+        super::wait_for(timeout, || self.is_enabled().unwrap_or(false))
+            .map_err(|_| format!("{} did not become enabled within {:?}", self.name, timeout))
+    }
+
+    /// Clicks the element once it is enabled, the way a user waits for a
+    /// button to light up before pressing it.
+    pub fn click_when_enabled(&self, timeout: std::time::Duration) -> DriverResult<()> {
+        self.wait_until_enabled(timeout)?;
+        self.click()
+    }
+
     pub fn wait_until_gone(&self, timeout: std::time::Duration) -> DriverResult<()> {
         super::wait_for(timeout, || !self.is_visible().unwrap_or(true))
             .map_err(|_| format!("{} was still visible after {:?}", self.name, timeout))

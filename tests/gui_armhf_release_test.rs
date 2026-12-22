@@ -1,5 +1,5 @@
 //! Guards the 32-bit ARM Linux build of the app: that
-//! every release carries its AppImage and deb, that nothing is published
+//! every release carries its AppImage (and no deb), that nothing is published
 //! without them, and that the release checks cover it the way they cover the
 //! x64 app.
 //!
@@ -77,26 +77,39 @@ fn when_a_release_is_made_the_armv7_app_goes_through_the_same_build_job_as_the_x
 fn when_a_release_is_made_nothing_is_published_without_the_armv7_app() {
     let release = job(&read(".github/workflows/release.yml"), "release");
 
-    for required in [
-        "[\"Linux armv7 AppImage\"]=\"artifacts/jamuru-linux-armv7/**/*.AppImage\"",
-        "[\"Linux armv7 deb\"]=\"artifacts/jamuru-linux-armv7/**/*.deb\"",
-    ] {
-        assert!(
-            release.contains(required),
-            "the release does not stop when {required} is missing"
-        );
-    }
+    let required = "[\"Linux armv7 AppImage\"]=\"artifacts/jamuru-linux-armv7/**/*.AppImage\"";
+    assert!(
+        release.contains(required),
+        "the release does not stop when {required} is missing"
+    );
     for published in [
         "artifacts/jamuru-linux-armv7/**/*.AppImage\n",
         "artifacts/jamuru-linux-armv7/**/*.AppImage.sig\n",
         "artifacts/jamuru-linux-armv7/**/jamuru-linux-armv7-bundled-libraries.txt\n",
-        "artifacts/jamuru-linux-armv7/**/*.deb\n",
     ] {
         assert!(
             release.contains(published),
             "the release does not upload {published}"
         );
     }
+}
+
+/// The .deb built against Ubuntu 22.04 depends on `libgtk-3-0`, which Debian 13
+/// and Ubuntu 24.04 name `libgtk-3-0t64` on armhf, so it installs nowhere.
+#[test]
+fn when_the_armv7_app_is_built_only_the_appimage_is_made_and_no_deb_is_published() {
+    let release = read(".github/workflows/release.yml");
+    let build = job(&release, "build");
+    let publish = job(&release, "release");
+
+    assert!(
+        build.contains("${{ matrix.cross == 'armhf' && '--bundles appimage' || '' }}"),
+        "the armv7 build makes bundles other than the AppImage"
+    );
+    assert!(
+        !publish.contains("jamuru-linux-armv7/**/*.deb"),
+        "the release still requires or uploads an armv7 deb"
+    );
 }
 
 /// Without its entry in the manifest an installed armv7 app would never be

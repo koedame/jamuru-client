@@ -168,9 +168,13 @@ impl<'a> ConnectionScreen<'a> {
         self.element(ROOT, "connection screen").text()
     }
 
-    /// Enters a code the way a user would: type, then press the button.
+    /// Enters a code the way a user would: type, wait for the button to
+    /// light up, then press it. Pressing straight after typing races the
+    /// app turning the typed text into screen state, which a loaded machine
+    /// loses.
     pub fn join_with_code(&self, code: &str) -> DriverResult<()> {
         self.invite_code_input().type_text(code)?;
-        self.join_button().click()
+        self.join_button()
+            .click_when_enabled(crate::pom::UI_TIMEOUT)
     }
 }

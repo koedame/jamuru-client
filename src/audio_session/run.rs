@@ -889,6 +889,16 @@ pub(super) async fn run(
                     clear_device_problem(device_problems, DeviceSide::Output);
                 }
             }
+            if playback.stop_playback_in_xrun_storm(now, crate::perf::output_xruns_total()) {
+                tracing::error!("The output kept dropping out; it is stopped");
+                note_trouble(
+                    device_problems,
+                    DeviceSide::Output,
+                    playback.device(),
+                    sample_rate,
+                    DeviceTrouble::Xruns,
+                );
+            }
         }
 
         // Check if we should still be active

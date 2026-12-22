@@ -81,7 +81,12 @@ jobs:
           # 32-bit ARM (armv7 / "armhf"; a NanoPi NEO, a Raspberry Pi running a
           # 32-bit OS), cross-compiled on the same Ubuntu release as the x64 app
           # so its glibc floor is the same. `cross` is what the steps
-          # below test for.
+          # below test for. Only the AppImage is built (`--bundles appimage`):
+          # a .deb built against Ubuntu 22.04's libraries depends on
+          # `libgtk-3-0`, which Debian 13 and Ubuntu 24.04 no longer provide
+          # for armhf (the 64-bit time_t move renamed it `libgtk-3-0t64`), so
+          # it installs on none of the 32-bit ARM systems in use today. The
+          # AppImage carries its own libraries.
           - os: ubuntu-latest
             runner: ubuntu-22.04
             target: armv7-unknown-linux-gnueabihf
@@ -150,7 +155,7 @@ jobs:
           } >> "${GITHUB_ENV}"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
@@ -230,7 +235,7 @@ jobs:
         # once). `shell: bash` so the same call works on every runner; the
         # path is quoted because a Windows one has backslashes.
         shell: bash
-        run: scripts/retry-transient.sh cargo tauri build --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json ${{ contains(needs.prepare.outputs.tag, '-') && format('--config src-tauri/tauri.updater.beta.conf.json --config "{0}/build-version.conf.json" --features debug-remote', runner.temp) || '' }}
+        run: scripts/retry-transient.sh cargo tauri build --target ${{ matrix.target }} ${{ matrix.cross == 'armhf' && '--bundles appimage' || '' }} --config src-tauri/tauri.updater.conf.json ${{ contains(needs.prepare.outputs.tag, '-') && format('--config src-tauri/tauri.updater.beta.conf.json --config "{0}/build-version.conf.json" --features debug-remote', runner.temp) || '' }}
 
       # The point of the fixed certificate is a requirement that does not
       # change between builds. Stops the build if the app came out ad-hoc
@@ -393,7 +398,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config cmake
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
@@ -454,7 +459,7 @@ jobs:
       - name: Display structure of downloaded files
         run: ls -R artifacts
 
-      - name: Verify all 13 release artifacts are present
+      - name: Verify all 12 release artifacts are present
         shell: bash
         run: |
           set -uo pipefail
@@ -470,7 +475,6 @@ jobs:
             ["Linux AppImage (64-bit ARM)"]="artifacts/jamuru-linux-arm64/**/*.AppImage"
             ["Linux deb (64-bit ARM)"]="artifacts/jamuru-linux-arm64/**/*.deb"
             ["Linux armv7 AppImage"]="artifacts/jamuru-linux-armv7/**/*.AppImage"
-            ["Linux armv7 deb"]="artifacts/jamuru-linux-armv7/**/*.deb"
             ["CLI for 32-bit ARM Linux"]="artifacts/jamuru-cli-linux-armv7/**/*.tar.gz"
             ["CLI for 64-bit ARM Linux"]="artifacts/jamuru-cli-linux-aarch64/**/*.tar.gz"
             ["CLI for 64-bit Windows"]="artifacts/jamuru-cli-windows-x64/**/*.zip"
@@ -492,7 +496,7 @@ jobs:
             ls -R artifacts >&2
             exit 1
           fi
-          echo "All 13 release artifacts present."
+          echo "All 12 release artifacts present."
 
       # What installed apps read to learn there is a newer release. It stops
       # the release, before anything is published, when the bundles would not
@@ -521,8 +525,8 @@ jobs:
             artifacts/jamuru-cli-*/**/*.tar.gz
             artifacts/jamuru-cli-*/**/*.zip
           )
-          if [ ${#files[@]} -lt 13 ]; then
-            echo "ERROR: expected at least 13 files for SHA256SUMS, found ${#files[@]}" >&2
+          if [ ${#files[@]} -lt 12 ]; then
+            echo "ERROR: expected at least 12 files for SHA256SUMS, found ${#files[@]}" >&2
             exit 1
           fi
           dups=$(printf '%s\n' "${files[@]##*/}" | sort | uniq -d)
@@ -554,7 +558,7 @@ jobs:
             SHA256SUMS
 
       - name: Create Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           # No target_commitish: the tag already exists (this job only runs for
@@ -576,7 +580,6 @@ jobs:
             artifacts/jamuru-linux-armv7/**/*.AppImage
             artifacts/jamuru-linux-armv7/**/*.AppImage.sig
             artifacts/jamuru-linux-armv7/**/jamuru-linux-armv7-bundled-libraries.txt
-            artifacts/jamuru-linux-armv7/**/*.deb
             artifacts/jamuru-macos-x64/**/*.dmg
             artifacts/jamuru-macos-x64/**/*.app.tar.gz
             artifacts/jamuru-macos-x64/**/*.app.tar.gz.sig

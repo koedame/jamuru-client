@@ -20,7 +20,7 @@ use std::time::Instant;
 #[cfg(target_os = "windows")]
 use super::AsioDuplex;
 use super::{
-    AudioConfig, AudioDeviceId, AudioEngine, AudioError, Heartbeat, StallGuard, Verdict,
+    AudioConfig, AudioDeviceId, AudioEngine, AudioError, Heartbeat, StallGuard, Verdict, XrunStorm,
     MAX_REOPENS, STALL_AFTER,
 };
 
@@ -42,6 +42,7 @@ pub struct DeviceSlot<T> {
     /// and of every stream opened after it
     heartbeat: Heartbeat,
     guard: StallGuard,
+    storm: XrunStorm,
     /// Whether a stream is open for the guard to watch
     streaming: bool,
     /// An open has just finished: the next [`watch`](Self::watch) starts the
@@ -65,6 +66,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
             opening: None,
             device,
             guard: StallGuard::new(STALL_AFTER, MAX_REOPENS, Instant::now()),
+            storm: XrunStorm::new(0, Instant::now()),
             streaming: true,
             just_opened: false,
         }
@@ -98,6 +100,21 @@ impl<T: Send + 'static> DeviceSlot<T> {
             return Verdict::Flowing;
         }
         self.guard.check(self.heartbeat.count(), now)
+    }
+
+    pub fn stop_playback_in_xrun_storm(&mut self, now: Instant, total: u64) -> bool {
+        if self.opening.is_some() || !self.streaming {
+            self.storm.restart(total, now);
+            return false;
+        }
+        if !self.storm.check(total, now) {
+            return false;
+        }
+        if let Some(engine) = self.engine.as_mut() {
+            engine.stop_playback();
+        }
+        self.streaming = false;
+        true
     }
 
     /// The device last asked for; `None` is the system default
@@ -285,6 +302,28 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn when_the_xruns_come_in_a_storm_the_stream_is_stopped_once_and_then_left_alone() {
+        let mut slot = slot();
+        let t0 = Instant::now();
+
+        assert!(!slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(100), 10));
+        assert!(slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(200), 500));
+        assert!(!slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(300), 1500));
+    }
+
+    #[test]
+    fn while_a_stream_is_being_opened_xruns_are_not_a_storm() {
+        let mut slot = slot();
+        let t0 = Instant::now();
+        slot.switch(None, |_| {
+            thread::sleep(Duration::from_millis(200));
+            Ok("opened")
+        });
+
+        assert!(!slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(100), 5000));
     }
 
     #[test]

@@ -255,19 +255,23 @@ fn determine_recommended_preset(
     audio: &AudioDiagnosticsResult,
     cpu: &CpuDiagnosticsResult,
 ) -> RecommendedPreset {
-    // If network is unstable, recommend high-quality (more buffering)
+    // Jitter above 10ms recommends balanced, whatever the stability grade: a
+    // link that is unstable because of its jitter gets more buffering, not the
+    // most conservative preset.
+    let jitter_ms = network.jitter_ms;
+    if jitter_ms.is_some_and(|jitter| jitter > 10.0) {
+        return RecommendedPreset::Balanced;
+    }
+
+    // If the network is unstable for another reason (packet loss), recommend
+    // high-quality (more buffering)
     if network.connection_stability == DiagnosticGrade::C {
         return RecommendedPreset::HighQuality;
     }
 
-    // If jitter is high, recommend balanced
-    if let Some(jitter_ms) = network.jitter_ms {
-        if jitter_ms > 10.0 {
-            return RecommendedPreset::HighQuality;
-        }
-        if jitter_ms > 3.0 {
-            return RecommendedPreset::Balanced;
-        }
+    // If jitter is moderate, recommend balanced
+    if jitter_ms.is_some_and(|jitter| jitter > 3.0) {
+        return RecommendedPreset::Balanced;
     }
 
     // If audio device doesn't support low buffer sizes, limit to balanced
@@ -424,22 +428,45 @@ mod tests {
         let cpu = cpu_with(DiagnosticGrade::A);
 
         let recommended = determine_recommended_preset(&network, &audio, &cpu);
-        assert_ne!(
+        assert_eq!(
             recommended,
-            RecommendedPreset::ZeroLatency,
-            "15ms of jitter must not recommend zero-latency"
-        );
-        assert!(
-            matches!(
-                recommended,
-                RecommendedPreset::Balanced | RecommendedPreset::HighQuality
-            ),
-            "15ms of jitter should recommend a buffered preset, got {:?}",
+            RecommendedPreset::Balanced,
+            "15ms of jitter should recommend balanced, got {:?}",
             recommended
         );
         assert!(
             !check_zero_latency_compatibility(&network, &audio, &cpu),
             "zero-latency must be reported as incompatible at 15ms of jitter"
+        );
+    }
+
+    /// Given jitter of 15ms on a link that is also graded unstable
+    /// Then balanced is still the recommended preset (the jitter decides)
+    #[test]
+    fn high_jitter_recommends_balanced_even_when_the_link_is_graded_unstable() {
+        let network = network_with(15.0, DiagnosticGrade::C);
+        assert_eq!(
+            determine_recommended_preset(
+                &network,
+                &audio_with(true),
+                &cpu_with(DiagnosticGrade::A)
+            ),
+            RecommendedPreset::Balanced
+        );
+    }
+
+    /// Given low jitter on a link that is graded unstable (packet loss)
+    /// Then high-quality is the recommended preset
+    #[test]
+    fn an_unstable_link_with_low_jitter_recommends_high_quality() {
+        let network = network_with(2.0, DiagnosticGrade::C);
+        assert_eq!(
+            determine_recommended_preset(
+                &network,
+                &audio_with(true),
+                &cpu_with(DiagnosticGrade::A)
+            ),
+            RecommendedPreset::HighQuality
         );
     }
 

@@ -388,7 +388,8 @@ impl<'a> SessionScreen<'a> {
     /// Sends a message the way a user would: type, then press send.
     pub fn send_chat(&self, message: &str) -> DriverResult<()> {
         self.chat_input().type_text(message)?;
-        self.chat_send_button().click()
+        self.chat_send_button()
+            .click_when_enabled(crate::pom::UI_TIMEOUT)
     }
 
     /// Waits for `text` to appear in any chat message. Delivery goes through
