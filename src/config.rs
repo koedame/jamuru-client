@@ -611,8 +611,8 @@ pub struct LoadedConfig {
 /// [`load_config`], but a damaged file does not stop the start: it is renamed
 /// to `config.toml.bak` (`.bak2`, ... when that is taken) and the defaults are
 /// used, so the next save cannot overwrite what the user had written.
-/// A missing file yields the defaults quietly. Fails only when the damaged
-/// file cannot be moved aside - the caller must then not save.
+/// A missing file yields the defaults quietly. Fails only when the damaged file
+/// cannot be moved aside or replaced - the caller must then not save.
 pub fn load_config_or_set_aside() -> Result<LoadedConfig, String> {
     load_config_or_set_aside_from(&config_path().ok_or(ConfigError::NoDirectory)?)
 }
@@ -658,7 +658,14 @@ fn load_or_set_aside(
             tracing::warn!("{set_aside}");
             let config = AppConfig::after_damaged_file();
             if let Err(e) = save_config_to(path, &config) {
-                tracing::warn!("Could not write fresh settings after {set_aside}: {e}");
+                let SetAside { from, to, reason } = set_aside;
+                let restored = fs::rename(&to, &from).map_or_else(
+                    |back| format!("; it is left at {to:?}: {back}"),
+                    |()| String::new(),
+                );
+                return Err(format!(
+                    "{reason}; and fresh settings could not be written: {e}{restored}"
+                ));
             }
             Ok(LoadedConfig {
                 config,
@@ -1271,6 +1278,20 @@ mod tests {
 
         assert_eq!(next.config.usage_reporting, Some(false));
         assert_eq!(next.set_aside, None);
+    }
+
+    #[test]
+    fn when_fresh_settings_cannot_be_written_the_damaged_file_stays_where_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "preset = [").unwrap();
+        fs::create_dir(path.with_extension("toml.partial")).unwrap();
+
+        let result = load_config_or_set_aside_from(&path);
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "preset = [");
+        assert!(!dir.path().join("config.toml.bak").exists());
     }
 
     #[test]
