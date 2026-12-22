@@ -434,10 +434,12 @@ mod tests {
         let mut state = ConfigState::at(path.clone(), AppConfig::default());
         state.save_blocked = Some("no room for a backup".to_string());
 
-        let result = state.modify(|config| config.usage_reporting = true);
+        let before = state.get().unwrap().usage_reporting;
+
+        let result = state.modify(|config| config.usage_reporting = !before);
 
         assert!(result.is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "preset = [");
-        assert!(!state.get().unwrap().usage_reporting);
+        assert_eq!(state.get().unwrap().usage_reporting, before);
     }
 }
