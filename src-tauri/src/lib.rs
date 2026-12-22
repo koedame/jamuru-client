@@ -225,7 +225,6 @@ pub fn run() {
     // identity once at startup; it replaces account sign-in.
     app.manage(DeviceIdentityState::load());
 
-    // Usage reporting is off unless the user turned it on (`usage_reporting`).
     // The panic hook goes in after the logger's, so both run on a panic.
     let usage = UsageState::new(
         &with_usage_reporting_only_after_the_terms(startup_config.clone()),
