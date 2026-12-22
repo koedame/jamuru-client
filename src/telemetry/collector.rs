@@ -161,10 +161,16 @@ impl UsageReporter {
     /// `launch_id` and `app_version` of another launch: for the crash of the
     /// launch before this one.
     fn push(&self, body: EventBody, from_launch: Option<(&str, &str)>) {
+        let mut state = self.state();
+        self.push_locked(&mut state, body, from_launch);
+    }
+
+    /// `push` for a caller that already holds the state lock and has more to
+    /// do under it.
+    fn push_locked(&self, state: &mut State, body: EventBody, from_launch: Option<(&str, &str)>) {
         if !self.is_enabled() {
             return;
         }
-        let mut state = self.state();
         let Some(install_id) = state.install_id.clone() else {
             return;
         };
@@ -255,17 +261,17 @@ impl UsageReporter {
 
     /// Closes the open session and records `session_end`. Does nothing when
     /// none is open.
+    ///
+    /// Taking the session and recording its end happen under one lock, so
+    /// two callers at once cannot both find it open and record two ends.
     pub fn end_session(&self, end_reason: EndReason) {
-        let Some(end) = self
-            .state()
-            .session
-            .as_ref()
-            .map(|s| s.tally.finish(end_reason))
-        else {
+        let mut state = self.state();
+        let Some(end) = state.session.as_ref().map(|s| s.tally.finish(end_reason)) else {
             return;
         };
-        self.record(EventBody::SessionEnd(end));
-        self.state().session = None;
+        // Recorded while the session is still open, so the line carries its ID.
+        self.push_locked(&mut state, EventBody::SessionEnd(end), None);
+        state.session = None;
     }
 
     /// Records the crash of the launch before this one, if it left a record,

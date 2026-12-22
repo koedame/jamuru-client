@@ -86,7 +86,7 @@ impl Side {
         let states = Arc::new(Mutex::new(Vec::<ConnectionState>::new()));
         spec.open(
             Connection::on(&self.mux).expect("connection"),
-            (&self.identity, Some(their_key)),
+            (&self.identity, their_key),
             Arc::new(PeerGain::default()),
             Arc::new(PeerMeter::default()),
             move |state| states.lock().unwrap().push(state),

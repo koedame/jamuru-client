@@ -6,14 +6,16 @@ name: Dependabot license notices
 # every dependency PR of it started red. This regenerates both files on the PR
 # branch and pushes them as one extra commit.
 #
-# `pull_request_target` is used because a Dependabot run of `pull_request` gets
-# a read-only token. That event runs the workflow of the base branch with a
-# write token, so the PR branch is checked out only to be read, under three
-# guards: only Dependabot's own same-repository PRs, only when the PR touches
-# nothing but manifests, lock files, workflows and the two notices (a person may
-# have pushed a fix to the PR, and the notices are what this job regenerates),
-# and the generation step has no token in its environment (`npm ci` runs without
-# install scripts, `cargo fetch` and `cargo about` do not run build scripts).
+# This runs on `pull_request`, not `pull_request_target`: GitHub blocks
+# `pull_request_target` by default in public repositories (the run ends as
+# `startup_failure` without any job) unless an Actions policy allows it. The job
+# asks for a write token with its own `permissions`, and the checkout is
+# limited by three guards: only Dependabot's own same-repository PRs, only when
+# the PR touches nothing but manifests, lock files, workflows and the two
+# notices (a person may have pushed a fix to the PR, and the notices are what
+# this job regenerates), and the generation step has no token in its
+# environment (`npm ci` runs without install scripts, `cargo fetch` and
+# `cargo about` do not run build scripts).
 #
 # The runs the push starts wait for approval (the pusher is the workflow's own
 # bot, not a collaborator), so they are approved here to get the PR's checks.
@@ -21,7 +23,7 @@ name: Dependabot license notices
 # falls behind, comment `@dependabot recreate`, which runs this again.
 
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - develop
     paths:
@@ -79,13 +81,13 @@ jobs:
 
       - name: Setup Rust
         if: steps.stale.outputs.stale == 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
 
       - name: Install cargo-about
         if: steps.stale.outputs.stale == 'true'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           # Pinned: the notices depend on the cargo-about version (scripts/third-party-licenses.py
           # refuses any other one), so the runner must use the one the script expects.
@@ -93,7 +95,7 @@ jobs:
 
       - name: Setup Node.js
         if: steps.stale.outputs.stale == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm

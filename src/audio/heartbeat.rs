@@ -124,6 +124,41 @@ impl StallGuard {
     }
 }
 
+pub const STORM_XRUNS: u64 = 100;
+
+pub const STORM_WINDOW: Duration = Duration::from_secs(1);
+
+#[derive(Debug)]
+pub struct XrunStorm {
+    window_start: Instant,
+    total_at_start: u64,
+}
+
+impl XrunStorm {
+    pub fn new(total: u64, now: Instant) -> Self {
+        Self {
+            window_start: now,
+            total_at_start: total,
+        }
+    }
+
+    pub fn restart(&mut self, total: u64, now: Instant) {
+        self.window_start = now;
+        self.total_at_start = total;
+    }
+
+    pub fn check(&mut self, total: u64, now: Instant) -> bool {
+        if total.saturating_sub(self.total_at_start) >= STORM_XRUNS {
+            self.restart(total, now);
+            return true;
+        }
+        if now.duration_since(self.window_start) >= STORM_WINDOW {
+            self.restart(total, now);
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +303,43 @@ mod tests {
         // The streams were opened at t0 and the loop starts 20 s later
         assert_eq!(guard.check(0, ms(t0, 20_000)), Verdict::Flowing);
         assert_eq!(guard.check(0, ms(t0, 20_500)), Verdict::Flowing);
+    }
+
+    #[test]
+    fn when_xruns_stay_few_the_output_is_not_in_a_storm() {
+        let t0 = Instant::now();
+        let mut storm = XrunStorm::new(0, t0);
+
+        for second in 1..=30u64 {
+            assert!(!storm.check(second * 5, ms(t0, second * 1000)));
+        }
+    }
+
+    #[test]
+    fn when_a_hundred_xruns_come_within_a_second_the_output_is_in_a_storm() {
+        let t0 = Instant::now();
+        let mut storm = XrunStorm::new(40, t0);
+
+        assert!(!storm.check(100, ms(t0, 100)));
+        assert!(storm.check(140, ms(t0, 300)));
+    }
+
+    #[test]
+    fn when_a_hundred_xruns_are_spread_over_many_seconds_the_output_is_not_in_a_storm() {
+        let t0 = Instant::now();
+        let mut storm = XrunStorm::new(0, t0);
+
+        for step in 1..=20u64 {
+            assert!(!storm.check(step * 10, ms(t0, step * 1000)));
+        }
+    }
+
+    #[test]
+    fn after_a_storm_is_told_the_count_starts_over() {
+        let t0 = Instant::now();
+        let mut storm = XrunStorm::new(0, t0);
+        assert!(storm.check(500, ms(t0, 200)));
+
+        assert!(!storm.check(550, ms(t0, 300)));
     }
 }

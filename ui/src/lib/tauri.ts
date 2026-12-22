@@ -359,6 +359,8 @@ export interface RecordingEnded {
   seconds: number;
   /** Stereo frames missing from the file because the disk writer fell behind */
   dropped_frames: number;
+  /** The same for the microphone's own file; 0 when it was not recorded */
+  self_dropped_frames: number;
   ended_by: RecordingEndedBy;
   /** What went wrong, for "write_failed" */
   error: string | null;
@@ -369,6 +371,7 @@ export interface RecordingStatus {
   recording: boolean;
   seconds: number;
   dropped_frames: number;
+  self_dropped_frames: number;
   file_name: string | null;
   /** The latest recording that ended, until the next one starts */
   last: RecordingEnded | null;
@@ -731,12 +734,6 @@ export type BandwidthStatus = 'sufficient' | 'marginal' | 'insufficient' | 'no_s
 export type AudioEncryption = 'encrypted' | 'negotiating';
 
 /**
- * The `connection_error` of a link that was never made because the peer's app is older than
- * the signed key exchange: it gave the server no key to check it by. Trying again cannot help.
- */
-export const PEER_APP_TOO_OLD = 'peer_app_too_old';
-
-/**
  * Network statistics
  */
 export interface NetworkStats {
@@ -980,7 +977,8 @@ export interface DeviceProblem {
    * "unresponsive": the driver did not answer in time. "failed": it refused.
    * "unsupported_format": it does not open at the session's sample rate.
    * "stalled": it is open but stopped delivering audio, and opening it again
-   * did not bring it back. "permission_pending": the system's question about
+   * did not bring it back. "xruns": the output kept dropping out and was stopped.
+   * "permission_pending": the system's question about
    * the microphone has not been answered. "permission_refused": the system
    * does not let the app use the microphone.
    */
@@ -989,6 +987,7 @@ export interface DeviceProblem {
     | "failed"
     | "unsupported_format"
     | "stalled"
+    | "xruns"
     | "permission_pending"
     | "permission_refused";
   /** The device's name, when the system's list has one for it */

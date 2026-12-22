@@ -45,15 +45,37 @@ use super::room_recorder::{FileTap, RoomRecorder};
 /// (peer), `C` (mix).
 const SOURCES: usize = 3;
 
-/// Frames of headroom each source's ring keeps beyond a writer poll, so a
-/// callback arriving a little late does not starve the others (same
-/// reasoning as [`super::monitor::MONITOR_MARGIN_FRAMES`]).
-const RING_FRAMES: usize = 64;
-
 /// How often the writer thread polls the three rings and writes a block to
 /// the sink. Short enough that a DAW/OBS recording it hears no more than this
 /// much extra delay; long enough not to busy-loop.
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+/// The longest audio callback, in stereo frames, one push is expected to
+/// carry: a device buffer of 2048 frames (the largest the common ASIO and
+/// ALSA devices offer by default). A ring has to take one such push whole,
+/// because a push that does not fit is dropped whole.
+const MAX_CALLBACK_FRAMES: usize = 2048;
+
+/// Stereo frames the writer collects per poll at `sample_rate`.
+fn poll_frames(sample_rate: u32) -> usize {
+    ((sample_rate as f64 * POLL_INTERVAL.as_secs_f64()).round() as usize).max(1)
+}
+
+/// Stereo frames one source's ring holds at `sample_rate`: a whole callback of
+/// [`MAX_CALLBACK_FRAMES`] on top of two polls' worth, so a writer that is a
+/// poll late still finds the ring with room for the next callback.
+fn ring_frames(sample_rate: u32) -> usize {
+    2 * poll_frames(sample_rate) + MAX_CALLBACK_FRAMES
+}
+
+/// The same capacity in `f32` samples (2 per stereo frame), which is what the
+/// ring counts in.
+fn ring_samples(sample_rate: u32) -> usize {
+    ring_frames(sample_rate) * 2
+}
+
+/// The rate [`RecordingTap::for_wiring_tests`] sizes its ring for.
+const WIRING_TEST_SAMPLE_RATE: u32 = 48_000;
 
 /// Channels this device exposes: `A` (self, dry) + `B` (peer, dry) + `C`
 /// (mix, post-fader), 2ch each.
@@ -166,14 +188,16 @@ struct RecordingSource {
     /// Whether there is a virtual output to feed. Without one the taps push
     /// nothing to it.
     live: bool,
+    sample_rate: u32,
 }
 
 impl RecordingSource {
-    fn new(live: bool) -> Self {
-        let (_, consumer) = RingBuffer::new(RING_FRAMES * 2);
+    fn new(live: bool, sample_rate: u32) -> Self {
+        let (_, consumer) = RingBuffer::new(ring_samples(sample_rate));
         Self {
             consumer: Arc::new(Mutex::new(consumer)),
             live,
+            sample_rate,
         }
     }
 
@@ -186,7 +210,7 @@ impl RecordingSource {
                 file: None,
             };
         }
-        let (producer, consumer) = RingBuffer::new(RING_FRAMES * 2);
+        let (producer, consumer) = RingBuffer::new(ring_samples(self.sample_rate));
         // Blocking here is fine: this runs on the thread that (re)starts the
         // callback, never on the callback itself.
         if let Ok(mut guard) = self.consumer.lock() {
@@ -218,7 +242,7 @@ impl RecordingTap {
     /// reach `A`/`B`/`C`, and in what state (pre- or post-fader) - without a
     /// PipeWire daemon.
     pub fn for_wiring_tests() -> (Self, Consumer<f32>) {
-        let (producer, consumer) = RingBuffer::new(RING_FRAMES * 2);
+        let (producer, consumer) = RingBuffer::new(ring_samples(WIRING_TEST_SAMPLE_RATE));
         (
             Self {
                 producer: Some(producer),
@@ -319,19 +343,19 @@ impl RecordingFeed {
         sink: Option<VirtualOutputSink>,
     ) -> Self {
         let live = sink.is_some();
-        let a = RecordingSource::new(live);
-        let b = RecordingSource::new(live);
-        let c = RecordingSource::new(live);
+        let a = RecordingSource::new(live, sample_rate);
+        let b = RecordingSource::new(live, sample_rate);
+        let c = RecordingSource::new(live, sample_rate);
         let stop = Arc::new(AtomicBool::new(false));
 
         let writer = sink.and_then(|sink| {
-            let block_frames = (sample_rate as f32 * POLL_INTERVAL.as_secs_f32()).round() as usize;
+            let block_frames = poll_frames(sample_rate);
             std::thread::Builder::new()
                 .name("jamuru-recording-writer".into())
                 .spawn({
                     let stop = stop.clone();
                     let sources = [a.consumer.clone(), b.consumer.clone(), c.consumer.clone()];
-                    move || writer_loop(sink, sources, block_frames.max(1), stop)
+                    move || writer_loop(sink, sources, block_frames, stop)
                 })
                 .ok()
         });
@@ -383,6 +407,10 @@ impl Drop for RecordingFeed {
 /// 6ch block to `sink`. A source with nothing (yet) available contributes
 /// silence for the frames it is short, so one quiet source (no peer
 /// connected, mic muted) never stalls the other two.
+///
+/// A block is `block_frames` long, or longer when a source holds more than
+/// that: a callback that carries several polls' worth at once is written out
+/// whole, so the rings (which hold a full callback) never build up delay.
 fn writer_loop(
     mut sink: VirtualOutputSink,
     sources: [Arc<Mutex<Consumer<f32>>>; SOURCES],
@@ -391,8 +419,15 @@ fn writer_loop(
 ) {
     let mut block = vec![0.0_f32; block_frames * CHANNELS];
     while !stop.load(Ordering::Relaxed) {
+        let frames = sources
+            .iter()
+            .map(pending_frames)
+            .max()
+            .unwrap_or(0)
+            .max(block_frames);
+        block.resize(frames * CHANNELS, 0.0);
         for (source_index, source) in sources.iter().enumerate() {
-            take_stereo_or_silence(source, &mut block, source_index * 2, block_frames);
+            take_stereo_or_silence(source, &mut block, source_index * 2, frames);
         }
         if sink.write_frames(&block).is_err() {
             // The writer process died (e.g. PipeWire restarted); nothing to
@@ -401,6 +436,11 @@ fn writer_loop(
         }
         std::thread::sleep(POLL_INTERVAL);
     }
+}
+
+/// Stereo frames waiting in `source`.
+fn pending_frames(source: &Arc<Mutex<Consumer<f32>>>) -> usize {
+    source.lock().map_or(0, |consumer| consumer.slots() / 2)
 }
 
 /// Reads up to `block_frames` stereo frames from `source` into `block` at
@@ -588,6 +628,42 @@ mod tests {
     }
 
     #[test]
+    fn when_a_callback_pushes_256_frames_the_writer_reads_every_one_of_them() {
+        let source = RecordingSource::new(true, 48_000);
+        let mut tap = source.tap();
+        let stereo: Vec<f32> = (0..512).map(|i| i as f32).collect();
+
+        tap.push_stereo(&stereo);
+
+        let mut block = vec![-1.0_f32; 256 * CHANNELS];
+        take_stereo_or_silence(&source.consumer, &mut block, 0, 256);
+        for frame in 0..256 {
+            assert_eq!(
+                (block[frame * CHANNELS], block[frame * CHANNELS + 1]),
+                (stereo[frame * 2], stereo[frame * 2 + 1]),
+                "frame {frame} was dropped or silenced"
+            );
+        }
+    }
+
+    #[test]
+    fn when_a_callback_of_the_longest_length_arrives_after_a_late_poll_it_still_fits_whole() {
+        for rate in [44_100_u32, 48_000, 96_000, 192_000] {
+            let source = RecordingSource::new(true, rate);
+            let mut tap = source.tap();
+            // The writer is a poll late: a poll's worth is still in the ring
+            tap.push_stereo(&vec![0.5; poll_frames(rate) * 2]);
+            tap.push_stereo(&vec![0.25; MAX_CALLBACK_FRAMES * 2]);
+
+            assert_eq!(
+                pending_frames(&source.consumer),
+                poll_frames(rate) + MAX_CALLBACK_FRAMES,
+                "a push was dropped at {rate} Hz"
+            );
+        }
+    }
+
+    #[test]
     fn test_take_stereo_or_silence_leaves_other_channels_untouched() {
         let (_producer, consumer) = RingBuffer::<f32>::new(16);
         let source = Arc::new(Mutex::new(consumer));
@@ -642,7 +718,7 @@ mod tests {
 
     #[test]
     fn test_retapping_a_recording_source_moves_the_writer_to_the_new_ring() {
-        let source = RecordingSource::new(true);
+        let source = RecordingSource::new(true, 48_000);
         let mut old_tap = source.tap();
         old_tap.push_stereo(&[9.0, 9.0]);
 

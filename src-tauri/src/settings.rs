@@ -1544,7 +1544,7 @@ mod tests {
         }
 
         fn saved(dir: &tempfile::TempDir) -> AppConfig {
-            config::load_config_from(&dir.path().join("config.toml")).unwrap()
+            jamjam::config::load_config_from(&dir.path().join("config.toml")).unwrap()
         }
 
         #[tokio::test]

@@ -358,52 +358,40 @@ impl Packet {
 
 /// Latency ping payload for RTT measurement
 ///
-/// Binary format (12 bytes, 20 with the wall-clock time):
+/// Binary format (20 bytes):
 /// - sent_time_us: 8 bytes (big-endian, microseconds since arbitrary epoch)
 /// - ping_sequence: 4 bytes (big-endian)
 /// - sent_wall_us: 8 bytes (big-endian, microseconds since the Unix epoch on the
-///   sender's clock), appended after the fixed fields so a peer that does not know
-///   it still reads the rest and ignores the trailing bytes
+///   sender's clock). A payload shorter than that is not a ping
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LatencyPing {
     /// Monotonic timestamp when ping was sent (microseconds)
     pub sent_time_us: u64,
     /// Sequence number for this ping
     pub ping_sequence: u32,
-    /// The sender's clock when the ping was sent, `None` from a peer that does not send it
-    ///
-    pub sent_wall_us: Option<u64>,
+    /// The sender's clock when the ping was sent
+    pub sent_wall_us: u64,
 }
 
 impl LatencyPing {
-    /// Size of the fixed part of a serialized LatencyPing in bytes
-    pub const SIZE: usize = 12;
-
-    /// Size with the wall-clock time
-    pub const SIZE_WITH_WALL: usize = Self::SIZE + 8;
+    /// Size of a serialized LatencyPing in bytes
+    pub const SIZE: usize = 20;
 
     /// Serialize to bytes
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(Self::SIZE_WITH_WALL);
+        let mut buf = Vec::with_capacity(Self::SIZE);
         buf.extend_from_slice(&self.sent_time_us.to_be_bytes());
         buf.extend_from_slice(&self.ping_sequence.to_be_bytes());
-        if let Some(wall) = self.sent_wall_us {
-            buf.extend_from_slice(&wall.to_be_bytes());
-        }
+        buf.extend_from_slice(&self.sent_wall_us.to_be_bytes());
         buf
     }
 
     /// Deserialize from bytes
     pub fn from_bytes(data: &[u8]) -> Option<Self> {
-        if data.len() < Self::SIZE {
-            return None;
-        }
         Some(Self {
-            sent_time_us: u64::from_be_bytes([
-                data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
-            ]),
-            ping_sequence: u32::from_be_bytes([data[8], data[9], data[10], data[11]]),
-            sent_wall_us: be_u64_at(data, Self::SIZE),
+            sent_time_us: be_u64_at(data, 0)?,
+            ping_sequence: u32::from_be_bytes(data.get(8..12)?.try_into().ok()?),
+            sent_wall_us: be_u64_at(data, 12)?,
         })
     }
 }
@@ -416,24 +404,22 @@ fn be_u64_at(data: &[u8], offset: usize) -> Option<u64> {
 
 /// Latency pong payload for RTT measurement
 ///
-/// Binary format (12 bytes, 36 with the wall-clock times):
+/// Binary format (36 bytes):
 /// - original_sent_time_us: 8 bytes (big-endian)
 /// - ping_sequence: 4 bytes (big-endian)
 /// - original_sent_wall_us: 8 bytes, the ping's `sent_wall_us` echoed back
 /// - ping_received_wall_us: 8 bytes, the answerer's clock when the ping arrived
 /// - sent_wall_us: 8 bytes, the answerer's clock when the pong was sent
 ///
-/// The three clock times are all or nothing, and sit after the fixed fields for the
-/// same reason as the ping's.
+/// A payload shorter than that is not a pong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LatencyPong {
     /// Original sent timestamp from ping
     pub original_sent_time_us: u64,
     /// Ping sequence number (echoed back)
     pub ping_sequence: u32,
-    /// The clock times that give the two ways of the round trip, `None` when the ping
-    /// did not carry its time
-    pub wall: Option<PongWall>,
+    /// The clock times that give the two ways of the round trip
+    pub wall: PongWall,
 }
 
 /// Wall-clock times a pong carries so that the pinger can time each way of the round trip
@@ -453,41 +439,30 @@ pub struct PongWall {
 }
 
 impl LatencyPong {
-    /// Size of the fixed part of a serialized LatencyPong in bytes
-    pub const SIZE: usize = 12;
-
-    /// Size with the wall-clock times
-    pub const SIZE_WITH_WALL: usize = Self::SIZE + 24;
+    /// Size of a serialized LatencyPong in bytes
+    pub const SIZE: usize = 36;
 
     /// Serialize to bytes
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(Self::SIZE_WITH_WALL);
+        let mut buf = Vec::with_capacity(Self::SIZE);
         buf.extend_from_slice(&self.original_sent_time_us.to_be_bytes());
         buf.extend_from_slice(&self.ping_sequence.to_be_bytes());
-        if let Some(wall) = self.wall {
-            buf.extend_from_slice(&wall.original_sent_wall_us.to_be_bytes());
-            buf.extend_from_slice(&wall.ping_received_wall_us.to_be_bytes());
-            buf.extend_from_slice(&wall.sent_wall_us.to_be_bytes());
-        }
+        buf.extend_from_slice(&self.wall.original_sent_wall_us.to_be_bytes());
+        buf.extend_from_slice(&self.wall.ping_received_wall_us.to_be_bytes());
+        buf.extend_from_slice(&self.wall.sent_wall_us.to_be_bytes());
         buf
     }
 
     /// Deserialize from bytes
     pub fn from_bytes(data: &[u8]) -> Option<Self> {
-        if data.len() < Self::SIZE {
-            return None;
-        }
-        let wall = (data.len() >= Self::SIZE_WITH_WALL).then(|| PongWall {
-            original_sent_wall_us: be_u64_at(data, Self::SIZE).unwrap_or(0),
-            ping_received_wall_us: be_u64_at(data, Self::SIZE + 8).unwrap_or(0),
-            sent_wall_us: be_u64_at(data, Self::SIZE + 16).unwrap_or(0),
-        });
         Some(Self {
-            original_sent_time_us: u64::from_be_bytes([
-                data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
-            ]),
-            ping_sequence: u32::from_be_bytes([data[8], data[9], data[10], data[11]]),
-            wall,
+            original_sent_time_us: be_u64_at(data, 0)?,
+            ping_sequence: u32::from_be_bytes(data.get(8..12)?.try_into().ok()?),
+            wall: PongWall {
+                original_sent_wall_us: be_u64_at(data, 12)?,
+                ping_received_wall_us: be_u64_at(data, 20)?,
+                sent_wall_us: be_u64_at(data, 28)?,
+            },
         })
     }
 }
@@ -676,7 +651,7 @@ mod tests {
         let ping = LatencyPing {
             sent_time_us: 1234567890123,
             ping_sequence: 42,
-            sent_wall_us: Some(1_790_444_697_123_456),
+            sent_wall_us: 1_790_444_697_123_456,
         };
         let bytes = ping.to_bytes();
         let decoded = LatencyPing::from_bytes(&bytes).expect("Failed to decode");
@@ -688,71 +663,59 @@ mod tests {
         let pong = LatencyPong {
             original_sent_time_us: 1234567890123,
             ping_sequence: 42,
-            wall: Some(PongWall {
+            wall: PongWall {
                 original_sent_wall_us: 1_790_444_697_123_456,
                 ping_received_wall_us: 1_790_444_697_131_000,
                 sent_wall_us: 1_790_444_697_131_050,
-            }),
+            },
         };
         let bytes = pong.to_bytes();
         let decoded = LatencyPong::from_bytes(&bytes).expect("Failed to decode");
         assert_eq!(decoded, pong);
     }
 
-    /// A peer that predates the clock times sends the 12 fixed bytes; they read as no time
-    /// rather than as a refused packet, and a newer peer's trailing bytes are ignored by an
-    /// older one (it reads only the fixed part).
+    /// A ping or pong cut short is not one: it has no clock times to read, and the
+    /// sequence it carries is not read from half a packet.
     #[test]
-    fn when_a_ping_or_pong_has_no_clock_times_they_are_none_and_the_rest_is_read() {
+    fn when_a_ping_or_pong_is_cut_short_it_is_not_read() {
         let ping = LatencyPing {
             sent_time_us: 7,
             ping_sequence: 3,
-            sent_wall_us: None,
+            sent_wall_us: 9,
         };
         let bytes = ping.to_bytes();
         assert_eq!(bytes.len(), LatencyPing::SIZE);
         assert_eq!(LatencyPing::from_bytes(&bytes), Some(ping));
+        assert_eq!(LatencyPing::from_bytes(&bytes[..12]), None);
+        assert_eq!(LatencyPing::from_bytes(&bytes[..bytes.len() - 1]), None);
 
         let pong = LatencyPong {
             original_sent_time_us: 7,
             ping_sequence: 3,
-            wall: None,
+            wall: PongWall {
+                original_sent_wall_us: 10,
+                ping_received_wall_us: 20,
+                sent_wall_us: 30,
+            },
         };
         let bytes = pong.to_bytes();
         assert_eq!(bytes.len(), LatencyPong::SIZE);
         assert_eq!(LatencyPong::from_bytes(&bytes), Some(pong));
+        assert_eq!(LatencyPong::from_bytes(&bytes[..12]), None);
+        assert_eq!(LatencyPong::from_bytes(&bytes[..bytes.len() - 1]), None);
     }
 
+    /// What follows the fields a ping or pong defines is not read, so a later version can add to them.
     #[test]
-    fn when_a_ping_carries_its_clock_time_an_older_reader_still_reads_the_fixed_part() {
+    fn when_a_ping_has_trailing_bytes_the_fields_it_defines_are_still_read() {
         let ping = LatencyPing {
             sent_time_us: 99,
             ping_sequence: 5,
-            sent_wall_us: Some(1_790_444_697_000_000),
+            sent_wall_us: 1_790_444_697_000_000,
         };
-        let bytes = ping.to_bytes();
-        assert_eq!(bytes.len(), LatencyPing::SIZE_WITH_WALL);
-        // What a reader that knows only the 12 fixed bytes sees
-        let older = LatencyPing::from_bytes(&bytes[..LatencyPing::SIZE]).unwrap();
-        assert_eq!((older.sent_time_us, older.ping_sequence), (99, 5));
-        assert_eq!(older.sent_wall_us, None);
-    }
-
-    /// A pong cut short in the middle of the clock times has none of them, not half
-    #[test]
-    fn when_a_pong_is_cut_short_inside_its_clock_times_it_has_none_of_them() {
-        let pong = LatencyPong {
-            original_sent_time_us: 1,
-            ping_sequence: 2,
-            wall: Some(PongWall {
-                original_sent_wall_us: 10,
-                ping_received_wall_us: 20,
-                sent_wall_us: 30,
-            }),
-        };
-        let bytes = pong.to_bytes();
-        let cut = LatencyPong::from_bytes(&bytes[..bytes.len() - 1]).unwrap();
-        assert_eq!(cut.wall, None);
+        let mut bytes = ping.to_bytes();
+        bytes.extend_from_slice(&[1, 2, 3]);
+        assert_eq!(LatencyPing::from_bytes(&bytes), Some(ping));
     }
 
     #[test]
@@ -838,7 +801,7 @@ mod tests {
         let ping = LatencyPing {
             sent_time_us: 1000000,
             ping_sequence: 1,
-            sent_wall_us: None,
+            sent_wall_us: 2,
         };
         let packet = Packet::latency_ping(100, &ping);
         assert_eq!(packet.packet_type, PacketType::LatencyPing);

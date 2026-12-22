@@ -175,11 +175,9 @@ impl LinkClaim {
 
     /// Whether the claim was signed with the private half of `link_key` (a participant's
     /// [`LinkIdentity::public_key`], as the server gives it). A claim for an id whose listed
-    /// key is another one, or for which no key is listed, is not.
-    pub fn is_signed_by(&self, link_key: Option<&str>) -> bool {
-        link_key
-            .and_then(parse_link_key)
-            .is_some_and(|key| key.verify(&self.text, &self.signature).is_ok())
+    /// key is another one, or is not a key, is not.
+    pub fn is_signed_by(&self, link_key: &str) -> bool {
+        parse_link_key(link_key).is_some_and(|key| key.verify(&self.text, &self.signature).is_ok())
     }
 
     /// A claim of `id` by `identity`, as if made over a link between ends with these ephemeral keys
@@ -914,7 +912,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(claim.id(), id);
-        assert!(claim.is_signed_by(Some(&new_key.public_key())));
+        assert!(claim.is_signed_by(&new_key.public_key()));
     }
 
     #[test]
@@ -926,9 +924,9 @@ mod tests {
         // Eve names Ben's id, which the room lists for everyone with Ben's key
         let claim = b.read_claim(&a.claim_payload(&eve, id).unwrap()).unwrap();
 
-        assert!(!claim.is_signed_by(Some(&ben.public_key())));
-        assert!(!claim.is_signed_by(None), "no key is listed for the id");
-        assert!(!claim.is_signed_by(Some("not a key")));
+        assert!(!claim.is_signed_by(&ben.public_key()));
+        assert!(!claim.is_signed_by(""), "no key is listed for the id");
+        assert!(!claim.is_signed_by("not a key"));
     }
 
     #[test]
@@ -942,11 +940,11 @@ mod tests {
         // Whoever got Ben's claim on one link says it on another
         let claim = b2.read_claim(&over_the_first).unwrap();
 
-        assert!(!claim.is_signed_by(Some(&ben.public_key())));
+        assert!(!claim.is_signed_by(&ben.public_key()));
         assert!(b
             .read_claim(&over_the_first)
             .unwrap()
-            .is_signed_by(Some(&ben.public_key())));
+            .is_signed_by(&ben.public_key()));
         let _ = a2;
     }
 

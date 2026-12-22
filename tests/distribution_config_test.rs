@@ -611,6 +611,35 @@ fn a_job_that_reads_a_signing_or_publishing_credential_names_its_environment() {
     }
 }
 
+/// A job that holds a signing or publishing credential builds and publishes
+/// only from the commit and what it fetches itself, never from a cache.
+#[test]
+fn a_job_that_reads_a_signing_or_publishing_credential_restores_nothing_from_a_cache() {
+    let jobs = release_jobs();
+    let holders: Vec<_> = jobs
+        .iter()
+        .filter(|(_, text)| text.contains("    environment:"))
+        .collect();
+    assert!(
+        holders.len() >= 2,
+        "found no job that names an environment: {:?}",
+        jobs.iter().map(|(name, _)| name).collect::<Vec<_>>()
+    );
+    for (name, text) in holders {
+        for line in text.lines() {
+            let line = line.trim();
+            assert!(
+                !line.contains("actions/cache")
+                    && !line.contains("rust-cache")
+                    && !line.starts_with("cache:"),
+                "job `{}` restores a cache: {}",
+                name,
+                line
+            );
+        }
+    }
+}
+
 /// Deleting a release cannot be undone, so it waits for the new release to
 /// reach the people who install it, and never happens in a rehearsal.
 #[test]
@@ -635,6 +664,89 @@ fn the_job_that_deletes_old_releases_waits_for_the_publishing_and_skips_a_rehear
         text.contains("if: needs.prepare.outputs.tag != ''"),
         "a rehearsal (no tag) must not delete releases"
     );
+}
+
+/// Someone who downloads an installer by hand can only check it if the
+/// release carries a SHA-256 list and a signed build record for it.
+#[test]
+fn the_release_job_publishes_sha256sums_and_attests_the_files_it_publishes() {
+    let jobs = release_jobs();
+    let (_, text) = jobs
+        .iter()
+        .find(|(name, _)| name == "release")
+        .expect("release.yml has no release job");
+
+    for permission in ["id-token: write", "attestations: write", "contents: write"] {
+        assert!(
+            text.contains(permission),
+            "the release job lacks `{permission}`"
+        );
+    }
+    assert!(
+        text.contains("actions/attest-build-provenance@"),
+        "the release job does not attest its files"
+    );
+    let files = text
+        .split("files: |")
+        .nth(1)
+        .expect("the release step lists no files");
+    assert!(
+        files.lines().any(|l| l.trim() == "SHA256SUMS"),
+        "SHA256SUMS is written but not uploaded"
+    );
+    let subjects = text
+        .split("subject-path: |")
+        .nth(1)
+        .expect("the attest step names no subjects");
+    for kind in [
+        "*.AppImage",
+        "*.deb",
+        "*.dmg",
+        "*.app.tar.gz",
+        "*.msi",
+        "*.exe",
+        "*.zip",
+        "SHA256SUMS",
+    ] {
+        assert!(
+            subjects.contains(kind),
+            "the attestation does not cover {kind}"
+        );
+    }
+}
+
+#[test]
+fn the_update_drill_run_by_a_release_restores_nothing_from_a_cache() {
+    let workflow = std::fs::read_to_string(repo_file(".github/workflows/update-drill.yml"))
+        .expect("update-drill.yml");
+    let lines: Vec<&str> = workflow.lines().collect();
+    let restores: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.contains("uses: actions/cache") && !l.contains("actions/cache/save"))
+        .map(|(i, _)| i)
+        .collect();
+    assert!(
+        restores.len() >= 4,
+        "found no cache restore in update-drill.yml"
+    );
+    for at in restores {
+        let start = (0..=at)
+            .rev()
+            .find(|&i| lines[i].trim_start().starts_with("- "))
+            .expect("a step around the cache restore");
+        let condition = lines[start..=at]
+            .iter()
+            .map(|l| l.trim())
+            .find_map(|l| l.strip_prefix("if:"))
+            .map(str::trim);
+        assert!(
+            condition.is_some_and(|c| c.starts_with("github.ref_type != 'tag'")),
+            "the step at line {} of update-drill.yml restores a cache in a run for a tag: {:?}",
+            start + 1,
+            condition
+        );
+    }
 }
 
 fn repo_file(path: &str) -> PathBuf {

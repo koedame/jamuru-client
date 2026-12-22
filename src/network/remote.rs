@@ -37,6 +37,13 @@ const ENROLLMENT_TIMEOUT: Duration = Duration::from_secs(10);
 /// has nothing in flight to time out.
 pub const RELAY_SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
+/// How long opening the relay connection (the TCP connection, the TLS handshake and the
+/// WebSocket upgrade together) may take before it counts as failed. A path that lets the
+/// first packets through and then drops the rest leaves the handshake waiting for an answer
+/// that never comes, and nothing else ends that wait for many minutes, so the loop that
+/// reconnects after a lost connection never gets to try again.
+const RELAY_CONNECT_LIMIT: Duration = Duration::from_secs(20);
+
 /// How long a send may take before the connection counts as lost. A peer that
 /// stopped acknowledging lets the kernel's buffer fill, and the send then waits
 /// without end.
@@ -180,6 +187,14 @@ pub async fn connect_remote(
     url: &str,
     identity: &DeviceIdentity,
 ) -> Result<(RemoteWriter, RemoteReader), NetworkError> {
+    connect_remote_within(url, identity, RELAY_CONNECT_LIMIT).await
+}
+
+async fn connect_remote_within(
+    url: &str,
+    identity: &DeviceIdentity,
+    connect_limit: Duration,
+) -> Result<(RemoteWriter, RemoteReader), NetworkError> {
     ensure_crypto_provider_installed();
     let mut request = url
         .into_client_request()
@@ -193,11 +208,18 @@ pub async fn connect_remote(
     let config = WebSocketConfig::default()
         .max_message_size(Some(RELAY_MAX_MESSAGE_BYTES))
         .max_frame_size(Some(RELAY_MAX_MESSAGE_BYTES));
-    let (socket, _) = connect_async_with_config(request, Some(config), false)
-        .await
-        .map_err(|e| {
-            NetworkError::SignalingError(format!("Connecting to the relay failed: {}", e))
-        })?;
+    let (socket, _) = timeout(
+        connect_limit,
+        connect_async_with_config(request, Some(config), false),
+    )
+    .await
+    .map_err(|_| {
+        NetworkError::SignalingError(format!(
+            "Connecting to the relay failed: no answer in {} s",
+            connect_limit.as_secs()
+        ))
+    })?
+    .map_err(|e| NetworkError::SignalingError(format!("Connecting to the relay failed: {}", e)))?;
     Ok(halves(socket, RELAY_SILENCE_LIMIT))
 }
 
@@ -357,6 +379,28 @@ mod tests {
                 frame = reader.recv_text() => return frame,
             }
         }
+    }
+
+    #[tokio::test]
+    async fn when_the_relay_accepts_the_connection_but_never_answers_the_open_fails_instead_of_waiting_for_ever(
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v1/remote/test", listener.local_addr().unwrap());
+        let _held = tokio::spawn(async move {
+            let (_tcp, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+
+        let started = std::time::Instant::now();
+        let outcome = timeout(
+            Duration::from_secs(5),
+            connect_remote_within(&url, &DeviceIdentity::generate(), LIMIT),
+        )
+        .await
+        .expect("the open should have given up");
+
+        assert!(outcome.is_err());
+        assert!(started.elapsed() >= LIMIT, "{:?}", started.elapsed());
     }
 
     #[tokio::test]

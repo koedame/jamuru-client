@@ -91,8 +91,8 @@ pub(crate) fn set_current_thread_realtime_priority(_role: &str) {
 /// `role` names the thread in the log.
 ///
 /// Tried in turn, until one gives the thread priority over the ordinary ones:
-/// 1. `SCHED_FIFO` directly. Needs an `RLIMIT_RTPRIO` above 0 (an audio group set up for it, a
-///    container started with the limit raised). Threads started from this one inherit it.
+/// 1. `SCHED_FIFO` directly. Needs a hard `RLIMIT_RTPRIO` above 0 (an audio group set up for it,
+///    a container started with the limit raised); the soft limit is raised to it first. Threads started from this one inherit it.
 /// 2. The real-time service of the desktop, rtkit (`rtkit`), which is how PipeWire and
 ///    PulseAudio get theirs on a stock desktop. What it gives is not inherited by threads
 ///    started later, so each audio thread asks for itself.
@@ -218,8 +218,37 @@ fn promote_thread(tid: libc::pid_t) -> Result<Granted, String> {
     )
 }
 
+/// The soft `RLIMIT_RTPRIO` to set so `SCHED_FIFO` can be asked for: the hard limit, when the
+/// soft one is below what is asked for and the hard one allows it. Raising the soft limit up to
+/// the hard one needs no privilege. Administrators often allow only the hard limit (`hard rtprio`
+/// in `limits.conf`, `LimitRTPRIO=0:95` in systemd), which leaves the soft limit at 0.
+#[cfg(target_os = "linux")]
+fn soft_rtprio_to_raise_to(soft: libc::rlim_t, hard: libc::rlim_t) -> Option<libc::rlim_t> {
+    let needed = REALTIME_PRIORITY as libc::rlim_t;
+    (soft < needed && hard >= needed).then_some(hard)
+}
+
+/// Raises the soft `RLIMIT_RTPRIO` of the process up to the hard one (see
+/// [`soft_rtprio_to_raise_to`]). The limit is the process's, so it also holds for threads
+/// started later. A failure is left to `sched_setscheduler`, which says why in its own error.
+#[cfg(target_os = "linux")]
+fn raise_soft_rtprio_limit() {
+    // SAFETY: a zeroed rlimit is valid, and getrlimit/setrlimit only read or write it
+    unsafe {
+        let mut limit: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_RTPRIO, &mut limit) != 0 {
+            return;
+        }
+        if let Some(soft) = soft_rtprio_to_raise_to(limit.rlim_cur, limit.rlim_max) {
+            limit.rlim_cur = soft;
+            libc::setrlimit(libc::RLIMIT_RTPRIO, &limit);
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn set_fifo(tid: libc::pid_t) -> Result<(), String> {
+    raise_soft_rtprio_limit();
     // SAFETY: a zeroed sched_param is valid, and the call only reads it
     let result = unsafe {
         let mut param: libc::sched_param = std::mem::zeroed();
@@ -383,4 +412,38 @@ fn log_outcome(role: &str, outcome: Result<Granted, String>) {
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub(crate) fn set_current_thread_realtime_priority(_role: &str) {
     tracing::info!("Audio thread: real-time priority not supported on this platform");
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soft_limit_is_0_and_hard_limit_allows_it_then_soft_is_raised_to_hard() {
+        assert_eq!(soft_rtprio_to_raise_to(0, 95), Some(95));
+    }
+
+    #[test]
+    fn hard_limit_is_unlimited_then_soft_is_raised_to_unlimited() {
+        assert_eq!(
+            soft_rtprio_to_raise_to(0, libc::RLIM_INFINITY),
+            Some(libc::RLIM_INFINITY)
+        );
+    }
+
+    #[test]
+    fn hard_limit_is_0_then_soft_is_left_alone() {
+        assert_eq!(soft_rtprio_to_raise_to(0, 0), None);
+    }
+
+    #[test]
+    fn hard_limit_is_below_what_is_asked_for_then_soft_is_left_alone() {
+        let below = (REALTIME_PRIORITY - 1) as libc::rlim_t;
+        assert_eq!(soft_rtprio_to_raise_to(0, below), None);
+    }
+
+    #[test]
+    fn soft_limit_already_allows_it_then_soft_is_left_alone() {
+        assert_eq!(soft_rtprio_to_raise_to(95, 95), None);
+    }
 }

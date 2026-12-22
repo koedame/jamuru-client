@@ -83,6 +83,9 @@ pub struct Finished {
     /// Stereo frames the callback could not hand over (the writer fell
     /// behind) and so are missing from the file
     pub dropped_frames: u64,
+    /// The same for the microphone's own file (`self_path`); 0 when it was
+    /// not recorded
+    pub self_dropped_frames: u64,
     pub reason: EndReason,
 }
 
@@ -94,6 +97,8 @@ pub struct Report {
     pub seconds: f32,
     /// Stereo frames missing from the mix file so far (see [`Finished`])
     pub dropped_frames: u64,
+    /// Stereo frames missing from the microphone's file so far
+    pub self_dropped_frames: u64,
     pub mix_path: Option<PathBuf>,
     pub self_path: Option<PathBuf>,
     /// The latest recording that ended, until the next one starts
@@ -143,6 +148,8 @@ impl Slot {
 
 struct Active {
     dropped: Arc<AtomicU64>,
+    /// The same count for the microphone's ring
+    self_dropped: Arc<AtomicU64>,
     mix_path: PathBuf,
     self_path: Option<PathBuf>,
     stop: Arc<AtomicBool>,
@@ -257,6 +264,7 @@ impl RoomRecorder {
         discard(&self.inner.mix.consumer);
         discard(&self.inner.self_dry.consumer);
         self.inner.mix.dropped.store(0, Ordering::SeqCst);
+        self.inner.self_dry.dropped.store(0, Ordering::SeqCst);
 
         let stop = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(AtomicU64::new(0));
@@ -284,6 +292,7 @@ impl RoomRecorder {
         self.inner.self_dry.armed.store(with_self, Ordering::SeqCst);
         state.active = Some(Active {
             dropped: self.inner.mix.dropped.clone(),
+            self_dropped: self.inner.self_dry.dropped.clone(),
             mix_path,
             self_path,
             stop,
@@ -333,6 +342,7 @@ impl RoomRecorder {
             self_path: active.self_path,
             seconds: active.frames.load(Ordering::SeqCst) as f32 / active.sample_rate as f32,
             dropped_frames: active.dropped.load(Ordering::SeqCst) / 2,
+            self_dropped_frames: active.self_dropped.load(Ordering::SeqCst) / 2,
             reason,
         };
         state.last = Some(finished.clone());
@@ -356,6 +366,7 @@ impl RoomRecorder {
                 recording: true,
                 seconds: active.frames.load(Ordering::SeqCst) as f32 / active.sample_rate as f32,
                 dropped_frames: active.dropped.load(Ordering::SeqCst) / 2,
+                self_dropped_frames: active.self_dropped.load(Ordering::SeqCst) / 2,
                 mix_path: Some(active.mix_path.clone()),
                 self_path: active.self_path.clone(),
                 last: None,
@@ -364,6 +375,7 @@ impl RoomRecorder {
                 recording: false,
                 seconds: 0.0,
                 dropped_frames: 0,
+                self_dropped_frames: 0,
                 mix_path: None,
                 self_path: None,
                 last: state.last.clone(),
@@ -843,6 +855,60 @@ mod tests {
             "{} dropped of {frames_in_ring}",
             finished.dropped_frames
         );
+    }
+
+    #[test]
+    fn when_the_microphones_ring_overflows_the_report_counts_what_is_missing_from_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let recorder = RoomRecorder::new();
+        let mut own = recorder.tap_self(RATE);
+        recorder
+            .start(dir.path(), "own-behind", RATE, true)
+            .unwrap();
+
+        // The writer is stuck: a ring's worth and then some goes in
+        let second = vec![0.1_f32; RATE as usize * 2];
+        {
+            let _stuck = recorder.inner.self_dry.consumer.lock().unwrap();
+            for _ in 0..RING_SECONDS + 1 {
+                own.push_stereo(&second);
+            }
+            let report = recorder.report();
+            assert!(
+                report.self_dropped_frames >= RATE as u64 / 2,
+                "the screen is told while it records: {}",
+                report.self_dropped_frames
+            );
+            assert_eq!(report.dropped_frames, 0, "the mix lost nothing");
+        }
+        let finished = recorder.stop(EndReason::Stopped).unwrap();
+
+        assert!(
+            finished.self_dropped_frames >= RATE as u64 / 2,
+            "{} dropped",
+            finished.self_dropped_frames
+        );
+        assert_eq!(finished.dropped_frames, 0, "the mix lost nothing");
+    }
+
+    #[test]
+    fn when_a_new_recording_starts_the_microphones_count_starts_from_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let recorder = RoomRecorder::new();
+        let mut own = recorder.tap_self(RATE);
+        recorder.start(dir.path(), "first", RATE, true).unwrap();
+        {
+            let _stuck = recorder.inner.self_dry.consumer.lock().unwrap();
+            for _ in 0..RING_SECONDS + 1 {
+                own.push_stereo(&vec![0.1_f32; RATE as usize * 2]);
+            }
+        }
+        recorder.stop(EndReason::Stopped).unwrap();
+
+        let report = recorder.start(dir.path(), "second", RATE, true).unwrap();
+
+        assert_eq!(report.self_dropped_frames, 0);
+        recorder.stop(EndReason::Stopped);
     }
 
     /// What the recording costs the audio callback, measured:

@@ -2078,7 +2078,10 @@ mod tests {
                 peer: peer(2),
                 candidates: vec!["192.0.2.2:5000".parse().unwrap()],
                 origins: Vec::new(),
-                link: (jamjam::network::LinkIdentity::generate(), None),
+                link: (
+                    jamjam::network::LinkIdentity::generate(),
+                    jamjam::network::LinkIdentity::generate().public_key(),
+                ),
                 advertised_just_now: false,
             },
             app.state(),
@@ -2116,7 +2119,10 @@ mod tests {
                 peer: peer(2),
                 candidates: Vec::new(),
                 origins: Vec::new(),
-                link: (jamjam::network::LinkIdentity::generate(), None),
+                link: (
+                    jamjam::network::LinkIdentity::generate(),
+                    jamjam::network::LinkIdentity::generate().public_key(),
+                ),
                 advertised_just_now: false,
             },
             app.state(),
@@ -2167,7 +2173,7 @@ mod tests {
                 // An address that names no host: nothing can be sent to it
                 candidates: vec!["0.0.0.0:5000".parse().unwrap()],
                 origins: Vec::new(),
-                link: (jamjam::network::LinkIdentity::generate(), Some(theirs)),
+                link: (jamjam::network::LinkIdentity::generate(), theirs),
                 advertised_just_now: false,
             },
             app.state(),

@@ -116,8 +116,12 @@ pub fn session_get(state: tauri::State<'_, SessionState>) -> Snapshot {
 /// connection is made or has failed.
 #[tauri::command]
 pub async fn session_connect(app: AppHandle) -> Result<Snapshot, String> {
-    crate::terms::require_accepted(&app)?;
-    driver(&app).connect_afresh().await
+    connect_on_request(&app).await
+}
+
+async fn connect_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
+    crate::terms::require_accepted(app)?;
+    driver(app).connect_afresh().await
 }
 
 /// Creates a room and enters it.
@@ -151,12 +155,18 @@ pub async fn session_join(
 
 /// Leaves the room and goes back to the room list. With no connection to the
 /// server (it was lost and is being reconnected), ends that and connects from
-/// scratch instead.
+/// scratch instead, which is why it too refuses until the user has agreed to
+/// the terms.
 #[tauri::command]
 pub async fn session_leave(app: AppHandle) -> Result<Snapshot, String> {
+    leave_on_request(&app).await
+}
+
+async fn leave_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
+    crate::terms::require_accepted(app)?;
     app.state::<streaming::StreamingState>()
         .forget_mute_at_start();
-    driver(&app).leave().await
+    driver(app).leave().await
 }
 
 /// Tries again to get the signaling connection back and rejoin the room, after
@@ -373,7 +383,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
         peer: Uuid,
         candidates: Vec<std::net::SocketAddr>,
         origins: jamjam::network::CandidateOrigins,
-        link_key: Option<String>,
+        link_key: String,
         mut advertised_just_now: bool,
     ) -> Result<(), String> {
         let app = &self.app;
@@ -508,8 +518,9 @@ mod tests {
 
     fn peer_json(id: u128, name: &str) -> String {
         format!(
-            r#"{{"id":"{}","name":"{name}","candidates":[],"public_addr":null,"local_addr":null,"joined_at":0,"features":["peer_message"]}}"#,
-            Uuid::from_u128(id)
+            r#"{{"id":"{}","name":"{name}","candidates":[],"joined_at":0,"features":["peer_message"],"link_key":"{}"}}"#,
+            Uuid::from_u128(id),
+            jamjam::network::LinkIdentity::generate().public_key()
         )
     }
 
@@ -841,6 +852,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_to_connect_refuses_and_stays_off_the_network(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_for_terms(&server, &dir, false);
+
+        let result = connect_on_request(app.handle()).await;
+
+        assert!(result.is_err());
+        assert_eq!(server.connections(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_terms_are_not_agreed_to_and_the_person_asks_to_leave_with_no_connection_refuses_and_stays_off_the_network(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_for_terms(&server, &dir, false);
+
+        let result = leave_on_request(app.handle()).await;
+
+        assert!(result.is_err());
+        assert_eq!(server.connections(), 0);
+    }
+
+    #[tokio::test]
     async fn the_server_cannot_be_reached_ends_in_an_error_that_says_so_and_holds_no_connection() {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
@@ -1142,11 +1179,9 @@ mod tests {
             candidates: vec![jamjam::network::AddressCandidate::host(
                 addr.parse().unwrap(),
             )],
-            public_addr: None,
-            local_addr: None,
             joined_at: 0,
             features: vec![],
-            link_key: None,
+            link_key: jamjam::network::LinkIdentity::generate().public_key(),
         };
         format!(
             r#"{{"type":"PeerUpdated","data":{{"peer":{}}}}}"#,
@@ -1531,7 +1566,14 @@ mod tests {
 
         let room = snapshot.room.unwrap();
         let names: Vec<_> = room.participants.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, vec!["Aki"]);
+        assert_eq!(
+            names,
+            vec!["Aki"],
+            "JoinRoom came from connections {:?}, the app is in the room as {}, the session is at {:?}",
+            server.connections_that_sent("JoinRoom"),
+            room.peer_id,
+            app.state::<SessionState>().snapshot()
+        );
         assert_ne!(room.peer_id, Uuid::from_u128(ME).to_string());
     }
 
@@ -1581,17 +1623,20 @@ mod tests {
     }
 
     /// A server that accepts and never answers, so an attempt to reach it
-    /// hangs. Returns its URL and keeps the connections open.
-    async fn spawn_black_hole() -> String {
+    /// hangs. Returns its URL and a receiver that gets one message for each
+    /// connection it accepts, and keeps the connections open.
+    async fn spawn_black_hole() -> (String, tokio::sync::mpsc::UnboundedReceiver<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("{TEST_HTTP_SCHEME}{}", listener.local_addr().unwrap());
+        let (accepted, heard) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(async move {
             let mut held = Vec::new();
             while let Ok((stream, _)) = listener.accept().await {
                 held.push(stream);
+                let _ = accepted.send(());
             }
         });
-        url
+        (url, heard)
     }
 
     #[tokio::test]
@@ -1600,7 +1645,7 @@ mod tests {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
         let app = in_a_room(&server, &dir).await;
-        let hanging = spawn_black_hole().await;
+        let (hanging, _heard) = spawn_black_hole().await;
         let good_url = server.url.clone();
         app.state::<ConfigState>()
             .modify(|config| config.server_url = Some(hanging))
@@ -1635,13 +1680,17 @@ mod tests {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
         let app = app_for(&server, &dir);
-        let hanging = spawn_black_hole().await;
+        let (hanging, mut heard) = spawn_black_hole().await;
         let good_url = server.url.clone();
         app.state::<ConfigState>()
             .modify(|config| config.server_url = Some(hanging))
             .unwrap();
         spawn(app.handle().clone());
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The attempt that hangs has reached the server. Until it has, the
+        // retry below can start first and be the one that gets ended.
+        tokio::time::timeout(Duration::from_secs(60), heard.recv())
+            .await
+            .expect("the first attempt never reached the server");
         app.state::<ConfigState>()
             .modify(|config| config.server_url = Some(good_url))
             .unwrap();

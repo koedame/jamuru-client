@@ -74,7 +74,7 @@ export function link(peerId: string, up: number, down: number, level: number): P
   } as PeerLinkStatus;
 }
 
-export const idleRecording = { recording: false, seconds: 0, dropped_frames: 0, file_name: null, last: null, peers: [] };
+export const idleRecording = { recording: false, seconds: 0, dropped_frames: 0, self_dropped_frames: 0, file_name: null, last: null, peers: [] };
 
 export function answers(session: SessionSnapshot, extra: Answers = {}): Answers {
   const peers = session.room?.participants ?? [];

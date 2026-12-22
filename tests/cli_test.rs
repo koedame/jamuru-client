@@ -203,6 +203,40 @@ fn preset_use_refuses_a_name_that_is_not_a_preset() {
     );
 }
 
+/// A config file that cannot be parsed is the user's saved settings, damaged -
+/// not an empty file. Saving a preset must not write over it unseen: the
+/// damaged file is set aside next to it first, and the CLI says so.
+#[test]
+fn preset_use_with_a_broken_config_sets_the_file_aside_instead_of_overwriting_it() {
+    let home = tempfile::tempdir().expect("temp HOME");
+    let config = config_path(home.path());
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let broken = "preset = \"zero-latency\"\nsample_rate = [this is not toml\n";
+    std::fs::write(&config, broken).unwrap();
+
+    let output = run(home.path(), &["preset", "use", "zero-latency"]);
+
+    assert!(
+        output.status.success(),
+        "preset use failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let backup = config.with_extension("toml.bak");
+    assert_eq!(
+        std::fs::read_to_string(&backup).ok().as_deref(),
+        Some(broken),
+        "the damaged file should be kept as config.toml.bak, untouched"
+    );
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        message.contains("config.toml.bak"),
+        "the CLI should say where the damaged file went, got {:?}",
+        message
+    );
+    let saved = std::fs::read_to_string(&config).expect("a fresh config.toml is written");
+    assert!(saved.contains("preset = \"zero-latency\""), "got:\n{saved}");
+}
+
 /// Choosing a device the machine does not offer is refused, the same way the
 /// settings UI refuses it - saving the name would silently fall
 /// back to the default device at session start.

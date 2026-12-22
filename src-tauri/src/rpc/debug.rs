@@ -65,78 +65,91 @@ pub const METHODS: &[Method] = &[
         name: "debug.info",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "版・ビルド・OS・音声デバイスと設定・接続先・ログの場所",
     },
     Method {
         name: "debug.logs",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "診断ログの末尾、または指定した位置からの続き",
     },
     Method {
         name: "debug.crashes",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "クラッシュの記録と、ログに残った panic の行",
     },
     Method {
         name: "debug.restart",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "アプリを再起動する",
     },
     Method {
         name: "debug.update_apply",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: true,
         summary: "新しい版があれば、セッション中でも待たずに入れて再起動する",
     },
     Method {
         name: "debug.screenshot",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "アプリの画面の PNG（`window` でウィンドウを選べる。いまは Linux だけ）",
     },
     Method {
         name: "debug.audio_record",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "入力・送信直前・出力のいずれかを指定時間だけ録音し、最大値・RMS・支配的な周波数・途切れを返す",
     },
     Method {
         name: "debug.perf",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "指定の秒数のあいだ、アプリの CPU・メモリ、音声コールバックと受信ループの所要時間（平均・最大）、xrun の数を測って返す",
     },
     Method {
         name: "debug.audio_timing",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "受信した音の欠けを種類ごとに数え、直近の欠けの時刻（マイクロ秒）と、読み出し・書き込みの数を返す",
     },
     Method {
         name: "debug.audio_tone",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "送信直前または出力に、指定の周波数・振幅・時間の正弦波を入れる。channel（1 = 左、2 = 右）を付けるとその側だけに入れ、もう一方は無音にする",
     },
     Method {
         name: "debug.audio_roundtrip",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "出力を入力にケーブルで繋いだデバイスで、短いパルスを出力に入れ、入力に戻るまでの時間（デバイスの往復の遅延）を測る。パルスごとの値と最小・中央値・最大を返す。セッション中に呼ぶ",
     },
     Method {
         name: "debug.device_hang",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "音声ドライバへの呼び出し（list_inputs・list_outputs・open_input・open_output）を、以後 seconds 秒のあいだ返らなくする。0 で解く。ドライバが固まったときの挙動を確かめるため",
     },
     Method {
         name: "debug.stall_streams",
         access: Access::TOOLS,
         kind: Kind::Native,
+        network: false,
         summary: "開いている音声の入出力を、エラーを出さずにコールバックが呼ばれなくなった状態にする。mode は open（いま開いているものだけ。開き直せば戻る）・all（開き直しても戻らない）・off（解く）。止まったことに気づいて開き直すかを確かめるため",
     },
 ];
@@ -287,6 +300,7 @@ fn restart<R: Runtime>(app: &AppHandle<R>) -> Value {
 }
 
 async fn update_apply<R: Runtime>(app: &AppHandle<R>) -> Result<Value, RpcError> {
+    crate::terms::require_accepted(app).map_err(RpcError::failed)?;
     if !crate::updater::package_updates_itself() {
         return Err(RpcError::failed(
             "this package cannot replace itself; install the new version by hand",

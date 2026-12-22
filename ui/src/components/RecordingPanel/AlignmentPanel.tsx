@@ -56,6 +56,9 @@ export function AlignmentPanel({ status, participants, ownId = null, error = nul
         />
         <span>{t("alignment.on")}</span>
       </label>
+      <span className="recording-panel__note" data-testid="alignment-sharing">
+        {t("alignment.sharing")}
+      </span>
 
       {status.on && (
         <>

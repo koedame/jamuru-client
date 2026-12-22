@@ -125,7 +125,7 @@ pub(crate) fn run(
     let planned = plan(
         &began,
         super::support_of(&app),
-        crate::config::load_config().unwrap_or_default().auto_update,
+        crate::config::saved_or_default().auto_update,
         terms,
         opened_by_link(&app),
     );

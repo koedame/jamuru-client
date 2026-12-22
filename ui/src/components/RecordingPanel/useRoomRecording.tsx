@@ -40,6 +40,7 @@ const IDLE: RecordingStatus = {
   recording: false,
   seconds: 0,
   dropped_frames: 0,
+  self_dropped_frames: 0,
   file_name: null,
   last: null,
   peers: [],

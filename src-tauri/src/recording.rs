@@ -43,6 +43,8 @@ pub struct Ended {
     pub seconds: f32,
     /// Stereo frames missing from the file because the disk writer fell behind
     pub dropped_frames: u64,
+    /// The same for the microphone's own file; 0 when it was not recorded
+    pub self_dropped_frames: u64,
     pub ended_by: EndedBy,
     /// What went wrong, for `WriteFailed`
     pub error: Option<String>,
@@ -54,6 +56,7 @@ pub struct Status {
     pub recording: bool,
     pub seconds: f32,
     pub dropped_frames: u64,
+    pub self_dropped_frames: u64,
     pub file_name: Option<String>,
     pub last: Option<Ended>,
     /// The participants who say they record the room, by id
@@ -79,6 +82,7 @@ fn ended(finished: FinishedRecording) -> Ended {
         self_file_name: finished.self_path.as_deref().map(file_name),
         seconds: finished.seconds,
         dropped_frames: finished.dropped_frames,
+        self_dropped_frames: finished.self_dropped_frames,
         ended_by,
         error,
     }
@@ -90,6 +94,7 @@ fn status(report: RecordingReport, peers: Vec<String>) -> Status {
         recording: report.recording,
         seconds: report.seconds,
         dropped_frames: report.dropped_frames,
+        self_dropped_frames: report.self_dropped_frames,
         file_name: report.mix_path.as_deref().map(file_name),
         last: report.last.map(ended),
     }
@@ -221,6 +226,7 @@ mod tests {
             )),
             seconds: 61.5,
             dropped_frames: 0,
+            self_dropped_frames: 7,
             reason: RecordingEnd::WriteFailed("disk full".into()),
         };
 
@@ -228,6 +234,7 @@ mod tests {
 
         assert_eq!(shown.file_name, "jamuru-a.wav");
         assert_eq!(shown.self_file_name.as_deref(), Some("jamuru-a-self.wav"));
+        assert_eq!(shown.self_dropped_frames, 7);
         assert_eq!(shown.ended_by, EndedBy::WriteFailed);
         assert_eq!(shown.error.as_deref(), Some("disk full"));
         assert!(!serde_json::to_string(&shown).unwrap().contains("someone"));

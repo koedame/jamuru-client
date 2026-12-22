@@ -3,6 +3,7 @@
 
 use crate::pom::driver::{Driver, DriverResult};
 use crate::pom::element::Element;
+use crate::pom::WINDOW_LOAD_TIMEOUT;
 
 use super::windows;
 
@@ -71,11 +72,15 @@ impl<'a> SettingsScreen<'a> {
             .any(|label| label == windows::SETTINGS))
     }
 
+    /// Waits for the settings window to exist, then for its page to render.
+    /// The window is created at once, but its page is a new webview that loads
+    /// like the main window does, so that second wait gets
+    /// [`WINDOW_LOAD_TIMEOUT`] when `timeout` is shorter.
     pub fn wait_until_open(&self, timeout: std::time::Duration) -> DriverResult<()> {
         crate::pom::wait_for(timeout, || self.is_open().unwrap_or(false))
             .map_err(|_| format!("settings window did not open within {:?}", timeout))?;
         self.element(ROOT, "settings panel")
-            .wait_until_visible(timeout)
+            .wait_until_visible(timeout.max(WINDOW_LOAD_TIMEOUT))
     }
 
     pub fn is_displayed(&self) -> DriverResult<bool> {
