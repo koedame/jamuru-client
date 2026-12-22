@@ -656,8 +656,12 @@ fn load_or_set_aside(
                 reason,
             };
             tracing::warn!("{set_aside}");
+            let config = AppConfig::after_damaged_file();
+            if let Err(e) = save_config_to(path, &config) {
+                tracing::warn!("Could not write fresh settings after {set_aside}: {e}");
+            }
             Ok(LoadedConfig {
-                config: AppConfig::after_damaged_file(),
+                config,
                 set_aside: Some(set_aside),
             })
         }
@@ -1254,7 +1258,19 @@ mod tests {
         let set_aside = loaded.set_aside.expect("the file was set aside");
         assert_eq!(set_aside.to, dir.path().join("config.toml.bak"));
         assert_eq!(fs::read_to_string(&set_aside.to).unwrap(), "preset = [");
-        assert!(!path.exists(), "the next save writes a fresh file");
+    }
+
+    #[test]
+    fn when_a_damaged_file_was_set_aside_the_next_load_still_has_usage_reporting_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "preset = [").unwrap();
+
+        load_config_or_set_aside_from(&path).unwrap();
+        let next = load_config_or_set_aside_from(&path).unwrap();
+
+        assert_eq!(next.config.usage_reporting, Some(false));
+        assert_eq!(next.set_aside, None);
     }
 
     #[test]
