@@ -78,6 +78,8 @@ pub(super) fn spawn(feed: SendFeed) -> std::thread::JoinHandle<()> {
             discard_queued(&mut ring.consumer);
         }
 
+        let idle = IdleWait::new(send_buffer_size, sample_rate);
+        let mut last_read: Option<std::time::Instant> = None;
         while running.load(Ordering::SeqCst) {
             // Try to read a frame from capture ring buffer. Yields the channel
             // count of the frame read: a frame is `send_buffer_size` samples
@@ -163,10 +165,120 @@ pub(super) fn spawn(feed: SendFeed) -> std::thread::JoinHandle<()> {
                     });
                 }
                 timestamp = timestamp.wrapping_add(send_buffer_size as u32);
+                last_read = Some(std::time::Instant::now());
             } else {
-                // No data available, sleep briefly (100µs for low latency)
-                std::thread::sleep(std::time::Duration::from_micros(100));
+                std::thread::sleep(idle.sleep_for(last_read, std::time::Instant::now()));
             }
         }
     })
+}
+
+struct IdleWait {
+    frame_period: std::time::Duration,
+    margin: std::time::Duration,
+}
+
+impl IdleWait {
+    const POLL: std::time::Duration = std::time::Duration::from_micros(100);
+    const MIN_LONG_SLEEP: std::time::Duration = std::time::Duration::from_micros(150);
+
+    fn new(frame_size: usize, sample_rate: u32) -> Self {
+        let frame_period = if sample_rate == 0 {
+            std::time::Duration::ZERO
+        } else {
+            std::time::Duration::from_secs_f64(frame_size as f64 / sample_rate as f64)
+        };
+        let margin = std::cmp::max(std::time::Duration::from_micros(300), frame_period / 4);
+        Self {
+            frame_period,
+            margin,
+        }
+    }
+
+    fn sleep_for(
+        &self,
+        last_read: Option<std::time::Instant>,
+        now: std::time::Instant,
+    ) -> std::time::Duration {
+        if let Some(read) = last_read {
+            let wake = read + self.frame_period.saturating_sub(self.margin);
+            if let Some(until_wake) = wake.checked_duration_since(now) {
+                if until_wake > Self::MIN_LONG_SLEEP {
+                    return until_wake.min(self.frame_period);
+                }
+            }
+        }
+        Self::POLL
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn idle() -> IdleWait {
+        IdleWait::new(64, 48_000)
+    }
+
+    #[test]
+    fn no_frame_has_been_read_yet_then_it_polls_every_100_microseconds() {
+        assert_eq!(
+            idle().sleep_for(None, Instant::now()),
+            Duration::from_micros(100)
+        );
+    }
+
+    #[test]
+    fn a_frame_was_just_read_then_it_sleeps_until_shortly_before_the_next_is_due() {
+        let read = Instant::now();
+        let slept = idle().sleep_for(Some(read), read);
+        assert!(slept > Duration::from_micros(950) && slept < Duration::from_micros(1050));
+    }
+
+    #[test]
+    fn the_next_frame_is_nearly_due_then_it_polls_every_100_microseconds() {
+        let read = Instant::now();
+        let now = read + Duration::from_micros(1000);
+        assert_eq!(
+            idle().sleep_for(Some(read), now),
+            Duration::from_micros(100)
+        );
+    }
+
+    #[test]
+    fn the_next_frame_is_overdue_then_it_polls_every_100_microseconds() {
+        let read = Instant::now();
+        let now = read + Duration::from_millis(50);
+        assert_eq!(
+            idle().sleep_for(Some(read), now),
+            Duration::from_micros(100)
+        );
+    }
+
+    #[test]
+    fn any_time_after_a_read_then_it_never_sleeps_longer_than_one_frame_period() {
+        let idle = idle();
+        let read = Instant::now();
+        for micros in 0..3000 {
+            let slept = idle.sleep_for(Some(read), read + Duration::from_micros(micros));
+            assert!(
+                slept <= idle.frame_period.max(IdleWait::POLL),
+                "{micros}µs: {slept:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sample_rate_is_zero_then_it_polls_every_100_microseconds() {
+        let idle = IdleWait::new(64, 0);
+        let read = Instant::now();
+        assert_eq!(idle.sleep_for(Some(read), read), Duration::from_micros(100));
+    }
+
+    #[test]
+    fn a_long_frame_period_then_the_margin_is_a_quarter_of_it() {
+        let idle = IdleWait::new(960, 48_000);
+        assert_eq!(idle.margin, Duration::from_millis(5));
+    }
 }
