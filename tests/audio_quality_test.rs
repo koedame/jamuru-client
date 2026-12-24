@@ -462,6 +462,77 @@ fn test_pcm_codec_packs_without_loss_and_never_beyond_the_samples() {
     );
 }
 
+#[test]
+fn test_pcm_codec_sends_at_most_1_15_mbps_per_channel_when_nothing_packs() {
+    for sample_rate in [48_000u32, 96_000] {
+        let frame_size = 128u32;
+        let config = CodecConfig {
+            codec_type: CodecType::Pcm,
+            sample_rate,
+            channels: 1,
+            frame_size,
+            ..Default::default()
+        };
+        let mut codec = PcmCodec::new(&config);
+        let noise: Vec<f32> = (0..frame_size)
+            .map(|i| {
+                (i.wrapping_mul(2_654_435_761u32) >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+            })
+            .collect();
+
+        let encoded = codec.encode(&noise).expect("PCM encode should not fail");
+
+        let frames_per_second = f64::from(sample_rate) / f64::from(frame_size);
+        let bits_per_second =
+            (encoded.len() - PACKED_HEADER_BYTES) as f64 * 8.0 * frames_per_second;
+        assert!(
+            bits_per_second <= 24.0 * f64::from(sample_rate) + 1.0,
+            "{sample_rate} Hz: {bits_per_second:.0} bps is more than 24 bits a sample"
+        );
+        if sample_rate == 48_000 {
+            assert!(
+                bits_per_second <= 1_152_000.0 + 1.0,
+                "{bits_per_second:.0} bps is more than the ~1.15 Mbps a channel"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_pcm_codec_holds_no_samples_back_from_one_frame_to_the_next() {
+    let config = CodecConfig {
+        codec_type: CodecType::Pcm,
+        sample_rate: 48_000,
+        channels: 2,
+        frame_size: 64,
+        ..Default::default()
+    };
+    let mut encoder = PcmCodec::new(&config);
+    let mut decoder = PcmCodec::new(&config);
+    let values = [0.0f32, 0.25, -0.5, 0.75, 1.0 / 8_388_608.0, -1.0, 0.125];
+
+    for (index, value) in values.iter().enumerate() {
+        let frame: Vec<f32> = (0..128)
+            .map(|i| {
+                let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+                sign * value * (1.0 - i as f32 / 256.0)
+            })
+            .collect();
+        let frame: Vec<f32> = frame
+            .iter()
+            .map(|sample| (sample * 8_388_608.0).round() / 8_388_608.0)
+            .collect();
+
+        let encoded = encoder.encode(&frame).expect("encode");
+        let decoded = decoder.decode(&encoded).expect("decode");
+
+        assert_eq!(
+            decoded, frame,
+            "frame {index} did not come out as it went in, at once"
+        );
+    }
+}
+
 /// PCM encoding rounds to 24 bits once and nothing else: decoding returns a sample that was
 /// already 24-bit exactly, and any other to within half a step of 24 bits - no dithering, no
 /// noise shaping, no requantisation on the way.
