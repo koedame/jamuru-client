@@ -291,3 +291,55 @@ fn when_the_app_did_not_tell_when_the_check_began_the_order_says_so() {
         "{report}"
     );
 }
+
+#[test]
+fn the_host_waits_for_the_start_at_least_as_long_as_its_own_steps_before_saying_it() {
+    let found = python(
+        "r = room_check\n\
+         steps = r.HOST_STEPS_BEFORE_START_SECONDS\n\
+         print(json.dumps({'enough': r.START_WAIT_SECONDS > steps, 'margin': r.START_WAIT_SECONDS - steps}))",
+    );
+    let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(found["enough"], true, "{found}");
+    assert!(found["margin"].as_i64().unwrap() >= 120, "{found}");
+}
+
+#[test]
+fn a_participant_that_is_never_told_when_the_turns_start_leaves_and_leaves_a_note_of_it() {
+    let found = python(
+        r#"
+folder = pathlib.Path(tempfile.mkdtemp())
+room_check.START_WAIT_SECONDS = 1
+args = type('A', (), {
+    'command': ['sh', '-c', 'read line'], 'start_file': str(folder / 'start.json'),
+    'out': str(folder / 'p00'), 'index': 0, 'total': 2, 'slot': 3,
+})()
+room_check.supervise(args)
+print(json.dumps({'gave_up': (folder / 'p00.gaveup').exists(), 'timed': (folder / 'p00.time').exists()}))
+"#,
+    );
+    assert_eq!(found, r#"{"gave_up": true, "timed": true}"#);
+}
+
+#[test]
+fn a_participant_that_left_before_the_turns_is_named_in_the_verdict_as_not_told_the_start() {
+    let found = python(
+        r#"
+folder = pathlib.Path(tempfile.mkdtemp())
+for index in range(2):
+    other = str(1 - index)
+    result = {
+        'id': index, 'runner': index, 'os': 'linux', 'offset': 0.0,
+        'heard': {other: 0.0}, 'level': {other: 0.0}, 'leak': {other: 0.0},
+        'links': [], 'elapsed_seconds': 100.0, 'cpu_seconds': 10.0, 'max_rss_mb': 40.0,
+        'runner_facts': {},
+    }
+    if index == 0:
+        result['never_told_start'] = True
+    (folder / f'p{index:02d}.json').write_text(json.dumps(result))
+done = subprocess.run([sys.executable, script, 'summary', '--results', str(folder), '--total', '2'], capture_output=True, text=True)
+print(json.dumps({'rc': done.returncode, 'named': 'p00 gave up waiting to be told when the turns start' in done.stdout}))
+"#,
+    );
+    assert_eq!(found, r#"{"rc": 1, "named": true}"#);
+}
