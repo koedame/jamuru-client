@@ -114,8 +114,8 @@ UDP_PROBE_SECONDS = 25
 UDP_FLOWS = 16
 # The longest the check goes on sending after that, if nothing tells it to stop.
 UDP_KEEP_SECONDS = 3000
-# How long a participant waits for the host to say when the turns start.
-START_WAIT_SECONDS = JOINED_WAIT_SECONDS + 300
+HOST_STEPS_BEFORE_START_SECONDS = UDP_WAIT_SECONDS + UDP_PROBE_SECONDS + JOINED_WAIT_SECONDS + JOIN_SECONDS
+START_WAIT_SECONDS = HOST_STEPS_BEFORE_START_SECONDS + 300
 JOINED_PATTERN = re.compile(r"📥 (\S+) joined the room")
 # The latency room: the code is a secret, so nothing in this repository says where it is.
 LATENCY_ROOM_ENV = "ROOM_CHECK_LATENCY_ROOM"
@@ -296,6 +296,7 @@ def supervise(args):
                 turn = turns[args.index]
                 steps = [(start_at - QUIET_SECONDS, b"/mute\n"), (turn[0], b"/unmute\n"), (turn[1], b"/mute\n")]
             elif now >= started + START_WAIT_SECONDS:
+                Path(args.out + ".gaveup").write_text(f"{now - started}\n")
                 steps, end_at = [], now
         while steps and now >= steps[0][0]:
             try:
@@ -1376,6 +1377,8 @@ def analyze(work, index, room):
     layout = room["layout"]
     result = {"id": index, "runner": runner_of(layout, index)}
     result.update(read_time(str(out) + ".time"))
+    if Path(str(out) + ".gaveup").exists():
+        result["never_told_start"] = True
     report = {}
     try:
         report = json.loads(Path(str(out) + ".json").read_text())
@@ -1692,6 +1695,8 @@ def summary(args):
                 failures.append(f"{name_of(index)} has no result")
                 lines.append(f"{name_of(index)}: no result")
             continue
+        if result.get("never_told_start"):
+            failures.append(f"{name_of(index)} gave up waiting to be told when the turns start, and left before them")
         for speaker, share in result["heard"].items():
             if int(speaker) in absent and int(speaker) not in by_id:
                 continue  # nobody was there to hear: GitHub gave that runner no machine
