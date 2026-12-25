@@ -81,7 +81,8 @@ fn runners_that_reach_each_other_without_the_app_but_not_with_it_fail() {
 }
 
 #[test]
-fn two_macos_runners_that_lost_udp_but_did_not_hear_each_other_fail_and_are_not_put_down_to_the_environment() {
+fn two_macos_runners_that_lost_udp_but_did_not_hear_each_other_fail_and_are_not_put_down_to_the_environment(
+) {
     assert_eq!(
         verdict_on("macos", "lost", 0.0),
         r#"{"rc": 1, "verdict": "FAIL"}"#
