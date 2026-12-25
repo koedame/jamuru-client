@@ -4,7 +4,7 @@
  * Provides unified access to events from the Rust backend.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { listenEvent } from "../lib/backend";
 
 type UnlistenFn = () => void;
@@ -28,15 +28,24 @@ export function useWindowEvent<T = unknown>(
   eventName: string,
   handler: (payload: T) => void
 ) {
+  const latest = useRef(handler);
+  latest.current = handler;
+
   useEffect(() => {
+    let cancelled = false;
     let unlisten: UnlistenFn | null = null;
 
-    listenEvent<T>(eventName, handler).then((fn) => {
-      unlisten = fn;
+    listenEvent<T>(eventName, (payload) => latest.current(payload)).then((stop) => {
+      if (cancelled) {
+        stop();
+        return;
+      }
+      unlisten = stop;
     });
 
     return () => {
+      cancelled = true;
       unlisten?.();
     };
-  }, [eventName, handler]);
+  }, [eventName]);
 }
