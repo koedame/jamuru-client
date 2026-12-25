@@ -37,9 +37,14 @@ fn python(body: &str) -> String {
 /// between the runners ("open" or "lost"), and `across` the share of a turn the other runner's
 /// participants were heard in.
 fn verdict(udp_between: &str, across: f64) -> String {
+    verdict_on("linux", udp_between, across)
+}
+
+/// The same as `verdict`, with every runner of the system `os`.
+fn verdict_on(os: &str, udp_between: &str, across: f64) -> String {
     python(&format!(
         r#"
-udp_between, across = {udp_between:?}, {across}
+os, udp_between, across = {os:?}, {udp_between:?}, {across}
 folder = pathlib.Path(tempfile.mkdtemp())
 flows = 16
 def udp(other):
@@ -49,7 +54,7 @@ for index in range(4):
     runner = index // 2
     heard = {{str(other): (1.0 if other // 2 == runner else across) for other in range(4) if other != index}}
     result = {{
-        'id': index, 'runner': runner, 'os': 'linux', 'offset': 0.0,
+        'id': index, 'runner': runner, 'os': os, 'offset': 0.0,
         'heard': heard, 'level': {{k: 0.3 for k in heard}}, 'leak': {{k: 0.0 for k in heard}},
         'links': [], 'elapsed_seconds': 100.0, 'cpu_seconds': 10.0, 'max_rss_mb': 40.0,
         'runner_facts': {{'udp': udp(1 - runner)}},
@@ -73,6 +78,22 @@ fn runners_that_lost_udp_between_them_even_without_the_app_are_not_measured_and_
 #[test]
 fn runners_that_reach_each_other_without_the_app_but_not_with_it_fail() {
     assert_eq!(verdict("open", 0.0), r#"{"rc": 1, "verdict": "FAIL"}"#);
+}
+
+#[test]
+fn two_macos_runners_that_lost_udp_but_did_not_hear_each_other_fail_and_are_not_put_down_to_the_environment() {
+    assert_eq!(
+        verdict_on("macos", "lost", 0.0),
+        r#"{"rc": 1, "verdict": "FAIL"}"#
+    );
+}
+
+#[test]
+fn two_macos_runners_that_lost_udp_but_heard_each_other_pass() {
+    assert_eq!(
+        verdict_on("macos", "lost", 1.0),
+        r#"{"rc": 0, "verdict": "PASS"}"#
+    );
 }
 
 #[test]
