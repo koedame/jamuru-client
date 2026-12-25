@@ -771,6 +771,42 @@ mod tests {
 
     /// Lossless is the point: what comes out is the 24-bit integer that went in.
     #[test]
+    fn every_fixed_order_writes_the_same_bytes_and_reads_its_own_samples_back() {
+        let x = [3, 10, 21, 40, 58, 67, 60, 41];
+        let expected: [&[u8]; MAX_ORDER + 1] = [
+            &[0, 248, 192, 80, 1, 0, 0, 96, 0, 7, 0, 0, 128, 2, 128],
+            &[32, 0, 0, 24, 220, 112, 112, 97, 77, 13],
+            &[64, 0, 0, 24, 0, 0, 80, 208, 68, 146, 60, 240],
+            &[96, 0, 0, 24, 0, 0, 80, 0, 0, 168, 208, 75, 218, 128],
+            &[128, 0, 0, 24, 0, 0, 80, 0, 0, 168, 0, 1, 64, 196, 213, 28],
+        ];
+
+        let written: Vec<Vec<u8>> = (0..=MAX_ORDER)
+            .map(|order| {
+                let plan = Plan {
+                    order,
+                    partition_order: 0,
+                    parameters: [3, 0, 0, 0, 0, 0, 0, 0],
+                    bits: 0,
+                };
+                let mut out = Vec::new();
+                let mut writer = BitWriter::new(&mut out);
+                plan.write(&x, SAMPLE_BITS, &mut Vec::new(), &mut writer);
+                writer.finish();
+                out
+            })
+            .collect();
+
+        assert_eq!(written, expected);
+        for bytes in &written {
+            let mut decoded = [0; 8];
+            let mut reader = BitReader::new(bytes);
+            decode_channel(&mut reader, x.len(), SAMPLE_BITS, &mut decoded, 1).unwrap();
+            assert_eq!(decoded, x);
+        }
+    }
+
+    #[test]
     fn what_is_packed_comes_back_as_the_same_24_bit_samples() {
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
         let noise: Vec<f32> = (0..256).map(|_| rng.sample()).collect();
