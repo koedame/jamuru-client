@@ -540,10 +540,10 @@ describe('MainScreen の参加者ごとの接続の表示', () => {
       ...base,
       latency: {
         ...base.latency!,
-        upstream: [{ name: 'Capture buffer', ms: buffers.capture, info: null }],
+        upstream: [{ kind: 'capture_buffer', name: 'Capture buffer', ms: buffers.capture, info: null }],
         downstream: [
-          { name: 'Jitter buffer', ms: buffers.jitter, info: null },
-          { name: 'Playback buffer', ms: buffers.playback, info: null },
+          { kind: 'jitter_buffer', name: 'Jitter buffer', ms: buffers.jitter, info: null },
+          { kind: 'playback_buffer', name: 'Playback buffer', ms: buffers.playback, info: null },
         ],
       },
       peer_audio: {

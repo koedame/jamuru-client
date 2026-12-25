@@ -763,10 +763,19 @@ export interface NetworkStats {
   bytes_received: number;
 }
 
+export type LatencyComponentKind =
+  | "capture_buffer"
+  | "encode"
+  | "network"
+  | "jitter_buffer"
+  | "decode"
+  | "playback_buffer";
+
 /**
  * Latency component breakdown
  */
 export interface LatencyComponent {
+  kind: LatencyComponentKind;
   /** Component name */
   name: string;
   /** Latency in milliseconds */
