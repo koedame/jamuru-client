@@ -36,7 +36,11 @@ import { Toast, ToastStack } from "../components/Toast";
 import { LeaveDialog } from "../components/LeaveDialog";
 import { EntryNameDialog } from "../components/EntryNameDialog";
 import { SettingsHelpMirror, useHelpPresence, useSettingsHelp } from "../components/SettingsHelp";
-import { formatErrorForDisplay } from "../lib/errorMessages";
+import {
+  formatCategoryForDisplay,
+  formatErrorForDisplay,
+  type ErrorCategory,
+} from "../lib/errorMessages";
 import { registerInviteLinkHandler } from "../lib/deepLink";
 import { listenEvent } from "../lib/backend";
 import { useSnapshot } from "../hooks/useSnapshot";
@@ -158,7 +162,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   const [session] = useSnapshot(SESSION_CHANGED, sessionGet, "the session");
   // The link in the OS could not be read. Shown where a failed step of the
   // session is, until the session changes.
-  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<ErrorCategory | null>(null);
   const [serverUrl, setServerUrl] = useState("");
   const previousPhase = useRef<SessionSnapshot["phase"] | null>(null);
   const [inviteCode, setInviteCode] = useState("");
@@ -453,7 +457,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
       },
       () => {
         if (phaseRef.current !== "connected") {
-          setLinkError("invalid invite link");
+          setLinkError("invite.invalidLink");
         }
       }
     )
@@ -878,15 +882,17 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   };
 
   // What went wrong, for the ConnectionPanel
-  const failure = linkError ?? (phase === "error" ? (session?.error ?? "") : null);
+  const sessionError = phase === "error" ? (session?.error ?? "") : null;
+  const describeFailure = () => {
+    if (linkError !== null) return formatCategoryForDisplay(linkError, t);
+    if (sessionError !== null) return formatErrorForDisplay(sessionError, t, i18n.language);
+    return null;
+  };
 
   // Get error message for ConnectionPanel
   const getErrorMessage = (): string | undefined => {
-    if (failure !== null) {
-      const formatted = formatErrorForDisplay(failure, t, i18n.language);
-      return `${formatted.title}: ${formatted.message}`;
-    }
-    return undefined;
+    const formatted = describeFailure();
+    return formatted ? `${formatted.title}: ${formatted.message}` : undefined;
   };
 
   // Cancel or retry the connection: drop what there is and connect again. The
@@ -915,7 +921,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
           code={inviteCode}
           errorMessage={errorMessage}
           errorKind={errorKind}
-          rawErrorMessage={failure ?? undefined}
+          rawErrorMessage={sessionError ?? undefined}
           serverUrl={serverUrl}
           connected={connectionId !== null}
           notConnectedReason={t("session.notConnected.reason")}

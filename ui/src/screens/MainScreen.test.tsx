@@ -1064,7 +1064,9 @@ describe('MainScreen の招待リンク', () => {
 
     act(() => openUrl.handler!(['jamuru://join/nope']));
 
-    expect(await screen.findByTestId('connection-panel-error')).toBeInTheDocument();
+    expect(await screen.findByTestId('connection-panel-error')).toHaveTextContent(
+      `${i18n.t('error.invite.invalidLink.title')}: ${i18n.t('error.invite.invalidLink.message')}`
+    );
     expect(callsTo('session_join')).toHaveLength(0);
   });
 
