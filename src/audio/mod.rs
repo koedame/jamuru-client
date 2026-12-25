@@ -20,6 +20,7 @@ mod error;
 pub mod fault;
 mod flight;
 mod heartbeat;
+mod levels;
 mod limiter;
 mod listing;
 pub mod mic_access;
@@ -36,6 +37,7 @@ mod probe;
 mod resampler;
 mod room_recorder;
 mod sample_format;
+mod seam;
 mod slot;
 mod stream;
 mod stretch;
@@ -78,6 +80,7 @@ pub use flight::{
 pub use heartbeat::{
     Heartbeat, StallGuard, Verdict, XrunStorm, MAX_REOPENS, STALL_AFTER, STORM_WINDOW, STORM_XRUNS,
 };
+pub use levels::{balance_gains, capture_to_wire, mono_to_wire, pan_received, rms_level, GainRamp};
 pub use limiter::{
     Limiter, SwitchedLimiter, CEILING as LIMITER_CEILING, RELEASE_MS as LIMITER_RELEASE_MS,
 };
@@ -116,10 +119,7 @@ pub use room_recorder::{
 #[cfg(target_os = "windows")]
 pub use slot::AsioSwitch;
 pub use slot::DeviceSlot;
-pub use stream::{
-    balance_gains, capture_to_wire, mono_to_wire, pan_received, rms_level, GainRamp,
-    PeerRateChange, ReceivePath, WIRE_CHANNELS,
-};
+pub use stream::{PeerRateChange, ReceivePath, WIRE_CHANNELS};
 pub use stretch::{StretchStats, Stretcher};
 pub(crate) use taps::taps;
 pub use taps::{set_taps, Taps};
