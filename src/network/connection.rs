@@ -4906,6 +4906,106 @@ mod tests {
         assert_eq!(replies, vec![10]);
     }
 
+    const QUICK: ReconnectConfig = ReconnectConfig {
+        keep_alive_interval: Duration::from_millis(50),
+        detect_after: Duration::from_millis(200),
+        give_up_after: Duration::from_millis(500),
+        check_interval: Duration::from_millis(20),
+    };
+
+    async fn watched_conn() -> (Connection, Arc<std::sync::Mutex<Vec<ConnectionState>>>) {
+        let mut conn = conn().await;
+        conn.set_reconnect_config(QUICK);
+        let states = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = states.clone();
+        conn.set_state_change_callback(move |state| seen.lock().unwrap().push(state));
+        (conn, states)
+    }
+
+    async fn wait_to_hear(conn: &Connection) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while conn.stats().packets_received == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the receive loop should be running");
+    }
+
+    #[tokio::test]
+    async fn when_a_link_goes_up_by_any_route_the_caller_is_told_once_and_the_peer_is_heard() {
+        use ConnectionState::{CheckingConnectivity, Connected, Connecting};
+
+        let (mut direct, states) = watched_conn().await;
+        let mut peer = conn().await;
+        peer.set_reconnect_config(QUICK);
+        trust_each_other(&mut direct, &mut peer);
+        direct.connect(peer.local_addr()).await.unwrap();
+        peer.connect(direct.local_addr()).await.unwrap();
+        wait_to_hear(&direct).await;
+        assert_eq!(*states.lock().unwrap(), [Connecting, Connected]);
+
+        let (mut checked, states) = watched_conn().await;
+        let mut peer = conn().await;
+        peer.set_reconnect_config(QUICK);
+        trust_each_other(&mut checked, &mut peer);
+        peer.connect(checked.local_addr()).await.unwrap();
+        let (_silent, nowhere) = silent();
+        checked
+            .connect_with_candidates(&[nowhere, peer.local_addr()])
+            .await
+            .unwrap();
+        wait_to_hear(&checked).await;
+        assert_eq!(*states.lock().unwrap(), [CheckingConnectivity, Connected]);
+
+        let (mut unanswered, states) = watched_conn().await;
+        let mut peer = conn().await;
+        peer.set_reconnect_config(QUICK);
+        trust_each_other(&mut unanswered, &mut peer);
+        let (_silent, nowhere) = silent();
+        unanswered
+            .connect_with_candidates(&[nowhere, peer.local_addr()])
+            .await
+            .unwrap();
+        assert_eq!(
+            *states.lock().unwrap(),
+            [CheckingConnectivity, Connecting, Connected]
+        );
+        peer.connect(unanswered.local_addr()).await.unwrap();
+        wait_to_hear(&unanswered).await;
+    }
+
+    #[tokio::test]
+    async fn when_a_link_stays_silent_and_is_then_closed_the_caller_is_told_of_each_step_once() {
+        use ConnectionState::{Connected, Connecting, Disconnected, Failed, Reconnecting};
+
+        let (mut conn, states) = watched_conn().await;
+        let (_silent, nowhere) = silent();
+        conn.connect(nowhere).await.unwrap();
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while conn.state() != Failed {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a silent link is given up on");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            *states.lock().unwrap(),
+            [Connecting, Connected, Reconnecting, Failed]
+        );
+        assert!(conn.last_error().is_some());
+
+        conn.disconnect();
+        conn.disconnect();
+        assert_eq!(
+            *states.lock().unwrap(),
+            [Connecting, Connected, Reconnecting, Failed, Disconnected]
+        );
+        assert_eq!(conn.last_error(), None);
+    }
+
     /// The silence is counted from the moment the link is up, not from the moment the
     /// connection was created: setup before the probes can take seconds, and probe answers
     /// never reach the monitor.
