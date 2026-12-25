@@ -59,8 +59,7 @@ const MAX_CHANNELS: usize = 8;
 /// of 1024 stereo frames, which no setting allows, would still fit.
 const MAX_PACKET_SAMPLES: usize = 2048;
 
-/// Where the bit stream of a packed packet starts: after the format byte and the
-/// sample count
+/// Bytes ahead of the bit stream: the format byte and the sample count
 const BIT_STREAM_START: usize = 3;
 
 const MAX_ORDER: usize = 4;
@@ -400,8 +399,7 @@ fn verbatim_count(data: &[u8]) -> Result<usize, CodecError> {
 }
 
 /// What FLAC calls the fixed predictor of `order`: the value the `order`
-/// samples before the next one lead to, by extrapolating the polynomial through
-/// them. `at(1)` is the latest of them
+/// samples before the next one lead to, by extrapolating the polynomial through them
 fn predict(order: usize, at: impl Fn(usize) -> i64) -> i64 {
     match order {
         0 => 0,
