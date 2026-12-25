@@ -37,9 +37,14 @@ fn python(body: &str) -> String {
 /// between the runners ("open" or "lost"), and `across` the share of a turn the other runner's
 /// participants were heard in.
 fn verdict(udp_between: &str, across: f64) -> String {
+    verdict_on("linux", udp_between, across)
+}
+
+/// The same as `verdict`, with every runner of the system `os`.
+fn verdict_on(os: &str, udp_between: &str, across: f64) -> String {
     python(&format!(
         r#"
-udp_between, across = {udp_between:?}, {across}
+os, udp_between, across = {os:?}, {udp_between:?}, {across}
 folder = pathlib.Path(tempfile.mkdtemp())
 flows = 16
 def udp(other):
@@ -49,7 +54,7 @@ for index in range(4):
     runner = index // 2
     heard = {{str(other): (1.0 if other // 2 == runner else across) for other in range(4) if other != index}}
     result = {{
-        'id': index, 'runner': runner, 'os': 'linux', 'offset': 0.0,
+        'id': index, 'runner': runner, 'os': os, 'offset': 0.0,
         'heard': heard, 'level': {{k: 0.3 for k in heard}}, 'leak': {{k: 0.0 for k in heard}},
         'links': [], 'elapsed_seconds': 100.0, 'cpu_seconds': 10.0, 'max_rss_mb': 40.0,
         'runner_facts': {{'udp': udp(1 - runner)}},
@@ -73,6 +78,23 @@ fn runners_that_lost_udp_between_them_even_without_the_app_are_not_measured_and_
 #[test]
 fn runners_that_reach_each_other_without_the_app_but_not_with_it_fail() {
     assert_eq!(verdict("open", 0.0), r#"{"rc": 1, "verdict": "FAIL"}"#);
+}
+
+#[test]
+fn two_macos_runners_that_lost_udp_but_did_not_hear_each_other_fail_and_are_not_put_down_to_the_environment(
+) {
+    assert_eq!(
+        verdict_on("macos", "lost", 0.0),
+        r#"{"rc": 1, "verdict": "FAIL"}"#
+    );
+}
+
+#[test]
+fn two_macos_runners_that_lost_udp_but_heard_each_other_pass() {
+    assert_eq!(
+        verdict_on("macos", "lost", 1.0),
+        r#"{"rc": 0, "verdict": "PASS"}"#
+    );
 }
 
 #[test]
@@ -290,4 +312,56 @@ fn when_the_app_did_not_tell_when_the_check_began_the_order_says_so() {
         lines[0].contains("not told by this app version"),
         "{report}"
     );
+}
+
+#[test]
+fn the_host_waits_for_the_start_at_least_as_long_as_its_own_steps_before_saying_it() {
+    let found = python(
+        "r = room_check\n\
+         steps = r.HOST_STEPS_BEFORE_START_SECONDS\n\
+         print(json.dumps({'enough': r.START_WAIT_SECONDS > steps, 'margin': r.START_WAIT_SECONDS - steps}))",
+    );
+    let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(found["enough"], true, "{found}");
+    assert!(found["margin"].as_i64().unwrap() >= 120, "{found}");
+}
+
+#[test]
+fn a_participant_that_is_never_told_when_the_turns_start_leaves_and_leaves_a_note_of_it() {
+    let found = python(
+        r#"
+folder = pathlib.Path(tempfile.mkdtemp())
+room_check.START_WAIT_SECONDS = 1
+args = type('A', (), {
+    'command': ['sh', '-c', 'read line'], 'start_file': str(folder / 'start.json'),
+    'out': str(folder / 'p00'), 'index': 0, 'total': 2, 'slot': 3,
+})()
+room_check.supervise(args)
+print(json.dumps({'gave_up': (folder / 'p00.gaveup').exists(), 'timed': (folder / 'p00.time').exists()}))
+"#,
+    );
+    assert_eq!(found, r#"{"gave_up": true, "timed": true}"#);
+}
+
+#[test]
+fn a_participant_that_left_before_the_turns_is_named_in_the_verdict_as_not_told_the_start() {
+    let found = python(
+        r#"
+folder = pathlib.Path(tempfile.mkdtemp())
+for index in range(2):
+    other = str(1 - index)
+    result = {
+        'id': index, 'runner': index, 'os': 'linux', 'offset': 0.0,
+        'heard': {other: 0.0}, 'level': {other: 0.0}, 'leak': {other: 0.0},
+        'links': [], 'elapsed_seconds': 100.0, 'cpu_seconds': 10.0, 'max_rss_mb': 40.0,
+        'runner_facts': {},
+    }
+    if index == 0:
+        result['never_told_start'] = True
+    (folder / f'p{index:02d}.json').write_text(json.dumps(result))
+done = subprocess.run([sys.executable, script, 'summary', '--results', str(folder), '--total', '2'], capture_output=True, text=True)
+print(json.dumps({'rc': done.returncode, 'named': 'p00 gave up waiting to be told when the turns start' in done.stdout}))
+"#,
+    );
+    assert_eq!(found, r#"{"rc": 1, "named": true}"#);
 }

@@ -63,6 +63,39 @@ describe('SettingsPanel tabs', () => {
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 
+  it('the General tab is open, the choice between asking each time and taking no asks to buffer is there', () => {
+    render(
+      <SettingsPanel
+        {...baseProps}
+        initialTab="general"
+        bufferAsks="ask"
+        onBufferAsksChange={noop}
+      />
+    );
+
+    const choice = screen.getByLabelText(/When someone asks me to buffer/);
+    expect(choice).toHaveValue('ask');
+    expect(
+      Array.from(choice.querySelectorAll('option')).map((option) => option.textContent)
+    ).toEqual(['Ask me each time', 'Do not take asks']);
+  });
+
+  it('a tab other than General is open, the choice for asks to buffer is not there', () => {
+    render(
+      <SettingsPanel
+        {...baseProps}
+        initialTab="general"
+        bufferAsks="ask"
+        onBufferAsksChange={noop}
+      />
+    );
+
+    for (const tab of ['Audio', 'Privacy', 'Troubleshooting']) {
+      open(tab);
+      expect(screen.queryByLabelText(/When someone asks me to buffer/)).not.toBeInTheDocument();
+    }
+  });
+
   it('the Privacy tab is open, usage reporting is there and the diagnostics are not', () => {
     render(<SettingsPanel {...baseProps} initialTab="privacy" />);
 
@@ -104,5 +137,11 @@ describe('SettingsPanel tabs', () => {
     render(<SettingsPanel {...baseProps} legal={undefined} />);
 
     expect(screen.queryByRole('tab', { name: 'About' })).not.toBeInTheDocument();
+  });
+
+  it('the display name is typed in the General tab, the field stops at 32 characters', () => {
+    render(<SettingsPanel {...baseProps} initialTab="general" />);
+
+    expect(screen.getByLabelText('Display Name')).toHaveAttribute('maxlength', '32');
   });
 });

@@ -114,8 +114,8 @@ UDP_PROBE_SECONDS = 25
 UDP_FLOWS = 16
 # The longest the check goes on sending after that, if nothing tells it to stop.
 UDP_KEEP_SECONDS = 3000
-# How long a participant waits for the host to say when the turns start.
-START_WAIT_SECONDS = JOINED_WAIT_SECONDS + 300
+HOST_STEPS_BEFORE_START_SECONDS = UDP_WAIT_SECONDS + UDP_PROBE_SECONDS + JOINED_WAIT_SECONDS + JOIN_SECONDS
+START_WAIT_SECONDS = HOST_STEPS_BEFORE_START_SECONDS + 300
 JOINED_PATTERN = re.compile(r"📥 (\S+) joined the room")
 # The latency room: the code is a secret, so nothing in this repository says where it is.
 LATENCY_ROOM_ENV = "ROOM_CHECK_LATENCY_ROOM"
@@ -296,6 +296,7 @@ def supervise(args):
                 turn = turns[args.index]
                 steps = [(start_at - QUIET_SECONDS, b"/mute\n"), (turn[0], b"/unmute\n"), (turn[1], b"/mute\n")]
             elif now >= started + START_WAIT_SECONDS:
+                Path(args.out + ".gaveup").write_text(f"{now - started}\n")
                 steps, end_at = [], now
         while steps and now >= steps[0][0]:
             try:
@@ -1376,6 +1377,8 @@ def analyze(work, index, room):
     layout = room["layout"]
     result = {"id": index, "runner": runner_of(layout, index)}
     result.update(read_time(str(out) + ".time"))
+    if Path(str(out) + ".gaveup").exists():
+        result["never_told_start"] = True
     report = {}
     try:
         report = json.loads(Path(str(out) + ".json").read_text())
@@ -1519,6 +1522,16 @@ def udp_status(udp, first, second):
         if peer["flows_received"] < flows or peer.get("during_flows_received", flows) < flows:
             return "impaired"
     return "open"
+
+
+def raw_udp_tells_environment(systems, first, second):
+    """Whether the app-free UDP check can tell the environment's fault from the app's for these two runners.
+
+    Not for two macOS runners: there it found nothing in most hourly runs (0 of 16 flows), while the app
+    joined and was heard, so what it found says little about the app. Their listeners are judged on
+    what they heard alone: a listener that did not hear is a failure, never "the environment".
+    """
+    return not (systems.get(first) == "macos" and systems.get(second) == "macos")
 
 
 def one_way_by_runner_pair(results):
@@ -1692,11 +1705,15 @@ def summary(args):
                 failures.append(f"{name_of(index)} has no result")
                 lines.append(f"{name_of(index)}: no result")
             continue
+        if result.get("never_told_start"):
+            failures.append(f"{name_of(index)} gave up waiting to be told when the turns start, and left before them")
         for speaker, share in result["heard"].items():
             if int(speaker) in absent and int(speaker) not in by_id:
                 continue  # nobody was there to hear: GitHub gave that runner no machine
             other = by_id.get(int(speaker))
             status = udp_status(udp, result["runner"], other["runner"]) if other and other["runner"] != result["runner"] else None
+            if not (other and raw_udp_tells_environment(systems, result["runner"], other["runner"])):
+                status = None
             if status == "impaired" and share < args.min_heard:
                 # UDP flows between these runners were lost with or without the app: the environment, not the app.
                 blocked.append((index, int(speaker), share))
@@ -1756,7 +1773,8 @@ def summary(args):
                 return f"{peer.get('flows_received')}/{peer.get('flows')} / {peer.get('during_flows_received')}/{peer.get('flows')}"
 
             counts = f" (flows that came: {came(peer_a)} and {came(peer_b)})" if status else ""
-            lines.append(f"  runner {a} {systems.get(a)} - runner {b} {systems.get(b)}: {status or 'not checked'}{counts}")
+            unused = "" if raw_udp_tells_environment(systems, a, b) else ", not used for the verdict between two macOS runners"
+            lines.append(f"  runner {a} {systems.get(a)} - runner {b} {systems.get(b)}: {status or 'not checked'}{counts}{unused}")
     ways = one_way_by_runner_pair(results)
     if ways:
         lines.append("")

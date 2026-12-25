@@ -3507,6 +3507,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn when_audio_waits_in_the_socket_after_the_check_it_is_dropped_unread() {
+        let conn1 = conn().await;
+        let peer = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        for sequence in 0..20 {
+            peer.send_to(
+                &Packet::audio(sequence, 0, vec![0u8; 256]).to_bytes(),
+                conn1.local_addr(),
+            )
+            .await
+            .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        conn1.discard_audio_queued_while_probing();
+
+        assert!(
+            conn1.transport.try_recv_raw().is_none(),
+            "audio that was waiting is still there to be played"
+        );
+    }
+
+    #[tokio::test]
+    async fn when_the_link_is_up_only_the_audio_sent_since_is_played_and_the_latency_info_is_kept()
+    {
+        let mut conn1 = conn().await;
+        let mut conn2 = conn().await;
+        trust_each_other(&mut conn1, &mut conn2);
+        let heard = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+        let record = heard.clone();
+        conn1.set_audio_callback(move |_, payload, _| record.lock().unwrap().push(payload));
+        conn2.connect(conn1.local_addr()).await.unwrap();
+        for sequence in 0..20 {
+            conn2
+                .send_audio(&[0.1f32; 64], sequence * 64)
+                .await
+                .unwrap();
+        }
+        let info = LatencyInfoMessage {
+            capture_buffer_ms: 1.0,
+            playback_buffer_ms: 2.0,
+            encode_ms: 0.0,
+            decode_ms: 0.0,
+            jitter_buffer_ms: 3.0,
+            frame_size: 64,
+            sample_rate: 48_000,
+            codec: "pcm".to_string(),
+            channel_count: 1,
+        };
+        conn2.send_latency_info(&info).await.unwrap();
+        let (_silent, nowhere) = silent();
+
+        conn1
+            .connect_with_candidates(&[nowhere, conn2.local_addr()])
+            .await
+            .unwrap();
+
+        for _ in 0..100 {
+            conn2.send_audio(&[0.5f32; 64], 0).await.unwrap();
+            if conn1.link_facts().snapshot().first_audio_ms.is_some()
+                && conn1.peer_latency_info().is_some()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let heard = heard.lock().unwrap();
+        assert!(
+            !heard.is_empty(),
+            "the audio sent since the link is up is played"
+        );
+        for payload in heard.iter() {
+            let mut samples = [0.0f32; 64];
+            let count = crate::audio::decode_packed(payload, &mut samples).unwrap();
+            assert!(
+                samples[..count]
+                    .iter()
+                    .all(|&sample| (sample - 0.5).abs() < 1e-4),
+                "a frame from before the link was up was played: {:?}",
+                &samples[..4]
+            );
+        }
+        let kept = conn1
+            .peer_latency_info()
+            .expect("the latency info it sent is kept");
+        assert_eq!(kept.jitter_buffer_ms, 3.0);
+    }
+
+    #[tokio::test]
     async fn when_every_probe_is_answered_the_connection_is_up_as_soon_as_the_probes_are_out() {
         let mut conn1 = conn().await;
         let mut conn2 = conn().await;
