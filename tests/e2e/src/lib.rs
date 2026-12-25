@@ -29,7 +29,7 @@ pub use audio_injection::AudioInjector;
 pub use node::{Platform, TestNode};
 pub use orchestrator::TestOrchestrator;
 pub use pipeline::SoftwarePipeline;
-pub use quality::{LatencyMeasurer, PesqEvaluator, QualityResult};
+pub use quality::{CorrelationEvaluator, LatencyMeasurer, QualityResult};
 
 /// Test configuration
 #[derive(Debug, Clone)]
