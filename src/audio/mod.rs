@@ -2,6 +2,7 @@
 //!
 //! Handles audio capture, playback, and local monitoring.
 
+mod alsa_card;
 #[cfg(target_os = "windows")]
 mod asio;
 #[cfg(any(target_os = "windows", test))]
