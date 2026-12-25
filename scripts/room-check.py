@@ -1524,6 +1524,16 @@ def udp_status(udp, first, second):
     return "open"
 
 
+def raw_udp_tells_environment(systems, first, second):
+    """Whether the app-free UDP check can tell the environment's fault from the app's for these two runners.
+
+    Not for two macOS runners: there it found nothing in most hourly runs (0 of 16 flows), while the app
+    joined and was heard, so what it found says little about the app. Their listeners are judged on
+    what they heard alone: a listener that did not hear is a failure, never "the environment".
+    """
+    return not (systems.get(first) == "macos" and systems.get(second) == "macos")
+
+
 def one_way_by_runner_pair(results):
     """The two ways between every two runners, from the links between their participants.
 
@@ -1702,6 +1712,8 @@ def summary(args):
                 continue  # nobody was there to hear: GitHub gave that runner no machine
             other = by_id.get(int(speaker))
             status = udp_status(udp, result["runner"], other["runner"]) if other and other["runner"] != result["runner"] else None
+            if not (other and raw_udp_tells_environment(systems, result["runner"], other["runner"])):
+                status = None
             if status == "impaired" and share < args.min_heard:
                 # UDP flows between these runners were lost with or without the app: the environment, not the app.
                 blocked.append((index, int(speaker), share))
@@ -1761,7 +1773,8 @@ def summary(args):
                 return f"{peer.get('flows_received')}/{peer.get('flows')} / {peer.get('during_flows_received')}/{peer.get('flows')}"
 
             counts = f" (flows that came: {came(peer_a)} and {came(peer_b)})" if status else ""
-            lines.append(f"  runner {a} {systems.get(a)} - runner {b} {systems.get(b)}: {status or 'not checked'}{counts}")
+            unused = "" if raw_udp_tells_environment(systems, a, b) else ", not used for the verdict between two macOS runners"
+            lines.append(f"  runner {a} {systems.get(a)} - runner {b} {systems.get(b)}: {status or 'not checked'}{counts}{unused}")
     ways = one_way_by_runner_pair(results)
     if ways:
         lines.append("")
