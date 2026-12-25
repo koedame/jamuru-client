@@ -150,7 +150,7 @@ jobs:
   # src-tauri is a package of its own (jamuru-app) outside the workspace, so
   # the Test job above never builds or runs its unit tests (settings, updater,
   # logging, usage, menus ...). It links the system webview, hence the extra
-  # libraries; the packages are the ones build.yml installs for the same crate.
+  # libraries; the packages are the ones release.yml installs for the same crate.
   # tauri::generate_context! needs frontendDist to exist; a placeholder is
   # enough because the tests never load the UI.
   test-app:
@@ -320,9 +320,9 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       # tests/e2e declares its own [workspace], so the clippy run above never
-      # touches it. Without this step a dependency bump that breaks the e2e
-      # crate's compilation (e.g. ureq 2.x -> 3.x) stays green here and is
-      # only caught by the disabled E2E Tests (PR) workflow, i.e. never.
+      # touches it. This step reports a dependency bump that breaks the e2e
+      # crate's compilation (e.g. ureq 2.x -> 3.x) without waiting for the
+      # E2E workflows, which only compile the features they run.
       - name: Run cargo check (tests/e2e)
         working-directory: tests/e2e
         run: cargo check --all-targets
@@ -423,8 +423,7 @@ jobs:
 
   # The command-line tool for ARM Linux, 32-bit and 64-bit, and for 64-bit Windows.
   # Built on every change so a dependency that stops building there is caught
-  # here, not on the day of a release. (Not in build.yml: that workflow is
-  # switched off.)
+  # here, not on the day of a release.
   build-cli:
     name: Build CLI (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
