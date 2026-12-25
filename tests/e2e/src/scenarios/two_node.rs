@@ -37,10 +37,10 @@ mod tests {
     use super::*;
     use crate::TestStatus;
 
-    /// Without a release binary at `target/release/jamuru` the orchestrator
-    /// cannot spawn nodes, and the result must say so rather than pass silently.
-    /// On a machine where the binary exists the nodes must survive the run.
+    /// Spawns two real processes, so it needs a release build of `jamuru` at
+    /// `target/release/jamuru` below this crate, where the nightly job puts one.
     #[tokio::test]
+    #[ignore = "needs a release build at tests/e2e/target/release/jamuru"]
     async fn test_two_node_connection() {
         let config = TestConfig {
             sample_rate: 48000,
@@ -51,21 +51,15 @@ mod tests {
         let test = TwoNodeTest::new(config);
         let result = test.test_connection().await;
 
+        assert_eq!(result.status, TestStatus::Passed, "{:?}", result.error);
         assert!(
             result.scenario.starts_with("two-node-"),
             "unexpected scenario name: {}",
             result.scenario
         );
-        match result.status {
-            TestStatus::Passed => assert!(
-                result.connection_time_ms.is_some(),
-                "a passing run must report how long the nodes took to spawn"
-            ),
-            TestStatus::Failed => assert!(
-                result.error.is_some(),
-                "a failed run must say why: {:?}",
-                result
-            ),
-        }
+        assert!(
+            result.connection_time_ms.is_some(),
+            "a passing run must report how long the nodes took to spawn"
+        );
     }
 }
