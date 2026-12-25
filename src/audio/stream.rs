@@ -1735,6 +1735,30 @@ mod tests {
     }
 
     #[test]
+    fn the_delay_read_without_the_lock_follows_a_pinned_delay_and_an_accepted_ask() {
+        let path = ReceivePath::new(CodecType::Pcm, 48000, 64, 2).expect("PCM is always available");
+        let held = || path.playout.lock().unwrap().target_delay_frames();
+
+        path.pin_delay_frames(6);
+        assert_eq!((path.delay_frames(), held()), (6, 6), "pinned");
+
+        path.set_grant(Some(Grant {
+            cap_frames: 10,
+            step_frames: 1,
+            min_frames: 1,
+            tolerance_tenths: 10,
+            auto: false,
+        }));
+        assert_eq!((path.delay_frames(), held()), (10, 10), "asked for");
+
+        path.set_grant(None);
+        assert_eq!((path.delay_frames(), held()), (6, 6), "let go of");
+
+        path.unpin_delay();
+        assert_eq!((path.delay_frames(), held()), (2, 2), "unpinned");
+    }
+
+    #[test]
     fn test_rms_level_is_zero_for_silence() {
         assert_eq!(rms_level(&[0.0; 128]), 0);
     }
