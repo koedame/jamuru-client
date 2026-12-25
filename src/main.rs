@@ -1577,12 +1577,19 @@ struct LinkSummary {
     delay_frames: u32,
     /// The delay their play-out buffer holds, in microseconds
     jitter_buffer_delay_us: u32,
+    /// The periods the input and the output ran at, in microseconds, read
+    /// while the devices were open (a closed device has none)
+    os_periods_us: (Option<u32>, Option<u32>),
     /// How the link came up
     facts: LinkSnapshot,
 }
 
 impl LinkSummary {
-    fn of(name: String, report: &audio_session::LinkReport) -> Self {
+    fn of(
+        name: String,
+        report: &audio_session::LinkReport,
+        os_periods_us: (Option<u32>, Option<u32>),
+    ) -> Self {
         Self {
             name,
             addr: report.remote_addr.read().ok().and_then(|addr| *addr),
@@ -1604,6 +1611,7 @@ impl LinkSummary {
                 .unwrap_or_default(),
             delay_frames: report.delay_frames.load(Ordering::SeqCst),
             jitter_buffer_delay_us: report.jitter_buffer_delay_us.load(Ordering::SeqCst),
+            os_periods_us,
             facts: report
                 .link_facts
                 .read()
@@ -1823,7 +1831,11 @@ impl AudioSession {
 
     /// What each link looks like, one block of statistics per peer
     fn print_stats(&self) {
-        let reports = summaries(&self.names, self.controls.shared.link_reports());
+        let reports = summaries(
+            &self.names,
+            self.controls.shared.link_reports(),
+            jamjam::audio::opened_ways().periods_us(),
+        );
         if reports.is_empty() {
             println!("(no peer connected yet, nothing to measure)");
         }
@@ -1851,7 +1863,12 @@ impl AudioSession {
             .restun_answered
             .load(std::sync::atomic::Ordering::Relaxed);
         observed.restun_told_again = self.told_again.load(std::sync::atomic::Ordering::Relaxed);
-        for report in summaries(&self.names, self.controls.shared.link_reports()) {
+        let links = summaries(
+            &self.names,
+            self.controls.shared.link_reports(),
+            jamjam::audio::opened_ways().periods_us(),
+        );
+        for report in links {
             let series = observed.links.entry(report.name.clone()).or_default();
             if series.rtt_ms.len() >= MAX_SAMPLES_PER_LINK {
                 continue;
@@ -1881,12 +1898,14 @@ impl AudioSession {
             port_mapping,
             ..
         } = self;
+        // Stopping closes the devices, and with them goes what they ran at
+        let os_periods_us = jamjam::audio::opened_ways().periods_us();
         let _ = controls.commands.send(Command::Stop);
         let _ = tokio::task::spawn_blocking(move || thread.join()).await;
         if let Some(port_mapping) = port_mapping {
             port_mapping.close().await;
         }
-        let reports = summaries(&names, controls.shared.ended_reports());
+        let reports = summaries(&names, controls.shared.ended_reports(), os_periods_us);
         for report in &reports {
             print_link_stats(report, &settings);
         }
@@ -1904,10 +1923,11 @@ fn named(names: &HashMap<Uuid, String>, peer: Uuid) -> String {
 fn summaries(
     names: &HashMap<Uuid, String>,
     reports: Vec<(Uuid, Arc<audio_session::LinkReport>)>,
+    os_periods_us: (Option<u32>, Option<u32>),
 ) -> Vec<LinkSummary> {
     reports
         .into_iter()
-        .map(|(peer, report)| LinkSummary::of(named(names, peer), &report))
+        .map(|(peer, report)| LinkSummary::of(named(names, peer), &report, os_periods_us))
         .collect()
 }
 
@@ -1916,7 +1936,7 @@ fn local_info_of(report: &LinkSummary, settings: &AudioSettings) -> LocalLatency
     let mut local_info =
         LocalLatencyInfo::from_audio_config(settings.frame_size, settings.sample_rate, "pcm");
     local_info.set_jitter_buffer_ms(report.jitter_buffer_delay_us as f32 / 1000.0);
-    let (input_us, output_us) = jamjam::audio::opened_ways().periods_us();
+    let (input_us, output_us) = report.os_periods_us;
     local_info.set_os_periods_us(input_us, output_us);
     local_info
 }
@@ -2236,8 +2256,28 @@ mod tests {
             },
             delay_frames: 3,
             jitter_buffer_delay_us: 0,
+            os_periods_us: (None, None),
             facts: LinkSnapshot::default(),
         }
+    }
+
+    /// The statistics at the end are made after the devices closed, so they go by what was
+    /// read while the devices were open
+    #[test]
+    fn an_output_that_ran_at_a_longer_period_than_the_frame_is_counted_at_that_period_after_it_closed(
+    ) {
+        let settings = AudioSettings {
+            frame_size: 64,
+            sample_rate: 48_000,
+            ..settings()
+        };
+        let mut link = link("ben", None, 0, 0);
+        link.os_periods_us = (None, Some(2_000));
+
+        let local_info = local_info_of(&link, &settings);
+
+        assert_eq!(local_info.playback_buffer_ms, 2.0);
+        assert!((local_info.capture_buffer_ms - 64.0 / 48.0).abs() < 1e-3);
     }
 
     #[test]
