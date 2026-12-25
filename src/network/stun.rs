@@ -31,15 +31,6 @@ pub const DEFAULT_STUN_SERVERS: &[&str] = &[
     "stun.cloudflare.com:3478",
 ];
 
-/// Default STUN servers (IPv6)
-/// Note: Currently uses same servers as IPv4, as they support both protocols
-#[allow(dead_code)]
-pub const DEFAULT_STUN_SERVERS_V6: &[&str] = &[
-    "stun.l.google.com:19302",
-    "stun1.l.google.com:19302",
-    "stun.cloudflare.com:3478",
-];
-
 /// How long the other IP family is waited for once one has answered
 pub(super) const OTHER_FAMILY_GRACE: Duration = Duration::from_millis(1000);
 

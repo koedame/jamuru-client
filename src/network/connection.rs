@@ -1036,14 +1036,6 @@ impl ConnectionState {
         matches!(self, Self::Connected)
     }
 
-    /// Check if the connection is in progress
-    pub fn is_connecting(&self) -> bool {
-        matches!(
-            self,
-            Self::Connecting | Self::GatheringCandidates | Self::CheckingConnectivity
-        )
-    }
-
     /// Check if the connection can send/receive data
     pub fn can_transmit(&self) -> bool {
         matches!(self, Self::Connected | Self::Reconnecting)
@@ -1825,16 +1817,6 @@ impl Connection {
         }
     }
 
-    /// Set connection to failed state with error information
-    #[allow(dead_code)]
-    fn set_failed(&self, error: &NetworkError) {
-        if let Ok(mut err) = self.last_error.lock() {
-            *err = Some(error.to_string());
-        }
-        self.state
-            .store(ConnectionState::Failed as u8, Ordering::SeqCst);
-    }
-
     /// Get the last error message that caused connection failure
     ///
     /// Returns `None` if the connection has not failed or if no error was recorded.
@@ -1894,14 +1876,6 @@ impl Connection {
         F: Fn(u32, Vec<u8>, u32) + Send + Sync + 'static,
     {
         self.audio_callback = Some(Arc::new(Box::new(callback)));
-    }
-
-    /// Set callback for received peer latency info
-    pub fn set_latency_info_callback<F>(&mut self, callback: F)
-    where
-        F: Fn(PeerLatencyInfo) + Send + Sync + 'static,
-    {
-        self.latency_info_callback = Some(Arc::new(Box::new(callback)));
     }
 
     /// Set the reconnection thresholds
@@ -2031,11 +2005,6 @@ impl Connection {
     /// first sample arrives
     pub fn rtt_ms(&self) -> Option<f32> {
         self.rtt_measurement.read().rtt_ms
-    }
-
-    /// Get the current jitter estimate in milliseconds
-    pub fn jitter_ms(&self) -> f32 {
-        self.rtt_measurement.read().jitter_ms
     }
 
     /// Get the peer's latency information (if received)
