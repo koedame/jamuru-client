@@ -16,7 +16,7 @@ use super::playout::{
     PlayoutStats, WriteOutcome, WIDEST_PACKET_SAMPLES,
 };
 use super::preset::AudioPreset;
-use super::resampler::{create_resampler_with_channels, AudioResampler, ResamplerError};
+use super::resampler::{AudioResampler, FastResampler, ResamplerError};
 use super::stretch::{StretchStats, Stretcher};
 
 /// Channels carried on the wire.
@@ -781,7 +781,7 @@ impl ReceivePath {
             return PeerRateChange::Passthrough;
         }
 
-        match create_resampler_with_channels(
+        match FastResampler::with_channels(
             peer_rate,
             self.sample_rate,
             self.frame_size as usize,
@@ -789,7 +789,7 @@ impl ReceivePath {
         ) {
             Ok(resampler) => {
                 let latency_ms = resampler.latency_ms(self.sample_rate);
-                self.set_resampler(Some(resampler));
+                self.set_resampler(Some(Box::new(resampler)));
                 PeerRateChange::Resampling {
                     from: peer_rate,
                     to: self.sample_rate,

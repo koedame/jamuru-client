@@ -55,8 +55,8 @@ pub use asio::AsioDuplex;
 pub use buffer_fit::opened_asio_buffer_frames;
 pub use channels::{capture_attempts, channel_count, pair_in_use, OutputRoute};
 pub use codec::{
-    create_codec, decode_pcm24, encode_pcm24, AudioCodec, CodecConfig, CodecError, CodecType,
-    OpusCodec, PcmCodec, PCM_BYTES_PER_SAMPLE,
+    create_codec, encode_pcm24, AudioCodec, CodecConfig, CodecError, CodecType, OpusCodec,
+    PcmCodec, PCM_BYTES_PER_SAMPLE,
 };
 pub use conceal::Concealer;
 pub use device::{
@@ -67,7 +67,7 @@ pub use device::{
 pub(crate) use device::{is_bluetooth, stable_device_id};
 pub use driver::{bounded, LIST_TIMEOUT, OPEN_TIMEOUT};
 pub use engine::{
-    AudioBuffer, AudioConfig, AudioEngine, AudioEvent, BitDepth, CaptureConfig, PlaybackConfig,
+    AudioConfig, AudioEngine, AudioEvent, BitDepth, CaptureConfig, PlaybackConfig,
     LINUX_MIN_OUTPUT_PERIOD,
 };
 pub use error::AudioError;
@@ -107,10 +107,7 @@ pub use playout::{
 pub use plc::PcmPlc;
 pub use preset::{AudioPreset, BUDGET_SAMPLE_RATE};
 pub use probe::{BurstProbe, BurstSignal, DelayStats, RoundTripReport};
-pub use resampler::{
-    create_resampler, create_resampler_with_channels, AudioResampler, CaptureResampler,
-    FastResampler, PassthroughResampler, ResamplerError,
-};
+pub use resampler::{AudioResampler, CaptureResampler, FastResampler, ResamplerError};
 pub use room_recorder::{
     EndReason as RecordingEnd, FileTap, Finished as FinishedRecording, Report as RecordingReport,
     RoomRecorder, StartError as RecordingStartError, MAX_DATA_BYTES as MAX_RECORDING_BYTES,

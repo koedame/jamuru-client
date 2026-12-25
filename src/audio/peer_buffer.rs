@@ -175,17 +175,9 @@ fn ms10_of(frames: u32, packet_ms: f32) -> u32 {
     (frames as f32 * packet_ms * 10.0).round() as u32
 }
 
-impl Inner {
-    fn locked(&self) -> bool {
-        false
-    }
-}
-
 impl PeerBufferControl {
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        debug_assert!(!inner.locked());
-        inner
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn changed(&self) {
