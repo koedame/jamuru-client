@@ -103,6 +103,7 @@ pub use peer_buffer::{
 pub use peer_mix::{AlignedMix, PeerGain, PeerMeter, PeerMix, VoiceHandle};
 pub use playout::{
     PlayoutBuffer, PlayoutConfig, PlayoutRead, PlayoutResult, PlayoutStats, WriteOutcome,
+    ADAPT_INTERVAL,
 };
 pub use plc::PcmPlc;
 pub use preset::{AudioPreset, BUDGET_SAMPLE_RATE};
@@ -117,7 +118,7 @@ pub use slot::AsioSwitch;
 pub use slot::DeviceSlot;
 pub use stream::{
     balance_gains, capture_to_wire, mono_to_wire, pan_received, rms_level, GainRamp,
-    PeerRateChange, ReceivePath, ADAPT_INTERVAL, WIRE_CHANNELS,
+    PeerRateChange, ReceivePath, WIRE_CHANNELS,
 };
 pub use stretch::{StretchStats, Stretcher};
 pub(crate) use taps::taps;

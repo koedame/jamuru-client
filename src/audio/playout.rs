@@ -48,6 +48,11 @@ use super::conceal::Concealer;
 use super::depth_rate::DepthRate;
 use super::plc::PcmPlc;
 
+/// How often [`super::ReceivePath::adapt`] is called. One second is the
+/// window each decision judges, and ten of them in a row are needed to give
+/// a frame back.
+pub const ADAPT_INTERVAL: Duration = Duration::from_secs(1);
+
 /// Share of reads over an adaptation window that found their frame missing
 /// (concealed or starved) above which the delay grows. One in a hundred is
 /// already a gap every 1.3 seconds at 64-sample frames, and every gap is heard.
@@ -867,7 +872,7 @@ impl PlayoutBuffer {
     /// A delay the user pinned is not moved; the same stretch still
     /// judges an automatic grant.
     pub fn adapt(&mut self) -> Option<u32> {
-        self.adapt_over(Duration::from_secs(1))
+        self.adapt_over(ADAPT_INTERVAL)
     }
 
     /// [`Self::adapt`] for a call made `elapsed` after the previous one.

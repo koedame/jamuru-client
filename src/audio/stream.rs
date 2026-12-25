@@ -13,7 +13,7 @@ use super::codec::{create_codec, AudioCodec, CodecConfig, CodecError, CodecType}
 use super::flight::{FlightRecorder, Kind};
 use super::playout::{
     widest_frame_samples, Grant, PlayoutBuffer, PlayoutConfig, PlayoutRead, PlayoutResult,
-    PlayoutStats, WriteOutcome, WIDEST_PACKET_SAMPLES,
+    PlayoutStats, WriteOutcome, ADAPT_INTERVAL, WIDEST_PACKET_SAMPLES,
 };
 use super::preset::AudioPreset;
 use super::resampler::{AudioResampler, FastResampler, ResamplerError};
@@ -24,11 +24,6 @@ use super::stretch::{StretchStats, Stretcher};
 /// The sender transmits stereo with its own pan already applied, so the receive
 /// path is stereo throughout - including the resampler.
 pub const WIRE_CHANNELS: usize = 2;
-
-/// How often [`ReceivePath::adapt`] is called. One second is the
-/// window each decision judges, and ten of them in a row are needed to give
-/// a frame back.
-pub const ADAPT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Turns a captured mono frame into the stereo frame that is sent.
 ///
@@ -622,11 +617,7 @@ impl ReceivePath {
     /// sequence numbers carry on from before an outage, so stale frames would
     /// otherwise play out of order.
     pub fn reset(&self) {
-        if let Ok(mut buffer) = self.playout.lock() {
-            buffer.reset();
-            self.delay
-                .store(buffer.target_delay_frames(), Ordering::Relaxed);
-        }
+        self.change_buffer(PlayoutBuffer::reset);
         self.started.store(false, Ordering::Relaxed);
         if let Ok(mut seam) = self.seam.lock() {
             *seam = Seam::restarted();
@@ -698,44 +689,26 @@ impl ReceivePath {
     /// moves to it: silence goes in to raise the delay and frames are skipped
     /// to lower it.
     pub fn set_delay_frames(&self, frames: u32) {
-        if let Ok(mut buffer) = self.playout.lock() {
-            buffer.set_delay(frames);
-            self.delay
-                .store(buffer.target_delay_frames(), Ordering::Relaxed);
-        }
+        self.change_buffer(|buffer| buffer.set_delay(frames));
     }
 
     /// Holds the delay at `frames` whatever the link does: the user chose it.
     /// Returns the delay in force.
     pub fn pin_delay_frames(&self, frames: u32) -> u32 {
-        let Ok(mut buffer) = self.playout.lock() else {
-            return self.delay_frames();
-        };
-        let held = buffer.pin_delay(frames);
-        self.delay
-            .store(buffer.target_delay_frames(), Ordering::Relaxed);
-        held
+        self.change_buffer(|buffer| buffer.pin_delay(frames))
+            .unwrap_or_else(|| self.delay_frames())
     }
 
     /// Goes back to the delay the preset asks for, adapting to the link.
     pub fn unpin_delay(&self) {
-        if let Ok(mut buffer) = self.playout.lock() {
-            buffer.unpin_delay();
-            self.delay
-                .store(buffer.target_delay_frames(), Ordering::Relaxed);
-        }
+        self.change_buffer(PlayoutBuffer::unpin_delay);
     }
 
     /// Holds the delay to what a participant asked for, or lets go of it.
     /// Returns the delay the ask holds it to, in frames.
     pub fn set_grant(&self, grant: Option<Grant>) -> u32 {
-        let Ok(mut buffer) = self.playout.lock() else {
-            return 0;
-        };
-        let floor = buffer.set_grant(grant);
-        self.delay
-            .store(buffer.target_delay_frames(), Ordering::Relaxed);
-        floor
+        self.change_buffer(|buffer| buffer.set_grant(grant))
+            .unwrap_or(0)
     }
 
     /// The delay an accepted ask holds the buffer to at least, in frames; 0
@@ -757,16 +730,21 @@ impl ReceivePath {
     /// Lets the delay follow the link over the time since the last call.
     /// Returns the new delay when it moved. Call it every [`ADAPT_INTERVAL`].
     pub fn adapt(&self) -> Option<u32> {
-        self.adapt_over(std::time::Duration::from_secs(1))
+        self.adapt_over(ADAPT_INTERVAL)
     }
 
     /// [`Self::adapt`] for a call made `elapsed` after the previous one.
     pub fn adapt_over(&self, elapsed: std::time::Duration) -> Option<u32> {
+        self.change_buffer(|buffer| buffer.adapt_over(elapsed))
+            .flatten()
+    }
+
+    fn change_buffer<T>(&self, change: impl FnOnce(&mut PlayoutBuffer) -> T) -> Option<T> {
         let mut buffer = self.playout.lock().ok()?;
-        let moved = buffer.adapt_over(elapsed);
+        let changed = change(&mut buffer);
         self.delay
             .store(buffer.target_delay_frames(), Ordering::Relaxed);
-        moved
+        Some(changed)
     }
 
     /// Converts the peer's audio when it runs at another sample rate.
@@ -901,14 +879,6 @@ impl ReceivePath {
 /// RMS, not peak: a full-scale sine reads 71, not 100. That is deliberate -
 /// the meter is meant to track perceived loudness, and a peak meter would sit
 /// pinned at 100 for any normalised signal.
-///
-/// Extracted because the identical calculation previously appeared at three
-/// call sites (capture, device switch, playback), so a correction to one would
-/// silently have missed the others. It is also the only part of input
-/// metering that can be verified without real audio hardware: whether
-/// CoreAudio/WASAPI/ALSA delivers samples to the callback is the OS's
-/// business, but whether a delivered frame turns into the right number is
-/// ours.
 pub fn rms_level(samples: &[f32]) -> u32 {
     if samples.is_empty() {
         return 0;
