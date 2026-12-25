@@ -189,17 +189,13 @@ pub fn recording_open_folder(app: AppHandle) -> Result<(), String> {
             e
         )
     })?;
-    std::process::Command::new(crate::logging::desktop_opener())
-        .arg(&dir)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| {
-            format!(
-                "Could not open the recordings folder {}: {}",
-                dir.display(),
-                e
-            )
-        })
+    crate::desktop::open_with(crate::desktop::opener(), &dir).map_err(|e| {
+        format!(
+            "Could not open the recordings folder {}: {}",
+            dir.display(),
+            e
+        )
+    })
 }
 
 #[cfg(test)]

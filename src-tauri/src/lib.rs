@@ -22,6 +22,7 @@ mod config;
 #[cfg(feature = "debug-remote")]
 mod debug_remote;
 mod delay;
+mod desktop;
 mod device_identity;
 mod diagnostics;
 #[cfg(feature = "e2e-control")]
