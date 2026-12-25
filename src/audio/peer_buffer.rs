@@ -124,6 +124,7 @@ struct Inner {
     grant: Option<Terms>,
     /// Length of one packet of the participant as the audio thread last knew it, in ms; 0 before
     packet_ms: f32,
+    sample_rate: u32,
     /// What the audio thread last published
     delay_frames: u32,
     floor_frames: u32,
@@ -146,6 +147,7 @@ impl Default for PeerBufferControl {
                 own: Own::Preset,
                 grant: None,
                 packet_ms: 0.0,
+                sample_rate: 0,
                 delay_frames: 0,
                 floor_frames: 0,
                 cap_frames: 0,
@@ -213,11 +215,14 @@ impl PeerBufferControl {
             if let Some(terms) = terms {
                 // What the audio thread will start from, so that the answer
                 // to the ask does not wait for it
-                let cap = cap_frames_of(u32::from(terms.max_ms10), inner.packet_ms);
-                let lowest = lowest_frames(inner.packet_ms, 0);
-                inner.cap_frames = cap;
-                inner.lowest_frames = lowest;
-                inner.floor_frames = if terms.auto { lowest.min(cap) } else { cap };
+                let grant = grant_frames(terms, inner.packet_ms, inner.sample_rate);
+                inner.cap_frames = grant.cap_frames;
+                inner.lowest_frames = grant.min_frames;
+                inner.floor_frames = if terms.auto {
+                    grant.min_frames.min(grant.cap_frames)
+                } else {
+                    grant.cap_frames
+                };
             } else {
                 inner.floor_frames = 0;
             }
@@ -245,18 +250,23 @@ impl PeerBufferControl {
 }
 
 /// The shortest an automatic ask comes down to, in packets of `packet_ms` at
-/// `sample_rate` (0: at 48 kHz).
+/// `sample_rate`.
 fn lowest_frames(packet_ms: f32, sample_rate: u32) -> u32 {
-    let rate = if sample_rate == 0 {
-        48_000
-    } else {
-        sample_rate
-    };
-    let lowest_ms = AUTO_LOWEST_SAMPLES as f32 * 1000.0 / rate as f32;
     if packet_ms <= 0.0 {
         return 1;
     }
+    let lowest_ms = AUTO_LOWEST_SAMPLES as f32 * 1000.0 / sample_rate as f32;
     ((lowest_ms / packet_ms).ceil() as u32).max(1)
+}
+
+fn grant_frames(terms: Terms, packet_ms: f32, sample_rate: u32) -> Grant {
+    Grant {
+        cap_frames: cap_frames_of(u32::from(terms.max_ms10), packet_ms),
+        step_frames: frames_of(AUTO_STEP_MS10, packet_ms).max(1),
+        min_frames: lowest_frames(packet_ms, sample_rate),
+        tolerance_tenths: u32::from(terms.tolerance_tenths),
+        auto: terms.auto,
+    }
 }
 
 fn grant_view(inner: &Inner) -> Option<GrantView> {
@@ -306,6 +316,7 @@ impl Driver {
         let sample_rate = receive.sample_rate();
         let mut inner = control.lock();
         inner.packet_ms = packet_ms;
+        inner.sample_rate = sample_rate;
         if changed {
             self.revision = Some(revision);
             self.packet_us = packet_us;
@@ -321,17 +332,10 @@ impl Driver {
                     inner.floor_frames = 0;
                 }
                 Some(terms) => {
-                    let cap = cap_frames_of(u32::from(terms.max_ms10), packet_ms);
-                    let lowest = lowest_frames(packet_ms, sample_rate);
-                    inner.cap_frames = cap;
-                    inner.lowest_frames = lowest;
-                    inner.floor_frames = receive.set_grant(Some(Grant {
-                        cap_frames: cap,
-                        step_frames: frames_of(AUTO_STEP_MS10, packet_ms).max(1),
-                        min_frames: lowest,
-                        tolerance_tenths: u32::from(terms.tolerance_tenths),
-                        auto: terms.auto,
-                    }));
+                    let grant = grant_frames(terms, packet_ms, sample_rate);
+                    inner.cap_frames = grant.cap_frames;
+                    inner.lowest_frames = grant.min_frames;
+                    inner.floor_frames = receive.set_grant(Some(grant));
                 }
             }
         }
@@ -345,7 +349,7 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::{AudioPreset, ReceivePath};
+    use crate::audio::{AudioPreset, CodecType, ReceivePath};
 
     const RATE: u32 = 48_000;
     const FRAME: u32 = 64;
@@ -517,5 +521,25 @@ mod tests {
         driver.drive(&control, &receive, 128.0 / 48.0, true);
 
         assert_eq!(receive.delay_frames(), 7);
+    }
+
+    #[test]
+    fn the_answer_to_an_automatic_ask_at_96_khz_is_what_the_audio_thread_then_holds() {
+        let control = PeerBufferControl::default();
+        let receive = ReceivePath::new(CodecType::Pcm, 96_000, FRAME, 4).unwrap();
+        let mut driver = Driver::default();
+        let packet_ms = FRAME as f32 / 96.0;
+        driver.drive(&control, &receive, packet_ms, true);
+
+        let answered = control
+            .set_grant(Some(Terms {
+                max_ms10: 400,
+                tolerance_tenths: 10,
+                auto: true,
+            }))
+            .unwrap();
+        driver.drive(&control, &receive, packet_ms, true);
+
+        assert_eq!(Some(answered), control.view().granted);
     }
 }
