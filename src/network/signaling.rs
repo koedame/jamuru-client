@@ -742,7 +742,7 @@ impl SignalingConnection {
     /// Sends a WebSocket ping frame, which the server's runtime answers at once and which costs
     /// the server nothing. For a connection that is not in a room, where there is nothing to tell
     /// the others; see [`Self::send_ping`] for one that is.
-    async fn send_frame_ping(&mut self) -> Result<(), NetworkError> {
+    pub async fn send_frame_ping(&mut self) -> Result<(), NetworkError> {
         self.ws_stream
             .send(Message::Ping(Vec::new().into()))
             .await
@@ -753,11 +753,11 @@ impl SignalingConnection {
     /// Sends the server a ping, which it answers at once ([`PONG_TEXT`]). `recv()` only puts
     /// bytes on the wire when there is a message to relay, so a client that is merely listening
     /// (connected to the server but not yet in a room, or in a quiet room) can go silent long
-    /// enough to hit an edge/proxy idle timeout. This is sent on a timer to keep the
+    /// enough to hit an edge/proxy idle timeout. The host calls this on a timer to keep the
     /// connection alive regardless of application traffic, and the answer shows the connection
     /// is carrying something both ways ([`Self::quiet_for`]). The server also keeps when it last
     /// heard one, and tells the others in the room.
-    async fn send_ping(&mut self) -> Result<(), NetworkError> {
+    pub async fn send_ping(&mut self) -> Result<(), NetworkError> {
         self.ws_stream
             .send(Message::Text(PING_TEXT.into()))
             .await
