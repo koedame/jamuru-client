@@ -969,33 +969,7 @@
     "empty": "No devices found"
   },
   "sessionStats": {
-    "waiting": "Waiting for connection...",
-    "measuring": "Measuring...",
-    "network": "Network",
-    "rtt": "RTT",
-    "jitter": "Jitter",
-    "packetLoss": "Packet Loss",
-    "underruns": "Underruns",
-    "peerAudio": "Peer Audio",
-    "sampleRate": "Sample Rate",
-    "frameSize": "Frame Size",
-    "frameSizeValue": "{{size}} samples",
-    "codec": "Codec",
-    "localRate": "Local Rate",
-    "resampling": "Resampling active: {{from}} → {{to}} kHz",
-    "latencyBreakdown": "Latency Breakdown",
-    "upstream": "Upstream (You → Peer)",
-    "downstream": "Downstream (Peer → You)",
-    "total": "Total",
-    "summary": "Summary",
-    "upstreamShort": "Upstream",
-    "downstreamShort": "Downstream",
-    "roundTrip": "Round-trip",
-    "packets": "Packets",
-    "sent": "Sent",
-    "received": "Received",
-    "bytesSent": "Bytes sent",
-    "bytesReceived": "Bytes received"
+    "resampling": "Resampling active: {{from}} → {{to}} kHz"
   },
   "settingsHelp": {
     "ask": {

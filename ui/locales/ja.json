@@ -967,33 +967,7 @@
     "empty": "デバイスが見つかりません"
   },
   "sessionStats": {
-    "waiting": "接続を待っています...",
-    "measuring": "測定中...",
-    "network": "ネットワーク",
-    "rtt": "RTT",
-    "jitter": "ジッター",
-    "packetLoss": "パケットロス",
-    "underruns": "アンダーラン",
-    "peerAudio": "相手の音声",
-    "sampleRate": "サンプルレート",
-    "frameSize": "フレームサイズ",
-    "frameSizeValue": "{{size}} サンプル",
-    "codec": "コーデック",
-    "localRate": "自分のレート",
-    "resampling": "リサンプリング中: {{from}} → {{to}} kHz",
-    "latencyBreakdown": "遅延の内訳",
-    "upstream": "上り (自分 → 相手)",
-    "downstream": "下り (相手 → 自分)",
-    "total": "合計",
-    "summary": "まとめ",
-    "upstreamShort": "上り",
-    "downstreamShort": "下り",
-    "roundTrip": "往復",
-    "packets": "パケット",
-    "sent": "送信",
-    "received": "受信",
-    "bytesSent": "送信バイト数",
-    "bytesReceived": "受信バイト数"
+    "resampling": "リサンプリング中: {{from}} → {{to}} kHz"
   },
   "settingsHelp": {
     "ask": {
