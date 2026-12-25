@@ -802,38 +802,6 @@
       "message": "ネットワーク状態が回復すると自動的に戻ります。"
     }
   },
-  "onboarding": {
-    "welcome": {
-      "title": "ようこそ",
-      "subtitle": "音楽仲間とオンラインで一緒に演奏しよう",
-      "requirements": "ヘッドフォンと有線接続を推奨します"
-    },
-    "mic": {
-      "title": "マイクを選択",
-      "subtitle": "使用するマイクを選んでください",
-      "test": "声を出してメーターが動くことを確認"
-    },
-    "speaker": {
-      "title": "スピーカーを選択",
-      "subtitle": "使用するスピーカーを選んでください",
-      "testButton": "テスト音を再生"
-    },
-    "test": {
-      "title": "音声テスト",
-      "subtitle": "マイクとスピーカーをテストします",
-      "recordButton": "録音して確認",
-      "question": "自分の声が聞こえましたか？"
-    },
-    "preset": {
-      "title": "モードを選択",
-      "subtitle": "まずはバランスモードがおすすめです"
-    },
-    "complete": {
-      "title": "準備完了！",
-      "subtitle": "セッションを始めましょう"
-    },
-    "skip": "後で設定する"
-  },
   "notification": {
     "settingsChanged": "設定を変更しました",
     "connected": "接続しました",

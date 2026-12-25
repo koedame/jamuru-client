@@ -804,38 +804,6 @@
       "message": "Quality will be restored automatically when the network recovers."
     }
   },
-  "onboarding": {
-    "welcome": {
-      "title": "Welcome",
-      "subtitle": "Play music online with your friends",
-      "requirements": "Headphones and wired connection recommended"
-    },
-    "mic": {
-      "title": "Select Microphone",
-      "subtitle": "Choose the microphone you want to use",
-      "test": "Speak and check if the meter moves"
-    },
-    "speaker": {
-      "title": "Select Speaker",
-      "subtitle": "Choose the speaker you want to use",
-      "testButton": "Play Test Sound"
-    },
-    "test": {
-      "title": "Audio Test",
-      "subtitle": "Test your microphone and speaker",
-      "recordButton": "Record and Check",
-      "question": "Did you hear your voice?"
-    },
-    "preset": {
-      "title": "Select Mode",
-      "subtitle": "We recommend starting with Balanced Mode"
-    },
-    "complete": {
-      "title": "All Set!",
-      "subtitle": "Let's start a session"
-    },
-    "skip": "Set up later"
-  },
   "notification": {
     "settingsChanged": "Settings changed",
     "connected": "Connected",
