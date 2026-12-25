@@ -402,8 +402,6 @@ fn lining_up_cost() {
     }
 }
 
-/// Plays one click 5 ms in and switches the lining up off at 20 ms and on again at 40 ms, with
-/// the click still inside the delay. Returns where the recording of what is heard has it.
 fn click_recorded_across_off_and_on(own_voice: bool) -> Vec<usize> {
     let mix = PeerMix::new(9, RATE, FRAME, Arc::new(AtomicU64::new(0)));
     let player = player(&mix, 1, 0.5, 5);

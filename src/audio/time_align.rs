@@ -191,13 +191,10 @@ impl AlignDelay {
         self.filled = 0;
     }
 
-    /// Notes that the line is not being fed, so that it starts over at the next [`Self::follow`].
     pub fn rest(&mut self) {
         self.fed = false;
     }
 
-    /// Brings the line to what `slot` asks for, before the frame about to be passed through it.
-    /// Allocates nothing and never waits.
     pub fn follow(&mut self, slot: &DelaySlot) {
         if !self.fed {
             self.restart();
