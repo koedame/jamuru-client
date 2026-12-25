@@ -273,6 +273,30 @@ struct Slot {
     len: usize,
 }
 
+struct ShrinkBackoff {
+    /// Consecutive adaptation windows with almost no missing frame.
+    clean_windows: u32,
+    /// Clean windows in a row the next shrink waits for. Doubles when a shrink
+    /// is followed by a grow within [`BOUNCE_WITHIN_WINDOWS`].
+    shrink_after_windows: u32,
+    /// Windows since the last shrink, while a grow would still show it wrong.
+    windows_since_shrink: Option<u32>,
+}
+
+impl ShrinkBackoff {
+    fn new() -> Self {
+        Self {
+            clean_windows: 0,
+            shrink_after_windows: CLEAN_WINDOWS_BEFORE_SHRINK,
+            windows_since_shrink: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        *self = Self::new();
+    }
+}
+
 /// Received audio, waiting for the output callback to take it.
 pub struct PlayoutBuffer {
     slots: Vec<Slot>,
@@ -321,13 +345,7 @@ pub struct PlayoutBuffer {
     /// Starved reads that adaptation leaves out because they were part of a
     /// streak of [`SILENT_AFTER_STARVED_READS`] or more.
     silent_reads: u64,
-    /// Consecutive adaptation windows with almost no missing frame.
-    clean_windows: u32,
-    /// Clean windows in a row the next shrink waits for. Doubles when a shrink
-    /// is followed by a grow within [`BOUNCE_WITHIN_WINDOWS`].
-    shrink_after_windows: u32,
-    /// Windows since the last shrink, while a grow would still show it wrong.
-    windows_since_shrink: Option<u32>,
+    shrink: ShrinkBackoff,
     /// How fast to play so the buffer holds its target, once switched on
     /// ([`Self::follow_depth_by_rate`]), and the channels its frames are
     /// interleaved in
@@ -418,9 +436,7 @@ impl PlayoutBuffer {
             late_reads: 0,
             starved_streak: 0,
             silent_reads: 0,
-            clean_windows: 0,
-            shrink_after_windows: CLEAN_WINDOWS_BEFORE_SHRINK,
-            windows_since_shrink: None,
+            shrink: ShrinkBackoff::new(),
             depth_rate: None,
             rate_ppm: 0.0,
             depth_window_min: usize::MAX,
@@ -753,9 +769,7 @@ impl PlayoutBuffer {
         self.config.min_delay_frames = bounds.min_delay_frames;
         self.config.max_delay_frames = bounds.max_delay_frames.min(self.ring_delay_frames);
         self.config.target_delay_frames = frames.min(self.config.max_delay_frames);
-        self.clean_windows = 0;
-        self.shrink_after_windows = CLEAN_WINDOWS_BEFORE_SHRINK;
-        self.windows_since_shrink = None;
+        self.shrink.reset();
         if self.pinned_frames.is_none() {
             self.set_target_delay_frames(self.config.target_delay_frames);
         }
@@ -777,9 +791,7 @@ impl PlayoutBuffer {
         if self.pinned_frames.take().is_none() {
             return;
         }
-        self.clean_windows = 0;
-        self.shrink_after_windows = CLEAN_WINDOWS_BEFORE_SHRINK;
-        self.windows_since_shrink = None;
+        self.shrink.reset();
         self.set_target_delay_frames(self.config.target_delay_frames);
     }
 
@@ -881,7 +893,7 @@ impl PlayoutBuffer {
         let missed = missed_total.saturating_sub(self.adapt_missed);
         self.adapt_seen = seen;
         self.adapt_missed = missed_total;
-        self.windows_since_shrink = self.windows_since_shrink.map(|n| n + 1);
+        self.shrink.windows_since_shrink = self.shrink.windows_since_shrink.map(|n| n + 1);
         let window_secs = std::mem::take(&mut self.adapt_elapsed_secs);
 
         let before = self.target_delay_frames;
@@ -892,27 +904,28 @@ impl PlayoutBuffer {
         if self.pinned_frames.is_some() {
             // Not the buffer's to move
         } else if late_rate > GROW_ABOVE_MISS_RATE {
-            self.clean_windows = 0;
+            self.shrink.clean_windows = 0;
             if self
+                .shrink
                 .windows_since_shrink
                 .is_some_and(|n| n <= BOUNCE_WITHIN_WINDOWS)
             {
-                self.shrink_after_windows =
-                    (self.shrink_after_windows * 2).min(MAX_CLEAN_WINDOWS_BEFORE_SHRINK);
+                self.shrink.shrink_after_windows =
+                    (self.shrink.shrink_after_windows * 2).min(MAX_CLEAN_WINDOWS_BEFORE_SHRINK);
             }
-            self.windows_since_shrink = None;
+            self.shrink.windows_since_shrink = None;
             self.set_target_delay_frames(own_before + 1);
         } else if late_rate < SHRINK_BELOW_MISS_RATE {
-            self.clean_windows += 1;
-            if self.clean_windows >= self.shrink_after_windows {
-                self.clean_windows = 0;
+            self.shrink.clean_windows += 1;
+            if self.shrink.clean_windows >= self.shrink.shrink_after_windows {
+                self.shrink.clean_windows = 0;
                 self.set_target_delay_frames(own_before.saturating_sub(1));
                 if self.own_target_frames != own_before {
-                    self.windows_since_shrink = Some(0);
+                    self.shrink.windows_since_shrink = Some(0);
                 }
             }
         } else {
-            self.clean_windows = 0;
+            self.shrink.clean_windows = 0;
         }
 
         self.follow_grant(missed, window_secs);
@@ -983,14 +996,9 @@ impl PlayoutBuffer {
         self.late_reads = 0;
         self.starved_streak = 0;
         self.silent_reads = 0;
-        self.clean_windows = 0;
-        self.shrink_after_windows = CLEAN_WINDOWS_BEFORE_SHRINK;
-        self.windows_since_shrink = None;
+        self.shrink.reset();
         self.restart_depth_window();
-        if let Some((rate, _)) = self.depth_rate.as_mut() {
-            rate.reset();
-        }
-        self.rate_ppm = 0.0;
+        self.reset_rate();
     }
 
     /// How far a sequence may be from the one being played and still belong to
@@ -1027,14 +1035,25 @@ impl PlayoutBuffer {
         self.pending_shift = 0;
         self.starved_streak = 0;
         self.restart_depth_window();
-        if let Some((rate, _)) = self.depth_rate.as_mut() {
-            rate.depth_moved();
-        }
-        self.rate_ppm = 0.0;
+        self.rate_depth_moved();
         self.plc.reset();
         if let Some(concealer) = self.concealer.as_mut() {
             concealer.reset();
         }
+    }
+
+    fn rate_depth_moved(&mut self) {
+        if let Some((rate, _)) = self.depth_rate.as_mut() {
+            rate.depth_moved();
+        }
+        self.rate_ppm = 0.0;
+    }
+
+    fn reset_rate(&mut self) {
+        if let Some((rate, _)) = self.depth_rate.as_mut() {
+            rate.reset();
+        }
+        self.rate_ppm = 0.0;
     }
 
     fn restart_depth_window(&mut self) {
@@ -1064,10 +1083,7 @@ impl PlayoutBuffer {
         if excess >= self.skip_when_excess_at_least() {
             self.pending_shift = -(excess as i32);
             self.trim_excess();
-            if let Some((rate, _)) = self.depth_rate.as_mut() {
-                rate.depth_moved();
-            }
-            self.rate_ppm = 0.0;
+            self.rate_depth_moved();
         }
     }
 
@@ -2377,6 +2393,49 @@ mod tests {
     }
 
     /// Resetting is what a reconnect does; nothing may survive it.
+    #[test]
+    fn set_delay_after_a_shrink_restarts_the_clean_window_count() {
+        let mut buffer = adaptive(3, 1, 8);
+        let mut next = 0;
+        drive(&mut buffer, &mut next, 6, false);
+        for _ in 0..CLEAN_WINDOWS_BEFORE_SHRINK {
+            drive(&mut buffer, &mut next, CLEAN_WINDOW, false);
+            buffer.adapt();
+        }
+        drive_late(&mut buffer, &mut next, 40);
+        assert_eq!(buffer.adapt(), Some(3), "the shrink bounced");
+        for _ in 0..5 {
+            drive(&mut buffer, &mut next, CLEAN_WINDOW, false);
+            assert_eq!(buffer.adapt(), None);
+        }
+
+        buffer.set_delay(3);
+
+        for _ in 0..(CLEAN_WINDOWS_BEFORE_SHRINK - 1) {
+            drive(&mut buffer, &mut next, CLEAN_WINDOW, false);
+            assert_eq!(buffer.adapt(), None);
+        }
+        drive(&mut buffer, &mut next, CLEAN_WINDOW, false);
+        assert_eq!(buffer.adapt(), Some(2));
+    }
+
+    #[test]
+    fn reset_while_following_depth_by_rate_brings_rate_back_to_zero() {
+        let mut buffer = PlayoutBuffer::new(config(1));
+        buffer.follow_depth_by_rate(2, 4);
+        let mut out = audio_frame(0.0);
+        for sequence in 0..4 {
+            buffer.write(sequence, &audio_frame(sequence as f32));
+        }
+        let _ = buffer.read_into(&mut out);
+        assert!(buffer.rate_ppm() > 0.0);
+
+        buffer.reset();
+
+        assert_eq!(buffer.rate_ppm(), 0.0);
+        assert_eq!(buffer.smoothed_depth(), None);
+    }
+
     #[test]
     fn reset_clears_everything() {
         let mut buffer = PlayoutBuffer::new(config(1));
