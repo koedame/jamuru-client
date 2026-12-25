@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::clock::{clock_skew_of_refusal, now_unix_secs};
 use super::device_identity::DeviceIdentity;
 use super::discovery::discover_signaling_url;
+use super::dropout::CONNECTION_DEAD_AFTER;
 use super::error::{NetworkError, SignalingFailure};
 use super::link_facts::route_preference;
 use super::port_mapping::{self, PortMapping, PortMappingError};
@@ -699,6 +700,32 @@ impl SignalingConnection {
         self.last_heard.elapsed()
     }
 
+    pub fn is_dead(&self) -> bool {
+        self.quiet_for() > CONNECTION_DEAD_AFTER
+    }
+
+    pub async fn recv_within(
+        &mut self,
+        wait: Duration,
+    ) -> Option<Result<SignalingMessage, NetworkError>> {
+        match tokio::time::timeout(wait, self.recv()).await {
+            Ok(received) => Some(received),
+            Err(_) if self.is_dead() => Some(Err(NetworkError::SignalingError(format!(
+                "No answer from the server for {} s",
+                self.quiet_for().as_secs()
+            )))),
+            Err(_) => None,
+        }
+    }
+
+    pub async fn keep_alive(&mut self, in_room: bool) -> Result<(), NetworkError> {
+        if in_room {
+            self.send_ping().await
+        } else {
+            self.send_frame_ping().await
+        }
+    }
+
     /// Send a message to the server
     pub async fn send(&mut self, msg: SignalingMessage) -> Result<(), NetworkError> {
         let json = serde_json::to_string(&msg)
@@ -715,7 +742,7 @@ impl SignalingConnection {
     /// Sends a WebSocket ping frame, which the server's runtime answers at once and which costs
     /// the server nothing. For a connection that is not in a room, where there is nothing to tell
     /// the others; see [`Self::send_ping`] for one that is.
-    pub async fn send_frame_ping(&mut self) -> Result<(), NetworkError> {
+    async fn send_frame_ping(&mut self) -> Result<(), NetworkError> {
         self.ws_stream
             .send(Message::Ping(Vec::new().into()))
             .await
@@ -726,11 +753,11 @@ impl SignalingConnection {
     /// Sends the server a ping, which it answers at once ([`PONG_TEXT`]). `recv()` only puts
     /// bytes on the wire when there is a message to relay, so a client that is merely listening
     /// (connected to the server but not yet in a room, or in a quiet room) can go silent long
-    /// enough to hit an edge/proxy idle timeout. The host calls this on a timer to keep the
+    /// enough to hit an edge/proxy idle timeout. This is sent on a timer to keep the
     /// connection alive regardless of application traffic, and the answer shows the connection
     /// is carrying something both ways ([`Self::quiet_for`]). The server also keeps when it last
     /// heard one, and tells the others in the room.
-    pub async fn send_ping(&mut self) -> Result<(), NetworkError> {
+    async fn send_ping(&mut self) -> Result<(), NetworkError> {
         self.ws_stream
             .send(Message::Text(PING_TEXT.into()))
             .await

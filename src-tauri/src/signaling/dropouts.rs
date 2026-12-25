@@ -5,7 +5,7 @@
 //! the status the screen reads.
 
 use jamjam::network::dropout::{
-    Dropouts, Heard, Line, LinkView, Network, Side, Standing, CONNECTION_DEAD_AFTER, DROPOUT_AFTER,
+    Dropouts, Heard, Line, LinkView, Network, Side, Standing, DROPOUT_AFTER,
 };
 use jamjam::network::has_default_route;
 use jamjam::network::settings_help::PeerBody;
@@ -22,17 +22,11 @@ const BUDGET_WINDOW: Duration = Duration::from_secs(10);
 /// program, so it is not asked at every tick.
 const NETWORK_FRESH_FOR: Duration = Duration::from_secs(2);
 
-/// Whether the signaling connection has been quiet for longer than [`CONNECTION_DEAD_AFTER`]: nothing
-/// came in, though the server answers a ping at once.
-pub(super) fn connection_is_dead(conn: &SignalingConnection) -> bool {
-    conn.quiet_for() > CONNECTION_DEAD_AFTER
-}
-
 /// How this app's signaling connection stands: down when it is closed, not answering, or gone
 /// altogether (`None`).
 fn line_of(conn: Option<&SignalingConnection>) -> Line {
     match conn {
-        Some(conn) if !connection_is_dead(conn) => Line::Up,
+        Some(conn) if !conn.is_dead() => Line::Up,
         _ => Line::Down,
     }
 }
