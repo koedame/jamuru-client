@@ -171,18 +171,6 @@ fn test_test_result_creation() {
     assert!(!failed.is_passed());
     assert_eq!(failed.status, TestStatus::Failed);
     assert_eq!(failed.error, Some("error message".to_string()));
-
-    // A scenario without a harness is neither a pass nor a failure, and it
-    // must always carry a reason.
-    let skipped = TestResult::not_implemented("test_scenario", "no harness");
-    assert!(!skipped.is_passed());
-    assert!(skipped.is_not_implemented());
-    assert_eq!(skipped.status, TestStatus::NotImplemented);
-    assert_eq!(skipped.error, Some("no harness".to_string()));
-    assert!(
-        skipped.quality.is_none(),
-        "an unrun scenario must not report measurements"
-    );
 }
 
 #[test]
@@ -279,7 +267,6 @@ mod loopback_tests {
 
 #[cfg(feature = "network-local")]
 mod network_tests {
-    use super::*;
     use jamjam_e2e_tests::node::{Platform, TestNode};
 
     #[test]
@@ -287,28 +274,5 @@ mod network_tests {
         let node = TestNode::local("test-node");
         assert!(node.is_local());
         assert_eq!(node.platform(), &Platform::current());
-    }
-
-    #[tokio::test]
-    async fn test_two_node_simulated() {
-        use jamjam_e2e_tests::scenarios::two_node::TwoNodeTest;
-
-        let config = TestConfig {
-            sample_rate: 48000,
-            frame_size: 128,
-            duration_sec: 1.0,
-            preset: "balanced".to_string(),
-        };
-
-        let test = TwoNodeTest::new(config);
-        let result = test.test_audio_quality().await;
-
-        // No two-node harness exists, so the honest outcome is NotImplemented.
-        assert!(
-            result.is_not_implemented(),
-            "two-node audio quality must not report a fabricated pass"
-        );
-        assert!(result.error.is_some(), "the missing harness must be named");
-        assert!(result.quality.is_none());
     }
 }

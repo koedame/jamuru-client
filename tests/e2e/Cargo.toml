@@ -63,13 +63,11 @@ default = []
 loopback = []
 # Enable localhost network tests
 network-local = []
-# Enable remote multi-node tests
-remote = []
 # Enable GUI scenarios driving the real Tauri app. Requires the app
 # built with --features e2e-control.
 gui = []
 # Full test suite
-full = ["loopback", "network-local", "remote", "gui"]
+full = ["loopback", "network-local", "gui"]
 
 [[bin]]
 name = "generate_fixtures"

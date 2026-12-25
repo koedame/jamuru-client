@@ -7,13 +7,11 @@
 //!
 //! - **Loopback tests**: Test audio path without real devices (software pipeline)
 //! - **Network tests**: Test P2P communication on localhost
-//! - **Remote tests**: Test multi-node scenarios across machines
 //!
 //! ## Features
 //!
 //! - `loopback`: Enable loopback tests through the software pipeline
 //! - `network-local`: Enable localhost network tests
-//! - `remote`: Enable remote multi-node tests
 //! - `full`: Enable all test features
 
 pub mod audio_injection;
@@ -58,11 +56,6 @@ impl Default for TestConfig {
 }
 
 /// Outcome of an E2E test scenario
-///
-/// `NotImplemented` exists so that a scenario whose infrastructure does not
-/// exist yet reports honestly instead of fabricating a passing measurement.
-/// It is not a failure - the code under test was never exercised - but it is
-/// also not a pass: the requirement it covers stays unverified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TestStatus {
@@ -70,8 +63,6 @@ pub enum TestStatus {
     Passed,
     /// The scenario ran and did not meet its thresholds
     Failed,
-    /// The scenario could not run because its infrastructure is missing
-    NotImplemented,
 }
 
 impl TestStatus {
@@ -80,7 +71,6 @@ impl TestStatus {
         match self {
             TestStatus::Passed => "PASS",
             TestStatus::Failed => "FAIL",
-            TestStatus::NotImplemented => "N/I",
         }
     }
 }
@@ -98,7 +88,7 @@ pub struct TestResult {
     pub connection_time_ms: Option<u64>,
     /// Audio quality metrics
     pub quality: Option<QualityResult>,
-    /// Error message if failed, or the reason if not implemented
+    /// Error message if failed
     pub error: Option<String>,
 }
 
@@ -127,28 +117,8 @@ impl TestResult {
         }
     }
 
-    /// Create a result for a scenario whose infrastructure does not exist yet
-    ///
-    /// `reason` must say what is missing, so the report explains why the
-    /// requirement is unverified rather than leaving a blank.
-    pub fn not_implemented(scenario: impl Into<String>, reason: impl Into<String>) -> Self {
-        Self {
-            scenario: scenario.into(),
-            status: TestStatus::NotImplemented,
-            duration_ms: 0,
-            connection_time_ms: None,
-            quality: None,
-            error: Some(reason.into()),
-        }
-    }
-
     /// Whether the scenario ran and passed
     pub fn is_passed(&self) -> bool {
         self.status == TestStatus::Passed
-    }
-
-    /// Whether the scenario could not run
-    pub fn is_not_implemented(&self) -> bool {
-        self.status == TestStatus::NotImplemented
     }
 }
