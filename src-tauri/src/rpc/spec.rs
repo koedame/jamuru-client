@@ -14,10 +14,13 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Portal {
     /// The app's own webview (IPC).
+    #[cfg_attr(not(test), allow(dead_code))]
     Screen,
     /// The E2E control channel on loopback (`e2e-control` builds only).
+    #[cfg_attr(not(feature = "e2e-control"), allow(dead_code))]
     Loopback,
     /// Remote debugging through the relay (beta builds only).
+    #[cfg_attr(not(feature = "debug-remote"), allow(dead_code))]
     Debug,
     /// Someone helping with this app's settings, through the relay.
     Help,
@@ -28,9 +31,6 @@ pub enum Portal {
 pub struct Access(u8);
 
 impl Access {
-    pub const SCREEN: Access = Access(1);
-    pub const LOOPBACK: Access = Access(2);
-    pub const DEBUG: Access = Access(4);
     pub const HELP: Access = Access(8);
 
     /// Every portal.
@@ -44,6 +44,7 @@ impl Access {
     /// Only the app's own webview.
     pub const SCREEN_ONLY: Access = Access(1);
     /// The two portals that exist to test and debug the app.
+    #[cfg(feature = "debug-tools")]
     pub const TOOLS: Access = Access(6);
 
     pub const fn allows(self, portal: Portal) -> bool {
@@ -64,6 +65,7 @@ pub enum Kind {
     /// calls it, so the IPC's own checks stay in the path.
     App,
     /// Implemented in Rust, with no webview call.
+    #[cfg_attr(not(feature = "debug-tools"), allow(dead_code))]
     Native,
 }
 
@@ -78,8 +80,10 @@ pub struct Method {
     /// opened. The app does not talk to the network before the user has agreed
     /// to the terms of use, so every such command must refuse until then (see
     /// `a_command_that_starts_talking_to_the_network_refuses_before_the_terms`).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub network: bool,
     /// What it does, in the words of the public document.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub summary: &'static str,
 }
 

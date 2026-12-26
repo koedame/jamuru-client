@@ -174,47 +174,6 @@ impl From<PlaybackConfig> for AudioConfig {
     }
 }
 
-/// Audio buffer for samples
-#[derive(Debug, Clone)]
-pub struct AudioBuffer {
-    /// Sample data (interleaved format)
-    pub data: Vec<f32>,
-    /// Number of channels
-    pub channels: u16,
-    /// Number of samples per channel
-    pub samples: u32,
-}
-
-impl AudioBuffer {
-    /// Create a new audio buffer
-    pub fn new(data: Vec<f32>, channels: u16) -> Self {
-        let samples = if channels > 0 {
-            (data.len() / channels as usize) as u32
-        } else {
-            0
-        };
-        Self {
-            data,
-            channels,
-            samples,
-        }
-    }
-
-    /// Create an empty buffer
-    pub fn empty(channels: u16, samples: u32) -> Self {
-        Self {
-            data: vec![0.0; (channels as usize) * (samples as usize)],
-            channels,
-            samples,
-        }
-    }
-}
-
-/// Callback type for captured audio data
-/// Now FnMut (not Sync) to allow non-Sync types like rtrb::Producer
-#[allow(dead_code)]
-pub type CaptureCallback = Box<dyn FnMut(&[f32], u64) + Send + 'static>;
-
 /// Audio engine handles capture and playback
 pub struct AudioEngine {
     config: AudioConfig,
@@ -223,9 +182,6 @@ pub struct AudioEngine {
     // How long opening a stream is waited for
     open_timeout: Duration,
     running: Arc<AtomicBool>,
-    // Current device IDs (None = default device)
-    current_input_device: Option<AudioDeviceId>,
-    current_output_device: Option<AudioDeviceId>,
     // Device channels capture delivers, as indexes into a device frame
     capture_picks: Vec<usize>,
     // Device channels the stereo playback is written to
@@ -247,8 +203,6 @@ impl AudioEngine {
             playback_stream: None,
             open_timeout: OPEN_TIMEOUT,
             running: Arc::new(AtomicBool::new(false)),
-            current_input_device: None,
-            current_output_device: None,
             event_tx: None,
             heartbeat: Heartbeat::default(),
         }
@@ -277,16 +231,6 @@ impl AudioEngine {
     /// Set event sender for device change notifications
     pub fn set_event_sender(&mut self, tx: Sender<AudioEvent>) {
         self.event_tx = Some(tx);
-    }
-
-    /// Get current input device ID
-    pub fn current_input_device(&self) -> Option<&AudioDeviceId> {
-        self.current_input_device.as_ref()
-    }
-
-    /// Get current output device ID
-    pub fn current_output_device(&self) -> Option<&AudioDeviceId> {
-        self.current_output_device.as_ref()
     }
 
     /// Sets which device channels capture delivers, from the next
@@ -319,9 +263,6 @@ impl AudioEngine {
             "Starting capture on device: {}",
             device_id.map_or("system default", |id| id.0.as_str())
         );
-
-        // Store current device ID
-        self.current_input_device = device_id.cloned();
 
         let picks = self.capture_picks.clone();
         let needed = picks.iter().max().map_or(1, |highest| highest + 1);
@@ -598,7 +539,6 @@ impl AudioEngine {
             "Starting playback on device: {}",
             device_id.map_or("system default", |id| id.0.as_str())
         );
-        self.current_output_device = device_id.cloned();
 
         let route = self.playback_route;
         let sample_rate = self.config.sample_rate;
@@ -815,38 +755,9 @@ impl AudioEngine {
         &self.config
     }
 
-    /// Switch input device while running
-    ///
-    /// Thread: Must be called from non-realtime thread
-    /// Blocking: Yes (until new stream is ready)
-    ///
-    /// This stops the existing capture stream and starts a new one with the new device.
-    /// There will be a brief audio gap (~10-50ms) during the switch.
-    pub fn set_input_device<F>(
-        &mut self,
-        device_id: Option<&AudioDeviceId>,
-        callback: F,
-    ) -> Result<(), AudioError>
-    where
-        F: FnMut(&[f32], u64) + Send + 'static,
-    {
-        info!("Switching input device to: {:?}", device_id.map(|d| &d.0));
-
-        // Stop existing capture stream
-        self.stop_capture();
-
-        // Start new capture with new device
-        self.start_capture(device_id, callback)
-    }
-
     /// Check if capture is currently running
     pub fn is_capture_running(&self) -> bool {
         self.capture_stream.is_some()
-    }
-
-    /// Check if playback is currently running
-    pub fn is_playback_running(&self) -> bool {
-        self.playback_stream.is_some()
     }
 }
 
@@ -1428,7 +1339,7 @@ mod tests {
         fault::stall(Call::OpenOutput, Duration::ZERO);
         assert!(matches!(result, Err(AudioError::DeviceUnresponsive(_))));
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(!engine.is_playback_running());
+        assert!(engine.playback_stream.is_none());
     }
 
     /// PipeWire's ALSA plugin raises no POLLOUT for a period under 64 frames,

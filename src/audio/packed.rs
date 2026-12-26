@@ -60,7 +60,7 @@ const MAX_CHANNELS: usize = 8;
 const MAX_PACKET_SAMPLES: usize = 2048;
 
 /// Bytes ahead of the bit stream: the format byte and the sample count
-const PACKED_HEADER: usize = 3;
+const BIT_STREAM_START: usize = 3;
 
 const MAX_ORDER: usize = 4;
 const ORDER_BITS: u32 = 3;
@@ -223,10 +223,10 @@ fn pack(quantized: &[i32], channels: usize, per_channel: usize) -> Option<Vec<u8
         }
     }
 
-    if PACKED_HEADER + bits.div_ceil(8) >= verbatim_len(quantized.len()) {
+    if BIT_STREAM_START + bits.div_ceil(8) >= verbatim_len(quantized.len()) {
         return None;
     }
-    let mut out = Vec::with_capacity(PACKED_HEADER + bits.div_ceil(8));
+    let mut out = Vec::with_capacity(BIT_STREAM_START + bits.div_ceil(8));
     out.push(
         FORMAT_PACKED
             | (((channels - 1) as u8) << CHANNELS_SHIFT)
@@ -311,7 +311,7 @@ pub fn decode_packed(data: &[u8], output: &mut [f32]) -> Result<usize, CodecErro
             } else {
                 [SAMPLE_BITS; 2]
             };
-            let mut reader = BitReader::new(&data[PACKED_HEADER..]);
+            let mut reader = BitReader::new(&data[BIT_STREAM_START..]);
             for c in 0..channels {
                 let width = widths[c.min(1)];
                 decode_channel(
@@ -366,7 +366,7 @@ fn packet_format(data: &[u8]) -> Result<Format, CodecError> {
     match head & FORMAT_MASK {
         FORMAT_VERBATIM if head == FORMAT_VERBATIM => Ok(Format::Verbatim),
         FORMAT_PACKED if head >> 7 == 0 && (channels == 2 || stereo == 0) => {
-            if data.len() < PACKED_HEADER {
+            if data.len() < BIT_STREAM_START {
                 return Err(CodecError::InvalidData("packed packet is cut short".into()));
             }
             let per_channel = usize::from(u16::from_be_bytes([data[1], data[2]]));
@@ -399,9 +399,8 @@ fn verbatim_count(data: &[u8]) -> Result<usize, CodecError> {
 }
 
 /// What FLAC calls the fixed predictor of `order`: the value the `order`
-/// samples before `i` lead to, by extrapolating the polynomial through them
-fn predict(x: &[i32], i: usize, order: usize) -> i64 {
-    let at = |back: usize| i64::from(x[i - back]);
+/// samples before the next one lead to, by extrapolating the polynomial through them
+fn predict(order: usize, at: impl Fn(usize) -> i64) -> i64 {
     match order {
         0 => 0,
         1 => at(1),
@@ -484,7 +483,10 @@ impl Plan {
 /// The folded residuals of `x` at `order`, from sample `order` on
 fn fold_residuals(x: &[i32], order: usize, folded: &mut Vec<u32>) {
     folded.clear();
-    folded.extend((order..x.len()).map(|i| fold(i64::from(x[i]) - predict(x, i, order))));
+    folded.extend((order..x.len()).map(|i| {
+        let predicted = predict(order, |back| i64::from(x[i - back]));
+        fold(i64::from(x[i]) - predicted)
+    }));
 }
 
 /// Where partition `part` lies in the residuals of a channel of `n` samples. The
@@ -570,14 +572,7 @@ fn decode_channel(
             if folded >= MAX_FOLDED {
                 return Err(CodecError::InvalidData("residual out of range".into()));
             }
-            let h = history;
-            let predicted = match order {
-                0 => 0,
-                1 => h[0],
-                2 => 2 * h[0] - h[1],
-                3 => 3 * h[0] - 3 * h[1] + h[2],
-                _ => 4 * h[0] - 6 * h[1] + 4 * h[2] - h[3],
-            };
+            let predicted = predict(order, |back| history[back - 1]);
             store(
                 &mut history,
                 output,
@@ -770,6 +765,42 @@ mod tests {
     }
 
     /// Lossless is the point: what comes out is the 24-bit integer that went in.
+    #[test]
+    fn every_fixed_order_writes_the_same_bytes_and_reads_its_own_samples_back() {
+        let x = [3, 10, 21, 40, 58, 67, 60, 41];
+        let expected: [&[u8]; MAX_ORDER + 1] = [
+            &[0, 248, 192, 80, 1, 0, 0, 96, 0, 7, 0, 0, 128, 2, 128],
+            &[32, 0, 0, 24, 220, 112, 112, 97, 77, 13],
+            &[64, 0, 0, 24, 0, 0, 80, 208, 68, 146, 60, 240],
+            &[96, 0, 0, 24, 0, 0, 80, 0, 0, 168, 208, 75, 218, 128],
+            &[128, 0, 0, 24, 0, 0, 80, 0, 0, 168, 0, 1, 64, 196, 213, 28],
+        ];
+
+        let written: Vec<Vec<u8>> = (0..=MAX_ORDER)
+            .map(|order| {
+                let plan = Plan {
+                    order,
+                    partition_order: 0,
+                    parameters: [3, 0, 0, 0, 0, 0, 0, 0],
+                    bits: 0,
+                };
+                let mut out = Vec::new();
+                let mut writer = BitWriter::new(&mut out);
+                plan.write(&x, SAMPLE_BITS, &mut Vec::new(), &mut writer);
+                writer.finish();
+                out
+            })
+            .collect();
+
+        assert_eq!(written, expected);
+        for bytes in &written {
+            let mut decoded = [0; 8];
+            let mut reader = BitReader::new(bytes);
+            decode_channel(&mut reader, x.len(), SAMPLE_BITS, &mut decoded, 1).unwrap();
+            assert_eq!(decoded, x);
+        }
+    }
+
     #[test]
     fn what_is_packed_comes_back_as_the_same_24_bit_samples() {
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);

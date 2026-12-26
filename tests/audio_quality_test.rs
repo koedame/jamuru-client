@@ -1,9 +1,9 @@
 //! Tests for audio quality functionality.
 
 use jamjam::audio::{
-    capture_to_wire, create_resampler, pan_received, AudioCodec, AudioConfig, AudioEngine,
-    AudioPreset, BitDepth, CaptureConfig, CodecConfig, CodecType, LocalMonitor, PcmCodec,
-    PlaybackConfig, PACKED_HEADER_BYTES, PCM_BYTES_PER_SAMPLE, WIRE_CHANNELS,
+    capture_to_wire, pan_received, AudioCodec, AudioConfig, AudioEngine, AudioPreset,
+    AudioResampler, BitDepth, CaptureConfig, CodecConfig, CodecType, FastResampler, LocalMonitor,
+    PcmCodec, PlaybackConfig, PACKED_HEADER_BYTES, PCM_BYTES_PER_SAMPLE, WIRE_CHANNELS,
 };
 mod common;
 
@@ -578,7 +578,7 @@ fn test_24_bit_wire_adds_no_audible_noise() {
 fn test_mismatched_sample_rates_are_resampled() {
     const CHUNK: usize = 128;
 
-    let mut resampler = create_resampler(96000, 48000, CHUNK)
+    let mut resampler = FastResampler::with_channels(96000, 48000, CHUNK, 1)
         .expect("96kHz -> 48kHz resampler should be creatable");
 
     let input: Vec<f32> = (0..CHUNK)
@@ -605,11 +605,6 @@ fn test_mismatched_sample_rates_are_resampled() {
         CHUNKS,
         produced
     );
-
-    // Matching rates must not introduce any conversion at all.
-    let mut passthrough = create_resampler(48000, 48000, CHUNK).expect("passthrough");
-    assert_eq!(passthrough.process(&input).expect("passthrough"), input);
-    assert_eq!(passthrough.latency_samples(), 0);
 }
 
 /// Each preset must carry the frame size, jitter buffer depth, codec and FEC
@@ -742,8 +737,6 @@ fn test_opus_codec_compresses_audio() {
 /// The receive path is stereo, so this is the case that actually runs.
 #[test]
 fn test_stereo_resampling_converts_both_channels() {
-    use jamjam::audio::create_resampler_with_channels;
-
     const FRAMES: usize = 128;
     const CHANNELS: usize = 2;
 
@@ -751,7 +744,7 @@ fn test_stereo_resampling_converts_both_channels() {
     // value that is neither.
     let interleaved: Vec<f32> = (0..FRAMES).flat_map(|_| [0.5f32, -0.5f32]).collect();
 
-    let mut resampler = create_resampler_with_channels(96_000, 48_000, FRAMES, CHANNELS)
+    let mut resampler = FastResampler::with_channels(96_000, 48_000, FRAMES, CHANNELS)
         .expect("stereo 96k -> 48k resampler");
 
     // Several chunks, so the startup transient does not dominate.
@@ -792,14 +785,6 @@ fn test_stereo_resampling_converts_both_channels() {
         }
     }
 
-    // Matching rates must still bypass conversion entirely.
-    let mut passthrough =
-        create_resampler_with_channels(48_000, 48_000, FRAMES, CHANNELS).expect("passthrough");
-    assert_eq!(
-        passthrough.process(&interleaved).expect("passthrough"),
-        interleaved
-    );
-
     // A zero channel count is a configuration error, not a silent mono fallback.
-    assert!(create_resampler_with_channels(96_000, 48_000, FRAMES, 0).is_err());
+    assert!(FastResampler::with_channels(96_000, 48_000, FRAMES, 0).is_err());
 }

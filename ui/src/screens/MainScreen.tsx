@@ -36,9 +36,14 @@ import { Toast, ToastStack } from "../components/Toast";
 import { LeaveDialog } from "../components/LeaveDialog";
 import { EntryNameDialog } from "../components/EntryNameDialog";
 import { SettingsHelpMirror, useHelpPresence, useSettingsHelp } from "../components/SettingsHelp";
-import { formatErrorForDisplay } from "../lib/errorMessages";
+import {
+  formatCategoryForDisplay,
+  formatErrorForDisplay,
+  type ErrorCategory,
+} from "../lib/errorMessages";
 import { registerInviteLinkHandler } from "../lib/deepLink";
 import { listenEvent } from "../lib/backend";
+import { useSnapshot } from "../hooks/useSnapshot";
 import { useWindowEvent } from "../hooks/useWindowEvents";
 import {
   sessionGet,
@@ -154,10 +159,10 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   const { t, i18n } = useTranslation();
   const helping = helper !== undefined;
   // Null until the backend has answered; the app starts by connecting.
-  const [session, setSession] = useState<SessionSnapshot | null>(null);
+  const [session] = useSnapshot(SESSION_CHANGED, sessionGet, "the session");
   // The link in the OS could not be read. Shown where a failed step of the
   // session is, until the session changes.
-  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<ErrorCategory | null>(null);
   const [serverUrl, setServerUrl] = useState("");
   const previousPhase = useRef<SessionSnapshot["phase"] | null>(null);
   const [inviteCode, setInviteCode] = useState("");
@@ -213,65 +218,11 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
 
   // Where the faders stand, as the backend has them (null until it has
   // answered). The microphone's mute is the audio's, read with its status.
-  const [mixer, setMixer] = useState<MixerSnapshot | null>(null);
+  const [mixer, showMixer, setMixer] = useSnapshot(MIXER_CHANGED, mixerGet, "the mixer");
   const [isLocalMuted, setIsLocalMuted] = useState(false);
   // Whether the user hears their own input directly. Off at the start of every
   // session (the backend resets it) - a monitored microphone can feed back.
   const [isMonitoring, setIsMonitoring] = useState(false);
-
-  // The session as the backend has it. An announcement is numbered: an older
-  // one arriving after a newer one (or after the first read) is ignored.
-  const shownRevision = useRef(-1);
-  const showSession = useCallback((next: SessionSnapshot) => {
-    if (next.revision < shownRevision.current) return;
-    shownRevision.current = next.revision;
-    setSession(next);
-  }, []);
-  // Listen first, then read: a change between the two would be lost the other way round.
-  useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    listenEvent<SessionSnapshot>(SESSION_CHANGED, showSession)
-      .then((stop) => {
-        if (cancelled) {
-          stop();
-          return;
-        }
-        unlisten = stop;
-        return sessionGet().then(showSession);
-      })
-      .catch((e) => console.error("Failed to read the session:", e));
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, [showSession]);
-
-  // The faders, the same way: an announcement is numbered, and listening comes first.
-  const shownMixerRevision = useRef(-1);
-  const showMixer = useCallback((next: MixerSnapshot) => {
-    if (next.revision < shownMixerRevision.current) return;
-    shownMixerRevision.current = next.revision;
-    setMixer(next);
-  }, []);
-  useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    listenEvent<MixerSnapshot>(MIXER_CHANGED, showMixer)
-      .then((stop) => {
-        if (cancelled) {
-          stop();
-          return;
-        }
-        unlisten = stop;
-        return mixerGet().then(showMixer);
-      })
-      .catch((e) => console.error("Failed to read the mixer:", e));
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, [showMixer]);
 
   // A package that cannot replace itself is only told that a newer release
   // exists. A helper's window draws the helped app's screen, and the
@@ -506,7 +457,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
       },
       () => {
         if (phaseRef.current !== "connected") {
-          setLinkError("invalid invite link");
+          setLinkError("invite.invalidLink");
         }
       }
     )
@@ -931,15 +882,17 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   };
 
   // What went wrong, for the ConnectionPanel
-  const failure = linkError ?? (phase === "error" ? (session?.error ?? "") : null);
+  const sessionError = linkError === null && phase === "error" ? (session?.error ?? "") : null;
+  const describeFailure = () => {
+    if (linkError !== null) return formatCategoryForDisplay(linkError, t);
+    if (sessionError !== null) return formatErrorForDisplay(sessionError, t, i18n.language);
+    return null;
+  };
 
   // Get error message for ConnectionPanel
   const getErrorMessage = (): string | undefined => {
-    if (failure !== null) {
-      const formatted = formatErrorForDisplay(failure, t, i18n.language);
-      return `${formatted.title}: ${formatted.message}`;
-    }
-    return undefined;
+    const formatted = describeFailure();
+    return formatted ? `${formatted.title}: ${formatted.message}` : undefined;
   };
 
   // Cancel or retry the connection: drop what there is and connect again. The
@@ -968,7 +921,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
           code={inviteCode}
           errorMessage={errorMessage}
           errorKind={errorKind}
-          rawErrorMessage={failure ?? undefined}
+          rawErrorMessage={sessionError ?? undefined}
           serverUrl={serverUrl}
           connected={connectionId !== null}
           notConnectedReason={t("session.notConnected.reason")}

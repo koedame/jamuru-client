@@ -836,9 +836,21 @@ pub struct AudioQuality {
     pub adjusted_delay_ms: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LatencyComponentKind {
+    CaptureBuffer,
+    Encode,
+    Network,
+    JitterBuffer,
+    Decode,
+    PlaybackBuffer,
+}
+
 /// Latency component breakdown for IPC
 #[derive(Debug, Clone, Serialize)]
 pub struct LatencyComponent {
+    pub kind: LatencyComponentKind,
     /// Component name
     pub name: String,
     /// Latency in milliseconds
@@ -1425,6 +1437,7 @@ fn detailed_latency(
 
     let upstream = vec![
         LatencyComponent {
+            kind: LatencyComponentKind::CaptureBuffer,
             name: "Capture buffer".to_string(),
             ms: breakdown.upstream.capture_buffer_ms,
             info: Some(buffer_info(
@@ -1434,11 +1447,13 @@ fn detailed_latency(
             )),
         },
         LatencyComponent {
+            kind: LatencyComponentKind::Encode,
             name: "Encode (pcm)".to_string(),
             ms: breakdown.upstream.encode_ms,
             info: None,
         },
         LatencyComponent {
+            kind: LatencyComponentKind::Network,
             name: "Network".to_string(),
             ms: breakdown.upstream.network_ms,
             info: Some("RTT/2".to_string()),
@@ -1447,21 +1462,25 @@ fn detailed_latency(
 
     let downstream = vec![
         LatencyComponent {
+            kind: LatencyComponentKind::Network,
             name: "Network".to_string(),
             ms: breakdown.downstream.network_ms,
             info: Some("RTT/2".to_string()),
         },
         LatencyComponent {
+            kind: LatencyComponentKind::JitterBuffer,
             name: "Jitter buffer".to_string(),
             ms: breakdown.downstream.jitter_buffer_ms,
             info: None,
         },
         LatencyComponent {
+            kind: LatencyComponentKind::Decode,
             name: "Decode (pcm)".to_string(),
             ms: breakdown.downstream.decode_ms,
             info: None,
         },
         LatencyComponent {
+            kind: LatencyComponentKind::PlaybackBuffer,
             name: "Playback buffer".to_string(),
             ms: breakdown.downstream.playback_buffer_ms,
             info: Some(buffer_info(
@@ -1798,6 +1817,25 @@ mod tests {
             .find(|c| c.name == "Playback buffer")
             .unwrap();
         assert_eq!(playback.info.as_deref(), Some("64 samples"));
+    }
+
+    #[test]
+    fn when_latency_is_broken_down_each_component_says_what_kind_it_is() {
+        let local = LocalLatencyInfo::from_audio_config(64, 48000, "pcm");
+
+        let latency = detailed_latency(&ConnectionStats::default(), &local, 64, 48000);
+
+        let kinds = |components: &[LatencyComponent]| {
+            serde_json::to_value(components.iter().map(|c| c.kind).collect::<Vec<_>>()).unwrap()
+        };
+        assert_eq!(
+            kinds(&latency.upstream),
+            serde_json::json!(["capture_buffer", "encode", "network"])
+        );
+        assert_eq!(
+            kinds(&latency.downstream),
+            serde_json::json!(["network", "jitter_buffer", "decode", "playback_buffer"])
+        );
     }
 
     /// The status says what each participant told of their own audio side, so
