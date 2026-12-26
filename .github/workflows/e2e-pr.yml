@@ -32,7 +32,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libssl-dev pkg-config pipewire pipewire-pulse wireplumber
+          sudo apt-get install -y libasound2-dev libssl-dev pkg-config
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -54,23 +54,6 @@ jobs:
           key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             cargo-git-
-
-      - name: Setup virtual audio
-        run: |
-          chmod +x tests/e2e/scripts/setup-virtual-audio-linux.sh
-          # Start PipeWire in background if available
-          if command -v pipewire &> /dev/null; then
-            echo "PipeWire available, attempting to start..."
-            # PipeWire may already be running in CI environment
-            pipewire &>/dev/null &
-            sleep 1
-            pipewire-pulse &>/dev/null &
-            sleep 1
-            wireplumber &>/dev/null &
-            sleep 2
-          fi
-          # Check virtual audio status
-          ./tests/e2e/scripts/setup-virtual-audio-linux.sh status || echo "Virtual audio check completed"
 
       - name: Generate audio fixtures
         working-directory: tests/e2e

@@ -40,6 +40,7 @@ import {
   type TermsPage,
   type Hang,
 } from "../../lib/tauri";
+import { useNewest } from "../../hooks/useSnapshot";
 import { useWindowEvent } from "../../hooks/useWindowEvents";
 import { useAudioSettingsTab } from "./useAudioSettingsTab";
 import { useAppUpdate } from "./useAppUpdate";
@@ -77,16 +78,10 @@ export function SettingsPanelAdapter({
   const update = useAppUpdate(updateCheckRequest);
 
   // State
-  // Audio settings as the backend has them in effect. Replaced
-  // wholesale after each change - including one made from outside this
-  // window - rather than patched field by field.
-  const [audio, setAudio] = useState<AudioSettings | null>(null);
-  // Settings arrive from three places (loading, the answer to a change, the
-  // announcement of any change) in no fixed order; the revision decides which
-  // is newest, so an older one never replaces a newer one.
-  const showSettings = useCallback((next: AudioSettings) => {
-    setAudio((shown) => (shown && shown.revision > next.revision ? shown : next));
-  }, []);
+  // Audio settings as the backend has them in effect, replaced wholesale. They
+  // arrive from three places (loading, the answer to a change, the announcement
+  // of any change) in no fixed order; the revision decides which is newest.
+  const [audio, showSettings] = useNewest<AudioSettings>();
   const [displayName, setDisplayName] = useState<string>("User");
   const [displayNameError, setDisplayNameError] = useState<string | undefined>();
   const [serverUrl, setServerUrl] = useState<string>("");

@@ -335,6 +335,14 @@ fn when_a_voice_held_back_a_little_is_asked_for_two_seconds_in_the_middle_of_the
     assert_eq!(positions, vec![(305 + 2000) * FRAMES_PER_MS]);
 }
 
+#[test]
+fn when_a_voice_is_asked_for_two_seconds_while_it_holds_a_sound_that_sound_comes_out_that_much_later(
+) {
+    let positions = lone_click_recorded_at(&[(0, 20.0), (300, 2000.0)], 295, 2400);
+
+    assert_eq!(positions, vec![(295 + 2000) * FRAMES_PER_MS]);
+}
+
 /// What lining up costs the output callback, measured:
 /// `cargo test --release --lib lining_up_cost -- --ignored --nocapture`.
 /// It runs the callback of the chain with three voices and the recording taps, one
@@ -402,20 +410,71 @@ fn lining_up_cost() {
     }
 }
 
+fn click_recorded_across_off_and_on(own_voice: bool) -> Vec<usize> {
+    let mix = PeerMix::new(9, RATE, FRAME, Arc::new(AtomicU64::new(0)));
+    let player = player(&mix, 1, 0.5, 5);
+    let monitor = LocalMonitor::new(FRAME);
+    let mut tap = monitor.tap();
+    monitor.set_enabled(own_voice);
+    let alignment = mix.alignment();
+    if own_voice {
+        alignment.set_own_delay_ms(100.0);
+    } else {
+        player.gain.set_align_delay_ms(100.0);
+    }
+    alignment.set_on(true);
+    let (b_tap, _b_consumer) = RecordingTap::for_wiring_tests();
+    let (c_tap, mut c_consumer) = RecordingTap::for_wiring_tests();
+    let mut source = playout_source(
+        mix.clone(),
+        Arc::new(AtomicU32::new(100)),
+        Arc::new(AtomicU32::new(0)),
+        monitor,
+        limiter(),
+        Some((b_tap, c_tap)),
+        None,
+    );
+    let mut out = vec![0.0f32; mix.frame_samples()];
+    let mut recorded = Vec::new();
+    for ms in 0..200 {
+        if ms == 20 {
+            alignment.set_on(false);
+        }
+        if ms == 40 {
+            alignment.set_on(true);
+        }
+        let mut frame = vec![0.0f32; FRAME as usize * 2];
+        let mut own = [0.0f32; FRAME as usize];
+        if ms == player.arrives_ms {
+            if own_voice {
+                own[0] = player.click;
+            } else {
+                frame[0] = player.click;
+                frame[1] = player.click;
+            }
+        }
+        tap.push(&own);
+        assert!(player.receive.receive(ms as u32, &pcm(&frame)));
+        source(&mut out);
+        let queued = c_consumer.slots();
+        let chunk = c_consumer
+            .read_chunk(queued)
+            .expect("what the tap was given");
+        let (first, second) = chunk.as_slices();
+        recorded.extend(first.iter().step_by(2));
+        recorded.extend(second.iter().step_by(2));
+        chunk.commit_all();
+    }
+    clicks(&recorded)
+}
+
 #[test]
-fn when_lining_up_is_turned_off_and_on_again_no_old_sound_comes_out_of_the_delay() {
-    // A click that was inside the delay when it was turned off is not heard when it is on again
-    use super::time_align::AlignDelay;
-    let mut line = AlignDelay::new(RATE, 100.0);
-    line.set_target_frames(480.0);
-    let mut first = vec![0.0f32; 480];
-    first[0] = 0.9;
-    let mut out = vec![0.0f32; 480];
-    line.process(&first, &mut out);
-    line.restart();
-    line.set_target_frames(480.0);
-    let silence = vec![0.0f32; 960];
-    let mut after = vec![1.0f32; 960];
-    line.process(&silence, &mut after);
-    assert!(after.iter().all(|s| s.abs() < 1e-6), "old sound came out");
+fn when_lining_up_is_turned_off_and_on_again_no_old_sound_of_a_voice_comes_out_of_the_delay() {
+    assert_eq!(click_recorded_across_off_and_on(false), Vec::<usize>::new());
+}
+
+#[test]
+fn when_lining_up_is_turned_off_and_on_again_no_old_sound_of_this_apps_voice_comes_out_of_the_delay(
+) {
+    assert_eq!(click_recorded_across_off_and_on(true), Vec::<usize>::new());
 }

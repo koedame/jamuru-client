@@ -54,40 +54,9 @@ wireplumber &>/dev/null &
 pids+=($!)
 sleep 2
 
-create_null_sink() { # <name> <channels> <positions> [extra properties]
-  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 \
-    node.description=$1 media.class=Audio/Sink object.linger=true audio.channels=$2 \
-    audio.position=[$3] monitor.channel-volumes=true monitor.passthrough=true ${4:-} }" >/dev/null 2>&1
-}
-create_null_sink jamjam-test-sink 2 "FL FR"
-# The default output and input are kept apart from the sink the tests play
-# into. Otherwise an app that does not pin a device writes into the test sink
-# while its default input is that sink's monitor, and two apps feed each
-# other's output back in a loop that never dies down.
-create_null_sink jamjam-default-sink 2 "FL FR" "priority.session=3000"
-pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=jamjam-silent-source \
-  node.description=jamjam-silent-source media.class=Audio/Source/Virtual object.linger=true audio.channels=2 \
-  audio.position=[FL FR] priority.session=3000 }" >/dev/null 2>&1
-# Stands in for a multi-channel interface. The positions are UNK so a channel
-# is only ever reached by its number (FL FR FC ... would be down- and up-mixed).
-create_null_sink jamjam-test-8ch 8 "UNK UNK UNK UNK UNK UNK UNK UNK"
-
-# The ALSA PCMs cpal finds the sinks by (alsa:<name>).
-cat >"$runtime_dir/asound.conf" <<'ASOUND'
-@hooks [ { func load files [ "/usr/share/alsa/alsa.conf" "/etc/asound.conf" ] } ]
-pcm.jamjam-test-sink {
-  type pipewire
-  playback_node "jamjam-test-sink"
-  capture_node "jamjam-test-sink"
-  hint { show on description "jamjam-test-sink" }
-}
-pcm.jamjam-test-8ch {
-  type pipewire
-  playback_node "jamjam-test-8ch"
-  capture_node "jamjam-test-8ch"
-  hint { show on description "jamjam-test-8ch" }
-}
-ASOUND
+virtual_audio="$repo/tests/e2e/scripts/setup-virtual-audio-linux.sh"
+"$virtual_audio" create || exit 1
+"$virtual_audio" alsa-config >"$runtime_dir/asound.conf"
 export ALSA_CONFIG_PATH="$runtime_dir/asound.conf"
 # A capture opened on a sink reads that sink's monitor; a stereo stream is not
 # spread over channels 3-8 of the 8-channel sink.

@@ -52,14 +52,6 @@ pub const SETTINGS_TABS: &[&str] = &["general", "devices", "privacy", "diagnosti
 /// Tells an open settings window to show another tab.
 pub const SETTINGS_SELECT_TAB_EVENT: &str = "settings:select-tab";
 
-/// Create the settings window
-///
-/// Settings window for audio devices, presets, and display options.
-/// Non-modal, can be opened alongside other windows.
-pub fn create_settings_window(app: &AppHandle) -> tauri::Result<()> {
-    create_settings_window_at(app, None)
-}
-
 /// Create the settings window on `tab`, or bring the open one forward and
 /// switch it to `tab`. `None` leaves an open window on the tab it shows and a
 /// new one on the first.
@@ -115,20 +107,6 @@ fn open_settings(app: &AppHandle, tab: Option<&str>, check_update: bool) -> taur
         .center()
         .build()?;
 
-    Ok(())
-}
-
-/// Toggle settings window visibility
-#[allow(dead_code)]
-pub fn toggle_settings_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(labels::SETTINGS) {
-        // Close if already open
-        debug!("Closing settings window");
-        window.close()?;
-    } else {
-        // Open if not
-        create_settings_window(app)?;
-    }
     Ok(())
 }
 

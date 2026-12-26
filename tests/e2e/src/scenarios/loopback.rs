@@ -7,7 +7,7 @@
 
 use crate::audio_injection::AudioInjector;
 use crate::pipeline::SoftwarePipeline;
-use crate::quality::{LatencyMeasurer, PesqEvaluator, QualityResult};
+use crate::quality::{CorrelationEvaluator, LatencyMeasurer, QualityResult};
 use crate::{TestConfig, TestResult, TestStatus};
 use jamjam::audio::AudioPreset;
 use std::time::Instant;
@@ -62,7 +62,7 @@ impl LoopbackTest {
     /// Run a basic audio quality test with a sine wave
     ///
     /// Generates a reference tone, pushes it through the pipeline and scores
-    /// the result against the preset's MOS threshold.
+    /// the result against the preset's score threshold.
     pub fn run_sine_test(&self, frequency: f32) -> TestResult {
         let start = Instant::now();
         info!("Running sine wave loopback test at {} Hz", frequency);
@@ -72,7 +72,7 @@ impl LoopbackTest {
             .generate_sine(frequency, self.config.duration_sec);
         let received = self.run_aligned(&reference);
 
-        let evaluator = PesqEvaluator::new(self.config.sample_rate);
+        let evaluator = CorrelationEvaluator;
         let quality = evaluator
             .evaluate_with_threshold(&reference, &received, &self.config.preset)
             .unwrap_or_else(|e| {
@@ -103,7 +103,7 @@ impl LoopbackTest {
                 .generate_sweep(start_freq, end_freq, self.config.duration_sec);
         let received = self.run_aligned(&reference);
 
-        let evaluator = PesqEvaluator::new(self.config.sample_rate);
+        let evaluator = CorrelationEvaluator;
         let quality = evaluator
             .evaluate_with_threshold(&reference, &received, &self.config.preset)
             .unwrap_or_else(|e| QualityResult::failed(e.to_string()));
@@ -155,7 +155,7 @@ impl LoopbackTest {
         let meets_threshold = total_app_ms <= budget_ms;
 
         let quality = QualityResult {
-            pesq_mos: None,
+            score: None,
             latency_ms: Some(total_app_ms),
             packet_loss_percent: Some(0.0),
             meets_threshold,
@@ -332,8 +332,12 @@ mod tests {
             "Sine loopback test should pass: {:?}",
             result
         );
-        let mos = result.quality.and_then(|q| q.pesq_mos).expect("MOS score");
-        assert!(mos >= 3.5, "PCM loopback should score well, got {:.2}", mos);
+        let score = result.quality.and_then(|q| q.score).expect("score");
+        assert!(
+            score >= 3.5,
+            "PCM loopback should score well, got {:.2}",
+            score
+        );
     }
 
     #[test]

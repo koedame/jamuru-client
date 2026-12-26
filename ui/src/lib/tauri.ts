@@ -466,19 +466,6 @@ export async function signalingAddReaction(
 }
 
 /**
- * Remove a reaction from a chat message
- * @param messageId ID of the message
- * @param emoji Emoji to remove
- * @returns Updated chat message
- */
-export async function signalingRemoveReaction(
-  messageId: string,
-  emoji: string
-): Promise<ChatMessage> {
-  return invoke("signaling_remove_reaction", { messageId, emoji });
-}
-
-/**
  * Toggle a reaction on a chat message
  * If the user already reacted with this emoji, removes it.
  * Otherwise, adds the reaction.
@@ -776,10 +763,19 @@ export interface NetworkStats {
   bytes_received: number;
 }
 
+export type LatencyComponentKind =
+  | "capture_buffer"
+  | "encode"
+  | "network"
+  | "jitter_buffer"
+  | "decode"
+  | "playback_buffer";
+
 /**
  * Latency component breakdown
  */
 export interface LatencyComponent {
+  kind: LatencyComponentKind;
   /** Component name */
   name: string;
   /** Latency in milliseconds */
@@ -1039,22 +1035,6 @@ export async function streamingSetMonitoring(enabled: boolean): Promise<void> {
   return invoke("streaming_set_monitoring", { enabled });
 }
 
-/**
- * Get mute state
- * @returns Whether the microphone is muted
- */
-export async function streamingGetMute(): Promise<boolean> {
-  return invoke("streaming_get_mute");
-}
-
-/**
- * Get current input audio level
- * @returns Audio level from 0 to 100
- */
-export async function streamingGetInputLevel(): Promise<number> {
-  return invoke("streaming_get_input_level");
-}
-
 /** One fader strip: volume 0 to 100 (80 is 0 dB), pan -100 (left) to 100 (right) */
 export interface MixerStrip {
   volume: number;
@@ -1243,18 +1223,6 @@ export type AudioPresetId =
   | "high-quality";
 
 /**
- * Preset information
- */
-export interface PresetInfo {
-  /** Preset identifier (e.g., "zero-latency") */
-  id: AudioPresetId;
-  /** Recommended buffer size in samples */
-  buffer_size: number;
-  /** Recommended jitter buffer frames */
-  jitter_buffer_frames: number;
-}
-
-/**
  * Load configuration from disk
  * @returns The current configuration (from file or defaults if file doesn't exist)
  */
@@ -1414,22 +1382,6 @@ export async function configGetEffectiveServerUrl(): Promise<string> {
 // ============================================================================
 // Preset API
 // ============================================================================
-
-/**
- * List all available presets
- * @returns Array of preset information
- */
-export async function configListPresets(): Promise<PresetInfo[]> {
-  return invoke("config_list_presets");
-}
-
-/**
- * Get the current preset
- * @returns Current preset identifier
- */
-export async function configGetPreset(): Promise<AudioPresetId> {
-  return invoke("config_get_preset");
-}
 
 /**
  * Get the user's display name
@@ -1844,61 +1796,9 @@ export async function diagnosticsRunComplete(): Promise<CompleteDiagnosticsResul
   return invoke("diagnostics_run_complete");
 }
 
-/**
- * Run network diagnostics only
- * @returns Network diagnostics result
- */
-export async function diagnosticsRunNetwork(): Promise<NetworkDiagnosticsResult> {
-  return invoke("diagnostics_run_network");
-}
-
-/**
- * Run audio diagnostics only
- * @returns Audio diagnostics result
- */
-export async function diagnosticsRunAudio(): Promise<AudioDiagnosticsResult> {
-  return invoke("diagnostics_run_audio");
-}
-
-/**
- * Run CPU diagnostics only
- * @returns CPU diagnostics result
- */
-export async function diagnosticsRunCpu(): Promise<CpuDiagnosticsResult> {
-  return invoke("diagnostics_run_cpu");
-}
-
-/**
- * Get recommended preset based on current environment
- * @returns Recommended preset name
- */
-export async function diagnosticsGetRecommendedPreset(): Promise<string> {
-  return invoke("diagnostics_get_recommended_preset");
-}
-
-/**
- * Check if zero-latency mode is compatible with current environment
- * @returns Whether zero-latency mode is compatible
- */
-export async function diagnosticsCheckZeroLatency(): Promise<boolean> {
-  return invoke("diagnostics_check_zero_latency");
-}
-
 // ============================================================================
 // Window Management API
 // ============================================================================
-
-/**
- * Window labels (matches Rust constants)
- */
-export const WindowLabels = {
-  CONNECTION: "connection",
-  MIXER: "mixer",
-  CHAT: "chat",
-  SETTINGS: "settings",
-} as const;
-
-export type WindowLabel = (typeof WindowLabels)[keyof typeof WindowLabels];
 
 /**
  * Open the settings window, on `tab` when one is given
@@ -1913,42 +1813,6 @@ export async function windowOpenSettings(tab?: string): Promise<void> {
  */
 export async function windowQuitApp(): Promise<void> {
   return invoke("window_quit_app");
-}
-
-/**
- * Close the settings window
- */
-export async function windowCloseSettings(): Promise<void> {
-  return invoke("window_close_settings");
-}
-
-/**
- * Toggle chat window visibility
- */
-export async function windowToggleChat(): Promise<void> {
-  return invoke("window_toggle_chat");
-}
-
-/**
- * Show chat window (must be in session)
- */
-export async function windowShowChat(): Promise<void> {
-  return invoke("window_show_chat");
-}
-
-/**
- * Hide chat window
- */
-export async function windowHideChat(): Promise<void> {
-  return invoke("window_hide_chat");
-}
-
-/**
- * Focus a specific window by label
- * @param label Window label to focus
- */
-export async function windowFocus(label: WindowLabel): Promise<void> {
-  return invoke("window_focus", { label });
 }
 
 /**

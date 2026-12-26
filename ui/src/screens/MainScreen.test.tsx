@@ -213,6 +213,11 @@ beforeEach(() => {
       case 'session_get':
         return current;
       case 'mixer_get':
+      case 'mixer_set_local_volume':
+      case 'mixer_set_local_pan':
+      case 'mixer_set_peer_volume':
+      case 'mixer_set_peer_pan':
+      case 'mixer_set_peer_muted':
         return mixerNow;
       case 'update_notice_get':
         return newerRelease;
@@ -540,10 +545,10 @@ describe('MainScreen の参加者ごとの接続の表示', () => {
       ...base,
       latency: {
         ...base.latency!,
-        upstream: [{ name: 'Capture buffer', ms: buffers.capture, info: null }],
+        upstream: [{ kind: 'capture_buffer', name: 'Capture buffer', ms: buffers.capture, info: null }],
         downstream: [
-          { name: 'Jitter buffer', ms: buffers.jitter, info: null },
-          { name: 'Playback buffer', ms: buffers.playback, info: null },
+          { kind: 'jitter_buffer', name: 'Jitter buffer', ms: buffers.jitter, info: null },
+          { kind: 'playback_buffer', name: 'Playback buffer', ms: buffers.playback, info: null },
         ],
       },
       peer_audio: {
@@ -1064,8 +1069,26 @@ describe('MainScreen の招待リンク', () => {
 
     act(() => openUrl.handler!(['jamuru://join/nope']));
 
-    expect(await screen.findByTestId('connection-panel-error')).toBeInTheDocument();
+    expect(await screen.findByTestId('connection-panel-error')).toHaveTextContent(
+      `${i18n.t('error.invite.invalidLink.title')}: ${i18n.t('error.invite.invalidLink.message')}`
+    );
     expect(callsTo('session_join')).toHaveLength(0);
+  });
+
+  it('サーバーへの接続が失敗したあとに壊れた招待リンクが届いたとき、招待リンクの見出しの下に接続の失敗の文を出さないこと', async () => {
+    await withConnection();
+    const deliver = openUrl.handler!;
+    announce(
+      snapshot({ revision: 2, phase: 'error', connection_id: null, error: 'Connect failed: HTTP error: 530' })
+    );
+    expect(await screen.findByTestId('connection-panel-server-error-detail')).toHaveTextContent('530');
+
+    act(() => deliver(['jamuru://join/nope']));
+
+    expect(screen.getByTestId('connection-panel-server-error')).toHaveTextContent(
+      i18n.t('error.invite.invalidLink.title')
+    );
+    expect(screen.queryByTestId('connection-panel-server-error-detail')).toBeNull();
   });
 
   it('サーバーに繋がっていないとき、リンクの受け取りを登録しないこと', async () => {

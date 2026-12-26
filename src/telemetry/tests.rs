@@ -687,6 +687,64 @@ fn when_a_setting_is_a_string_the_value_is_sent_as_it_is() {
     assert_eq!(sent["buffer_size"], 64);
 }
 
+#[test]
+fn when_a_setting_is_a_string_over_128_characters_it_is_not_sent() {
+    let at_the_limit = AppConfig {
+        language: Some("あ".repeat(128)),
+        ..AppConfig::default()
+    };
+    let over_the_limit = AppConfig {
+        language: Some("あ".repeat(129)),
+        ..AppConfig::default()
+    };
+
+    let sent_at_the_limit = settings::settings_for_report(&at_the_limit);
+    let sent_over_the_limit = settings::settings_for_report(&over_the_limit);
+
+    assert_eq!(sent_at_the_limit["language"], "あ".repeat(128));
+    assert!(!sent_over_the_limit.contains_key("language"));
+    assert_eq!(sent_over_the_limit["buffer_size"], 64);
+}
+
+#[test]
+fn when_a_setting_is_a_table_it_is_not_sent() {
+    let config = AppConfig {
+        device_delay: Some(crate::config::DeviceDelay {
+            delay_ms: 12.5,
+            spread_ms: 0.5,
+            input_device_id: None,
+            output_device_id: None,
+            buffer_size: 64,
+            sample_rate: 48_000,
+            measured_at: 1,
+        }),
+        ..AppConfig::default()
+    };
+
+    let sent = settings::settings_for_report(&config);
+
+    assert!(!sent.contains_key("device_delay"));
+    assert_eq!(sent["buffer_size"], 64);
+}
+
+#[test]
+fn when_a_setting_is_a_list_or_a_table_it_is_not_sent_and_the_scalars_are() {
+    let items = serde_json::json!({
+        "buffer_size": 64,
+        "preset": "low_latency",
+        "usage_reporting": true,
+        "devices": ["a", "b"],
+        "nothing": [],
+        "delay": { "ms": 1 },
+    });
+
+    let sent = settings::reportable(items.as_object().unwrap().clone());
+
+    let mut names: Vec<&str> = sent.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["buffer_size", "preset", "usage_reporting"]);
+}
+
 // -- device names -------------------------------------------------------
 
 #[test]

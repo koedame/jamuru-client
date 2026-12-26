@@ -107,11 +107,6 @@
   }
 }
 
-/* Stop animation during active session (CPU optimization) */
-.session-active .connection-indicator--connecting .connection-indicator__icon {
-  animation: none;
-}
-
 /* Accessibility: respect motion preference */
 @media (prefers-reduced-motion: reduce) {
   .connection-indicator--connecting .connection-indicator__icon {

@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use uuid::Uuid;
 
+use super::dropout::SERVER_PING_EVERY;
 use super::encryption::LinkClaim;
 use super::room_entry::Entered;
 use super::room_session::{Reconnect, Snapshot, State};
@@ -36,6 +37,7 @@ pub struct Timing {
     pub clock_recheck_interval: Duration,
     /// How often the room's events are read.
     pub poll_interval: Duration,
+    pub ping_interval: Duration,
 }
 
 impl Default for Timing {
@@ -44,6 +46,7 @@ impl Default for Timing {
             reconnect_base_delay: Duration::from_secs(2),
             clock_recheck_interval: Duration::from_secs(10),
             poll_interval: Duration::from_millis(500),
+            ping_interval: SERVER_PING_EVERY,
         }
     }
 }
@@ -91,6 +94,11 @@ pub trait Backend: Send + Sync + 'static {
         peer_name: &str,
     ) -> impl Future<Output = Result<Entered, String>> + Send;
     fn leave_room(&self, conn: u32) -> impl Future<Output = Result<(), String>> + Send;
+    fn keep_alive(
+        &self,
+        conn: u32,
+        in_room: bool,
+    ) -> impl Future<Output = Result<(), String>> + Send;
     /// What has come from the server since this was last asked, oldest first
     fn poll_events(
         &self,
@@ -615,6 +623,7 @@ impl<B: Backend> Driver<B> {
     /// while merely connected to the server (browsing the room list) needs the same detection as
     /// one in a room.
     fn spawn_pump(&self, conn: u32) {
+        self.spawn_keep_alive(conn);
         let this = self.clone();
         tokio::spawn(async move {
             loop {
@@ -633,6 +642,26 @@ impl<B: Backend> Driver<B> {
                     return;
                 }
                 this.follow_the_audio_links(conn).await;
+            }
+        });
+    }
+
+    fn spawn_keep_alive(&self, conn: u32) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(this.session.timing.ping_interval).await;
+                let in_room = {
+                    let session = this.lock();
+                    if session.connection_id() != Some(conn) {
+                        return;
+                    }
+                    session.in_room()
+                };
+                if let Err(e) = this.backend().keep_alive(conn, in_room).await {
+                    tracing::debug!("Keep-alive ping for conn_id={} failed: {}", conn, e);
+                    return;
+                }
             }
         });
     }
@@ -813,6 +842,7 @@ mod tests {
         claim_reads: std::sync::atomic::AtomicU32,
         /// Whether STUN saw the audio socket at an address the room was not told; told, it is not
         moved: std::sync::atomic::AtomicBool,
+        pings: Mutex<Vec<(u32, bool)>>,
     }
 
     impl FakeBackend {
@@ -882,6 +912,11 @@ mod tests {
 
         async fn leave_room(&self, _conn: u32) -> Result<(), String> {
             self.ask("leave_room");
+            Ok(())
+        }
+
+        async fn keep_alive(&self, conn: u32, in_room: bool) -> Result<(), String> {
+            self.pings.lock().unwrap().push((conn, in_room));
             Ok(())
         }
 
@@ -963,6 +998,7 @@ mod tests {
             reconnect_base_delay: Duration::from_millis(10),
             clock_recheck_interval: Duration::from_millis(100),
             poll_interval: Duration::from_millis(10),
+            ping_interval: Duration::from_millis(10),
         };
         Driver::new(Arc::new(RoomSession::new(timing)), Arc::new(backend))
     }
@@ -979,6 +1015,45 @@ mod tests {
             "the session never got there; it is at {:?}",
             driver.snapshot()
         );
+    }
+
+    async fn until_pinged(driver: &Driver<FakeBackend>, wanted: (u32, bool)) {
+        for _ in 0..500 {
+            if driver.backend().pings.lock().unwrap().contains(&wanted) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!(
+            "no ping {:?}; there were {:?}",
+            wanted,
+            driver.backend().pings.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connected_participant_is_pinged_for_and_one_in_a_room_is_pinged_as_in_a_room() {
+        let driver = driver_over(FakeBackend::default());
+
+        driver.connect_afresh().await.unwrap();
+        until_pinged(&driver, (1, false)).await;
+        driver.create().await.unwrap();
+
+        until_pinged(&driver, (1, true)).await;
+    }
+
+    #[tokio::test]
+    async fn after_the_session_ended_its_connection_is_not_pinged_any_more() {
+        let driver = driver_over(FakeBackend::default());
+        driver.connect_afresh().await.unwrap();
+        until_pinged(&driver, (1, false)).await;
+
+        driver.end().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let pinged = driver.backend().pings.lock().unwrap().len();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        assert_eq!(driver.backend().pings.lock().unwrap().len(), pinged);
     }
 
     #[tokio::test]

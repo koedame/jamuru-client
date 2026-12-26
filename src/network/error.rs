@@ -5,20 +5,11 @@ use thiserror::Error;
 /// Errors that can occur in the network subsystem
 #[derive(Error, Debug)]
 pub enum NetworkError {
-    #[error("Connection timeout")]
-    ConnectionTimeout,
-
-    #[error("Connection refused")]
-    ConnectionRefused,
-
     #[error("Already connected")]
     AlreadyConnected,
 
     #[error("Not connected")]
     NotConnected,
-
-    #[error("Send buffer full")]
-    SendBufferFull,
 
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
@@ -55,15 +46,6 @@ pub enum NetworkError {
     /// The signaling server closed the WebSocket (or it dropped)
     #[error("Connection closed")]
     ConnectionClosed,
-
-    #[error("Room not found: {0}")]
-    RoomNotFound(String),
-
-    #[error("Encryption error: {0}")]
-    EncryptionError(String),
-
-    #[error("Key exchange failed: {0}")]
-    KeyExchangeFailed(String),
 
     /// The key the peer gave the server to check its key exchange by is not a key
     #[error("The peer's key to check its key exchange by is not a key")]
