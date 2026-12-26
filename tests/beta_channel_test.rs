@@ -121,9 +121,23 @@ esac
     }
 
     fn publish(&self, version: &str) -> Output {
+        self.publish_signed(version, "")
+    }
+
+    fn publish_signed(&self, version: &str, signature: &str) -> Output {
         let manifest = self.dir.path().join(format!("manifest-{version}.json"));
-        std::fs::write(&manifest, format!(r#"{{"version":"{version}"}}"#)).unwrap();
+        std::fs::write(
+            &manifest,
+            format!(r#"{{"version":"{version}","signature":"{signature}"}}"#),
+        )
+        .unwrap();
         publish(&manifest, self.dir.path())
+    }
+
+    fn signature(&self) -> Option<String> {
+        let text = std::fs::read_to_string(self.dir.path().join("latest.json")).ok()?;
+        let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();
+        Some(manifest["signature"].as_str().unwrap().to_string())
     }
 }
 
@@ -194,4 +208,15 @@ fn when_the_beta_of_the_next_version_is_published_it_replaces_the_release() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(channel.published().as_deref(), Some("0.2.0-1"));
+}
+
+#[test]
+fn when_a_release_run_is_run_again_the_manifest_of_the_rebuilt_files_replaces_the_old_one() {
+    let channel = ReleaseChannel::new();
+    channel.publish_signed("0.1.0-17", "first");
+
+    let output = channel.publish_signed("0.1.0-17", "second");
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(channel.signature().as_deref(), Some("second"));
 }

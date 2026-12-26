@@ -666,6 +666,42 @@ fn the_job_that_deletes_old_releases_waits_for_the_publishing_and_skips_a_rehear
     );
 }
 
+#[test]
+fn a_release_superseded_by_a_newer_one_is_neither_published_nor_handed_out() {
+    let jobs = release_jobs();
+    let job = |wanted: &str| {
+        &jobs
+            .iter()
+            .find(|(name, _)| name == wanted)
+            .unwrap_or_else(|| panic!("release.yml has no {wanted} job"))
+            .1
+    };
+
+    let release = job("release");
+    assert!(release.contains("scripts/newer-release.sh"));
+    for step in ["Attest build provenance", "Create Release"] {
+        let after = release
+            .split(&format!("- name: {step}\n"))
+            .nth(1)
+            .unwrap_or_else(|| panic!("the release job has no {step} step"));
+        assert_eq!(
+            after.lines().next().map(str::trim),
+            Some("if: steps.newer.outputs.tag == ''"),
+            "{step} runs even when a newer release is published"
+        );
+    }
+    for name in ["update-beta-channel", "update-cask"] {
+        assert!(
+            job(name).contains("if: needs.release.outputs.superseded_by == ''"),
+            "{name} runs for a superseded release"
+        );
+    }
+    assert!(
+        job("update-cask").contains("scripts/publish-cask.sh"),
+        "update-cask writes the cask without looking for a newer release"
+    );
+}
+
 /// Someone who downloads an installer by hand can only check it if the
 /// release carries a SHA-256 list and a signed build record for it.
 #[test]
