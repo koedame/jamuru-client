@@ -20,8 +20,8 @@ pub use jamjam::audio_session::LinkTarget;
 use jamjam::audio_session::{self, BandwidthSnapshot, LinkReport, Params, Shared};
 use jamjam::network::dropout::{Heard, Side, Standing};
 use jamjam::network::{
-    status_label, ConnectionStats, LatencyBreakdown, LinkClaim, LinkHealth, LinkIdentity,
-    LinkSnapshot, LocalLatencyInfo,
+    buffer_info, status_label, ConnectionStats, LatencyBreakdown, LinkClaim, LinkHealth,
+    LinkIdentity, LinkSnapshot, LocalLatencyInfo,
 };
 
 pub(crate) use jamjam::audio_session::Command as StreamingCommand;
@@ -1410,16 +1410,6 @@ fn network_stats(s: &ConnectionStats, bandwidth: Option<BandwidthSnapshot>) -> N
         encryption: s.security.as_str().to_string(),
         bytes_sent: s.bytes_sent,
         bytes_received: s.bytes_received,
-    }
-}
-
-/// What a buffer's row says of where its time comes from: the frames, and
-/// the system's period when that is what makes the buffer longer
-fn buffer_info(frames: String, buffer_ms: f32, frame_ms: f32) -> String {
-    if buffer_ms > frame_ms + 0.01 {
-        format!("{}, system period {:.1} ms", frames, buffer_ms)
-    } else {
-        frames
     }
 }
 

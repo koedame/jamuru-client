@@ -22,11 +22,11 @@ use jamjam::audio::{
 use jamjam::audio_session::{self, Command, InputSignal, LinkTarget, Params, Running, Shared};
 use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::{
-    bind_audio_std, gather_candidates_on, server_clock_offset_secs, with_mappings_seen,
-    AddressCandidate, ConnectionStats, EnterError, EnterRequest, Entered, Gathered,
-    LatencyBreakdown, LinkClaim, LinkHealth, LinkIdentity, LinkSnapshot, LocalLatencyInfo,
-    NetworkError, PeerLatencyInfo, PortMapping, RoomEntry, RoomInfo, SignalingClient,
-    SignalingConnection, SignalingMessage, CLOCK_SKEW_NOTICE_SECS,
+    bind_audio_std, buffer_info, gather_candidates_on, server_clock_offset_secs,
+    with_mappings_seen, AddressCandidate, ConnectionStats, EnterError, EnterRequest, Entered,
+    Gathered, LatencyBreakdown, LinkClaim, LinkHealth, LinkIdentity, LinkSnapshot,
+    LocalLatencyInfo, NetworkError, PeerLatencyInfo, PortMapping, RoomEntry, RoomInfo,
+    SignalingClient, SignalingConnection, SignalingMessage, CLOCK_SKEW_NOTICE_SECS,
 };
 use uuid::Uuid;
 
@@ -575,9 +575,18 @@ fn print_session_stats(
 
     // Upstream (You -> Peer)
     println!("\n   Upstream (You → {}):", peer_label);
+    let frame_ms = local_info.frame_size as f32 / local_info.sample_rate.max(1) as f32 * 1000.0;
     println!(
-        "     Capture buffer:    {:>6.2} ms  ({} samples @ {} Hz)",
-        breakdown.upstream.capture_buffer_ms, local_info.frame_size, local_info.sample_rate
+        "     Capture buffer:    {:>6.2} ms  ({})",
+        breakdown.upstream.capture_buffer_ms,
+        buffer_info(
+            format!(
+                "{} samples @ {} Hz",
+                local_info.frame_size, local_info.sample_rate
+            ),
+            breakdown.upstream.capture_buffer_ms,
+            frame_ms,
+        )
     );
     println!(
         "     Encode ({}):    {:>6.2} ms",
@@ -637,8 +646,13 @@ fn print_session_stats(
         local_info.codec, breakdown.downstream.decode_ms
     );
     println!(
-        "     Playback buffer:   {:>6.2} ms  ({} samples)",
-        breakdown.downstream.playback_buffer_ms, local_info.frame_size
+        "     Playback buffer:   {:>6.2} ms  ({})",
+        breakdown.downstream.playback_buffer_ms,
+        buffer_info(
+            format!("{} samples", local_info.frame_size),
+            breakdown.downstream.playback_buffer_ms,
+            frame_ms,
+        )
     );
     println!("     ─────────────────────────────");
     println!(
