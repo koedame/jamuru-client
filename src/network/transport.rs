@@ -910,11 +910,21 @@ mod tests {
         let opened = HopLimitReceiver::bind("127.0.0.1:0");
         let audio_at = audio.local_addr();
         let packets = 2000;
+        let in_flight_limit = 32;
+        let received = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
         let other_link = {
             let sender = sender.clone();
+            let received = received.clone();
             tokio::spawn(async move {
                 for sequence in 0..packets {
+                    while sequence as usize
+                        >= received
+                            .load(std::sync::atomic::Ordering::Acquire)
+                            .saturating_add(in_flight_limit)
+                    {
+                        tokio::time::sleep(std::time::Duration::from_micros(200)).await;
+                    }
                     sender
                         .send_to(&Packet::audio(sequence, 0, vec![0u8; 256]), audio_at)
                         .await
@@ -925,14 +935,19 @@ mod tests {
         };
         let heard = {
             let audio = audio.clone();
+            let received = received.clone();
             tokio::task::spawn_blocking(move || {
                 let mut hops = Vec::new();
                 while hops.len() < packets as usize {
                     match audio.recv() {
-                        Some((_, h)) => hops.push(h),
+                        Some((_, h)) => {
+                            hops.push(h);
+                            received.store(hops.len(), std::sync::atomic::Ordering::Release);
+                        }
                         None => break,
                     }
                 }
+                received.store(usize::MAX, std::sync::atomic::Ordering::Release);
                 hops
             })
         };
