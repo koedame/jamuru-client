@@ -6,10 +6,16 @@
 #
 #   tests/nat/run.sh [case-name ...]       (all cases without names)
 #   NAT_LAB_PEER=<path> tests/nat/run.sh   (a peer binary built from another version)
+#   NAT_LAB_CLI=<path> tests/nat/run.sh cli-idle-host
+#                                          (a `jamuru` binary built from another version)
 #   NAT_LAB_AUDIO_SECS=10 tests/nat/run.sh (also send audio once the route is settled, and
 #                                           report the delay and loss it had; a case whose
 #                                           peers heard each other fails when either lost
 #                                           more than NAT_LAB_MAX_LOSS of it, 0.02 unless set)
+#
+# The case cli-idle-host is of another kind: the real CLI creates a room from behind a router that
+# forgets an idle TCP connection, waits there alone for longer than that, and a second CLI joins.
+# Both have to hear each other. The signaling server is the one the CLI's tests run.
 #
 # Needs docker and the ability to give a container NET_ADMIN.
 #
@@ -50,9 +56,11 @@ cleanup() {
 }
 [ -n "${NAT_LAB_KEEP:-}" ] || trap cleanup EXIT
 
-(cd "$root" && cargo build --examples >&2)
+(cd "$root" && cargo build --bins --examples >&2)
 peer_bin=${NAT_LAB_PEER:-$root/target/debug/examples/nat_lab_peer}
 stun_bin=$root/target/debug/examples/nat_lab_stun
+signaling_bin=$root/target/debug/examples/nat_lab_signaling
+cli_bin=${NAT_LAB_CLI:-$root/target/debug/jamuru}
 docker build -q -t "$router_image" "$here" >/dev/null
 docker build -q -t "$client_image" -f "$here/Dockerfile.client" "$here" >/dev/null
 
@@ -173,6 +181,65 @@ run_case() {
   grep -h "^GATHER_MS\|^AUDIO" <<<"$log_b" | sed "s/^/    b: /"
 }
 
+start_with_binary() { # start_with_binary <name> <binary> <docker create args...>
+  local name=$1 binary=$2; shift 2
+  docker create --name "$name" "$@" >/dev/null
+  docker cp "$binary" "$name":/bin-under-test
+  docker start "$name" >/dev/null
+}
+
+run_cli_idle_host() {
+  local name=cli-idle-host tcp_idle=${NAT_LAB_TCP_IDLE_SECS:-20} alone=60 server=${wan_prefix}11:8080 wan_joiner=${wan_prefix}20
+  cleanup
+  work=$work_root/$suffix-$name
+  rm -rf "$work"; mkdir -p "$work"
+  docker network create --subnet "${wan_prefix}0/24" "$wan" >/dev/null
+  docker network create --internal --subnet 10.78.1.0/24 "$lan_a" >/dev/null
+  docker network create --internal --subnet 10.78.2.0/24 "$lan_b" >/dev/null
+  start_with_binary "$prefix-stun" "$signaling_bin" --network "$wan" --ip "${wan_prefix}11" \
+    "$client_image" /bin-under-test "$server"
+  start_router a -e MODE=cone -e TCP_IDLE=$tcp_idle \
+    --sysctl net.netfilter.nf_conntrack_tcp_timeout_established=$tcp_idle \
+    --sysctl net.netfilter.nf_conntrack_tcp_loose=0
+  sleep 1.5
+  local audio_args="--preset balanced --sample-rate 48000"
+  start_with_binary "$prefix-a" "$cli_bin" -i --cap-add NET_ADMIN --network "$lan_a" --ip 10.78.1.10 \
+    "$client_image" \
+    sh -c "ip route replace default via 10.78.1.2 && HOME=/tmp exec /bin-under-test create-room --server http://$server --input-tone 440 --output-file /tmp/played.f32 $audio_args"
+  local code=""
+  for _ in $(seq 60); do
+    code=$(docker logs "$prefix-a" 2>/dev/null | awk '/^Invite code:/ {print $3; exit}')
+    [ -z "$code" ] || break
+    sleep 0.5
+  done
+  local got=silent kept=0
+  if [ -n "$code" ]; then
+    echo "    the host waits alone for ${alone}s (the router forgets a TCP connection idle for ${tcp_idle}s)"
+    sleep "$alone"
+    kept=$(docker exec "$prefix-router-a" conntrack -L -p tcp --orig-src 10.78.1.10 2>/dev/null | grep -c ESTABLISHED || true)
+    start_with_binary "$prefix-b" "$cli_bin" -i --network "$wan" --ip "$wan_joiner" "$client_image" \
+      sh -c "HOME=/tmp exec /bin-under-test join-room --server http://$server --room $code --input-tone 660 --output-file /tmp/played.f32 $audio_args"
+    for _ in $(seq 60); do
+      if docker logs "$prefix-a" 2>/dev/null | grep -q 'Audio is flowing' &&
+        docker logs "$prefix-b" 2>/dev/null | grep -q 'Audio is flowing'; then
+        got=heard
+        break
+      fi
+      sleep 0.5
+    done
+  fi
+  local verdict=ok
+  if [ "$got" != heard ]; then
+    verdict="UNEXPECTED(want heard)"; fail=1
+    echo "--- A:"; docker logs "$prefix-a" 2>&1 || true
+    echo "--- B:"; docker logs "$prefix-b" 2>&1 || true
+    echo "--- server:"; docker logs "$prefix-stun" 2>&1 || true
+  fi
+  results+=("$(printf '%-22s %-7s  connections to the server the router still knew after %ss: %s  %s' \
+    "$name" "$got" "$alone" "$kept" "$verdict")")
+  echo "${results[-1]}"
+}
+
 cases=(
   "both-cone            cone       cone       0  heard"
   "b-sequential         cone       sequential 0  heard"
@@ -206,6 +273,9 @@ for line in "${cases[@]}"; do
   if [ "$#" -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$name"; then continue; fi
   run_case "$name" "$mode_a" "$mode_b" "$gap" "$expected" "${skew:--}" "${record:--}" "${patient:--}" "${moved:--}" "${norestun:--}" "${joined:--}"
 done
+if [ "$#" -eq 0 ] || printf '%s\n' "$@" | grep -qx cli-idle-host; then
+  run_cli_idle_host
+fi
 
 echo
 echo "== results"
