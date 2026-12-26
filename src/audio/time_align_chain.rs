@@ -335,6 +335,14 @@ fn when_a_voice_held_back_a_little_is_asked_for_two_seconds_in_the_middle_of_the
     assert_eq!(positions, vec![(305 + 2000) * FRAMES_PER_MS]);
 }
 
+#[test]
+fn when_a_voice_is_asked_for_two_seconds_while_it_holds_a_sound_that_sound_comes_out_that_much_later(
+) {
+    let positions = lone_click_recorded_at(&[(0, 20.0), (300, 2000.0)], 295, 2400);
+
+    assert_eq!(positions, vec![(295 + 2000) * FRAMES_PER_MS]);
+}
+
 /// What lining up costs the output callback, measured:
 /// `cargo test --release --lib lining_up_cost -- --ignored --nocapture`.
 /// It runs the callback of the chain with three voices and the recording taps, one
