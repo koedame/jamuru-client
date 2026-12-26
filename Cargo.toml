@@ -199,3 +199,6 @@ path = "src/main.rs"
 [[test]]
 name = "line_trial"
 harness = false
+
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }

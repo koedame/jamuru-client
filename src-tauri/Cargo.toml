@@ -154,3 +154,6 @@ debug-remote = ["debug-tools"]
 # Lets the update drill (scripts/update-drill.py) break a build on
 # purpose. Absent from `default` and from every release build.
 update-drill = []
+
+[patch.crates-io]
+cpal = { path = "../vendor/cpal" }

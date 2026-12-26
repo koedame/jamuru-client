@@ -850,6 +850,18 @@ impl StreamInner {
     }
 }
 
+const MIN_RECHECK_INTERVAL: Duration = Duration::from_millis(10);
+
+fn recheck_interval(period_size: usize, sample_rate: SampleRate) -> Duration {
+    frames_to_duration(period_size as FrameCount * 2, sample_rate).max(MIN_RECHECK_INTERVAL)
+}
+
+fn assume_ready_in_case_the_wakeup_was_lost(pcm_descriptors: &mut [libc::pollfd]) {
+    for descriptor in pcm_descriptors {
+        descriptor.revents = descriptor.events & (libc::POLLIN | libc::POLLOUT);
+    }
+}
+
 struct StreamWorkerContext {
     descriptors: Box<[libc::pollfd]>,
     transfer_buffer: Box<[u8]>,
@@ -858,13 +870,15 @@ struct StreamWorkerContext {
 
 impl StreamWorkerContext {
     fn new(poll_timeout: &Option<Duration>, stream: &StreamInner, rx: &TriggerReceiver) -> Self {
-        let poll_timeout: i32 = if let Some(d) = poll_timeout {
-            // Round up: a nonzero sub-millisecond timeout must not floor to 0 (a non-blocking poll),
-            // but an explicit Duration::ZERO stays 0 so a non-blocking poll can still be requested.
-            d.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
-        } else {
-            -1 // Don't timeout, wait forever.
-        };
+        let poll_timeout = poll_timeout.unwrap_or_else(|| {
+            recheck_interval(stream.period_size, stream.sample_rate)
+        });
+        // Round up: a nonzero sub-millisecond timeout must not floor to 0 (a non-blocking poll),
+        // but an explicit Duration::ZERO stays 0 so a non-blocking poll can still be requested.
+        let poll_timeout = poll_timeout
+            .as_nanos()
+            .div_ceil(1_000_000)
+            .min(i32::MAX as u128) as i32;
 
         // Pre-allocate a period-sized working buffer. Contents are overwritten each callback.
         let transfer_buffer = vec![0u8; stream.period_size * stream.frame_size].into_boxed_slice();
@@ -1096,13 +1110,12 @@ fn poll_for_period(
             }
             // Suspend with POLLHUP/POLLERR missed: attempt hardware resume.
             alsa::pcm::State::Suspended => return try_resume(&stream.handle),
-            // No events and no error state: spurious wakeup, poll again.
-            _ => {}
+            alsa::pcm::State::Running | alsa::pcm::State::Prepared => {
+                assume_ready_in_case_the_wakeup_was_lost(&mut descriptors[1..])
+            }
+            _ => return Ok(Poll::Pending),
         }
-        return Ok(Poll::Pending);
-    }
-
-    if descriptors[0].revents != 0 {
+    } else if descriptors[0].revents != 0 {
         // Self-pipe fired: the stream is being dropped. Clear the pipe and let the
         // worker loop detect the dropping flag on the next iteration.
         rx.clear_pipe();
