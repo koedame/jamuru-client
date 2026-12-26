@@ -1,6 +1,7 @@
 //! Audio quality evaluation
 //!
-//! Provides tools for measuring audio quality using PESQ and latency analysis.
+//! Waveform correlation and latency analysis, and a wrapper for running PESQ
+//! (ITU-T P.862) through an external script.
 
 use jamjam::audio::AudioPreset;
 use tracing::{debug, info};
@@ -8,8 +9,9 @@ use tracing::{debug, info};
 /// Quality evaluation result
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct QualityResult {
-    /// PESQ MOS-LQO score (1.0 - 4.5)
-    pub pesq_mos: Option<f32>,
+    /// Score from 1.0 to 4.5: PESQ MOS-LQO from [`ExternalPesqEvaluator`], or
+    /// the correlation score of [`CorrelationEvaluator`]
+    pub score: Option<f32>,
     /// Measured latency in milliseconds
     pub latency_ms: Option<f32>,
     /// Packet loss percentage
@@ -24,7 +26,7 @@ impl QualityResult {
     /// Create a result that passes
     pub fn passed() -> Self {
         Self {
-            pesq_mos: None,
+            score: None,
             latency_ms: None,
             packet_loss_percent: None,
             meets_threshold: true,
@@ -35,7 +37,7 @@ impl QualityResult {
     /// Create a result that fails
     pub fn failed(notes: impl Into<String>) -> Self {
         Self {
-            pesq_mos: None,
+            score: None,
             latency_ms: None,
             packet_loss_percent: None,
             meets_threshold: false,
@@ -44,35 +46,35 @@ impl QualityResult {
     }
 }
 
-/// PESQ evaluator for audio quality measurement
+/// Compares two signals by their Pearson correlation
 ///
-/// Uses ITU-T P.862 PESQ algorithm to compare reference and degraded audio.
-pub struct PesqEvaluator {
-    /// Sample rate (must be 8000 or 16000 for narrowband PESQ, 48000 for wideband)
-    /// Reserved for future PESQ library integration
-    #[allow(dead_code)]
-    sample_rate: u32,
-}
+/// This is not PESQ and models nothing about hearing. It tells an intact copy
+/// from a damaged, shifted or unrelated one.
+pub struct CorrelationEvaluator;
 
-impl PesqEvaluator {
-    /// Minimum acceptable MOS per preset
+impl CorrelationEvaluator {
+    /// Minimum score per preset
+    ///
+    /// The score is `1.0 + 3.5 * r` for a correlation `r` (0 when negative), so
+    /// each bar is a floor on `r`: a lossless path scores 4.5. The floors are
+    /// not derived from listening tests.
     ///
     /// The latency side of the threshold is not duplicated here: it comes from
     /// `AudioPreset::max_app_latency_ms` so that the E2E suite and the product
     /// cannot disagree about a preset's budget.
-    pub const MIN_MOS: &'static [(&'static str, f32)] = &[
+    pub const MIN_SCORE: &'static [(&'static str, f32)] = &[
         ("zero-latency", 4.0),
         ("ultra-low-latency", 3.8),
         ("balanced", 3.5),
         ("high-quality", 4.2),
     ];
 
-    /// Minimum acceptable MOS for `preset`, defaulting to the balanced bar
-    pub fn min_mos_for(preset: &str) -> f32 {
-        Self::MIN_MOS
+    /// Minimum score for `preset`, defaulting to the balanced bar
+    pub fn min_score_for(preset: &str) -> f32 {
+        Self::MIN_SCORE
             .iter()
             .find(|(p, _)| *p == preset)
-            .map(|(_, mos)| *mos)
+            .map(|(_, score)| *score)
             .unwrap_or(3.5)
     }
 
@@ -83,38 +85,21 @@ impl PesqEvaluator {
             .max_app_latency_ms()
     }
 
-    /// Create a new PESQ evaluator
-    pub fn new(sample_rate: u32) -> Self {
-        Self { sample_rate }
-    }
-
-    /// Evaluate audio quality by comparing reference and received audio
-    ///
-    /// Returns a MOS-LQO score (1.0 to 4.5 scale).
+    /// Score the received audio against the reference, from 1.0 to 4.5
     pub fn evaluate(&self, reference: &[f32], received: &[f32]) -> Result<f32, QualityError> {
         if reference.is_empty() || received.is_empty() {
             return Err(QualityError::EmptyAudio);
         }
 
-        // For now, use a simplified quality metric based on correlation
-        // TODO: Integrate actual PESQ library (e.g., pypesq via subprocess or FFI)
-
         let correlation = self.calculate_correlation(reference, received)?;
-
-        // Map correlation to approximate MOS scale
-        // correlation 1.0 -> MOS 4.5
-        // correlation 0.9 -> MOS 4.0
-        // correlation 0.7 -> MOS 3.0
-        // correlation 0.5 -> MOS 2.0
-        // correlation 0.0 -> MOS 1.0
-        let mos = 1.0 + 3.5 * correlation.max(0.0);
+        let score = 1.0 + 3.5 * correlation.max(0.0);
 
         info!(
-            "Audio quality: correlation={:.4}, approx_mos={:.2}",
-            correlation, mos
+            "Audio quality: correlation={:.4}, score={:.2}",
+            correlation, score
         );
 
-        Ok(mos)
+        Ok(score)
     }
 
     /// Evaluate and check against preset threshold
@@ -124,14 +109,14 @@ impl PesqEvaluator {
         received: &[f32],
         preset: &str,
     ) -> Result<QualityResult, QualityError> {
-        let mos = self.evaluate(reference, received)?;
+        let score = self.evaluate(reference, received)?;
 
-        let threshold = Self::min_mos_for(preset);
+        let threshold = Self::min_score_for(preset);
 
-        let meets_threshold = mos >= threshold;
+        let meets_threshold = score >= threshold;
 
         Ok(QualityResult {
-            pesq_mos: Some(mos),
+            score: Some(score),
             latency_ms: None,
             packet_loss_percent: None,
             meets_threshold,
@@ -139,8 +124,8 @@ impl PesqEvaluator {
                 None
             } else {
                 Some(format!(
-                    "MOS {:.2} below threshold {:.2} for preset {}",
-                    mos, threshold, preset
+                    "score {:.2} below threshold {:.2} for preset {}",
+                    score, threshold, preset
                 ))
             },
         })
@@ -259,12 +244,12 @@ impl LatencyMeasurer {
 
     /// Verify latency against the presets' latency budgets
     pub fn verify_against_spec(&self, latency_ms: f32, preset: &str) -> QualityResult {
-        let threshold = PesqEvaluator::max_app_latency_ms_for(preset);
+        let threshold = CorrelationEvaluator::max_app_latency_ms_for(preset);
 
         let meets_threshold = latency_ms <= threshold;
 
         QualityResult {
-            pesq_mos: None,
+            score: None,
             latency_ms: Some(latency_ms),
             packet_loss_percent: None,
             meets_threshold,
@@ -356,7 +341,7 @@ impl ExternalPesqEvaluator {
             "reference": reference_path.to_string_lossy(),
             "degraded": degraded_path.to_string_lossy(),
             "mode": self.mode,
-            "fallback": true,
+            "fallback": false,
         });
 
         let output = Command::new("python3")
@@ -394,47 +379,12 @@ impl ExternalPesqEvaluator {
             .map(String::from);
 
         Ok(QualityResult {
-            pesq_mos: mos,
+            score: mos,
             latency_ms,
             packet_loss_percent: None,
             meets_threshold: true, // Will be checked separately
             notes: warning,
         })
-    }
-
-    /// Evaluate and check against preset threshold
-    pub fn evaluate_files_with_threshold(
-        &self,
-        reference_path: &std::path::Path,
-        degraded_path: &std::path::Path,
-        preset: &str,
-    ) -> Result<QualityResult, QualityError> {
-        let mut result = self.evaluate_files(reference_path, degraded_path)?;
-
-        let min_mos = PesqEvaluator::min_mos_for(preset);
-        let max_latency = PesqEvaluator::max_app_latency_ms_for(preset);
-
-        let mos_ok = result.pesq_mos.map(|m| m >= min_mos).unwrap_or(true);
-        let latency_ok = result.latency_ms.map(|l| l <= max_latency).unwrap_or(true);
-
-        result.meets_threshold = mos_ok && latency_ok;
-
-        if !result.meets_threshold {
-            let mut notes = Vec::new();
-            if let Some(mos) = result.pesq_mos {
-                if mos < min_mos {
-                    notes.push(format!("MOS {:.2} < {:.2}", mos, min_mos));
-                }
-            }
-            if let Some(latency) = result.latency_ms {
-                if latency > max_latency {
-                    notes.push(format!("Latency {:.1}ms > {:.1}ms", latency, max_latency));
-                }
-            }
-            result.notes = Some(notes.join("; "));
-        }
-
-        Ok(result)
     }
 }
 
@@ -473,22 +423,22 @@ mod tests {
     }
 
     #[test]
-    fn test_pesq_identical_audio() {
-        let evaluator = PesqEvaluator::new(48000);
+    fn test_correlation_of_identical_audio() {
+        let evaluator = CorrelationEvaluator;
         let audio = generate_sine(440.0, 48000, 0.1);
 
-        let mos = evaluator.evaluate(&audio, &audio).unwrap();
-        assert!(mos >= 4.0, "Identical audio should have high MOS");
+        let score = evaluator.evaluate(&audio, &audio).unwrap();
+        assert!(score >= 4.0, "Identical audio should score high");
     }
 
     #[test]
-    fn test_pesq_different_audio() {
-        let evaluator = PesqEvaluator::new(48000);
+    fn test_correlation_of_different_audio() {
+        let evaluator = CorrelationEvaluator;
         let audio1 = generate_sine(440.0, 48000, 0.1);
         let audio2 = generate_sine(880.0, 48000, 0.1);
 
-        let mos = evaluator.evaluate(&audio1, &audio2).unwrap();
-        assert!(mos < 4.0, "Different audio should have lower MOS");
+        let score = evaluator.evaluate(&audio1, &audio2).unwrap();
+        assert!(score < 4.0, "Different audio should score lower");
     }
 
     #[test]
