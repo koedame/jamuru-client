@@ -37,7 +37,7 @@ current=$("$gh" release download "$channel" -R "$repository" -p latest.json -O -
 
 # `~` sorts before the end of a version, so 0.1.0~17 < 0.1.0, which is how
 # semver puts a pre-release below its release.
-if [ -n "$current" ] && ! dpkg --compare-versions "${new/-/\~}" gt "${current/-/\~}"; then
+if [ -n "$current" ] && dpkg --compare-versions "${new/-/\~}" lt "${current/-/\~}"; then
   echo "beta-channel already has $current; not replacing it with $new"
   exit 0
 fi
