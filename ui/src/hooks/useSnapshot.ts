@@ -21,13 +21,11 @@ export function useSnapshot<T extends Numbered>(event: string, read: () => Promi
     let unlisten: (() => void) | undefined;
     listenEvent<T>(event, show)
       .then((stop) => {
-        if (cancelled) {
-          stop();
-          return;
-        }
-        unlisten = stop;
-        return read().then(show);
+        if (cancelled) stop();
+        else unlisten = stop;
       })
+      .catch((e) => console.error(`Failed to follow ${what}:`, e))
+      .then(() => (cancelled ? undefined : read().then(show)))
       .catch((e) => console.error(`Failed to read ${what}:`, e));
     return () => {
       cancelled = true;

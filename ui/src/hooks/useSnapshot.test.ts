@@ -71,3 +71,14 @@ test("the screen is left before announcements are heard, nothing is read or kept
   expect(backend.calls).toEqual(["listen"]);
   expect(backend.handlers.size).toBe(0);
 });
+
+test("announcements cannot be heard, the snapshot is still read once", async () => {
+  const backend = fakeBackend();
+  setBackend({ ...tauriBackend, listen: () => Promise.reject(new Error("no events")) });
+
+  const { result } = renderHook(() => useSnapshot("changed", backend.read, "the count"));
+  await act(async () => {});
+
+  expect(backend.calls).toEqual(["read"]);
+  expect(result.current[0]).toEqual({ revision: 2 });
+});

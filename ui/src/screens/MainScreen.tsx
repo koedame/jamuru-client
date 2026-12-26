@@ -882,7 +882,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   };
 
   // What went wrong, for the ConnectionPanel
-  const sessionError = phase === "error" ? (session?.error ?? "") : null;
+  const sessionError = linkError === null && phase === "error" ? (session?.error ?? "") : null;
   const describeFailure = () => {
     if (linkError !== null) return formatCategoryForDisplay(linkError, t);
     if (sessionError !== null) return formatErrorForDisplay(sessionError, t, i18n.language);
