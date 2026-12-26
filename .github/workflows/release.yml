@@ -647,6 +647,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [prepare, release]
     if: needs.release.outputs.superseded_by == ''
+    permissions:
+      contents: read
     # The token that pushes to the tap is in this environment, which admits
     # `main` and `v*` tags only.
     environment: tap-publish
