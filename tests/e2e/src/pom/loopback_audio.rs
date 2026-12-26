@@ -155,7 +155,8 @@ pub fn require_device_8ch() -> DriverResult<()> {
     Err(format!(
         "8-channel loopback device {:?} is not available as both input and output \
          (input: {}, output: {}). To get it: tests/e2e/scripts/setup-virtual-audio-linux.sh create, \
-         and the ALSA PCM it prints",
+         with the ALSA PCMs its alsa-config command prints. create also takes over the default \
+         audio input and output, so run its destroy command when you are done",
         DEVICE_NAME_8CH, has_input, has_output
     ))
 }
