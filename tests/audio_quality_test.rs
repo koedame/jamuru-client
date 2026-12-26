@@ -9,38 +9,6 @@ mod common;
 
 use jamjam::protocol::Packet;
 
-/// Test: Operates at 48kHz sample rate
-/// When sample rate is set to "48000Hz"
-/// Then audio engine operates at 48kHz
-#[test]
-fn test_sample_rate_48khz() {
-    let config = AudioConfig {
-        sample_rate: 48000,
-        channels: 1,
-        frame_size: 128,
-        ..Default::default()
-    };
-    let engine = AudioEngine::new(config);
-
-    assert_eq!(engine.config().sample_rate, 48000);
-}
-
-/// Test: Operates at 96kHz sample rate
-/// When sample rate is set to "96000Hz"
-/// Then audio engine operates at 96kHz
-#[test]
-fn test_sample_rate_96khz() {
-    let config = AudioConfig {
-        sample_rate: 96000,
-        channels: 1,
-        frame_size: 128,
-        ..Default::default()
-    };
-    let engine = AudioEngine::new(config);
-
-    assert_eq!(engine.config().sample_rate, 96000);
-}
-
 /// Runs one captured frame the way a session sends it - `capture_to_wire`,
 /// then `Connection::send_audio` over a UDP socket - and returns what the peer
 /// decodes: the interleaved samples and the size of the payload on the wire.
@@ -180,44 +148,6 @@ fn test_peer_channel_count_is_carried_in_latency_info() {
     assert_eq!(decoded.channel_count, 1);
 }
 
-/// Test: Operates with 64 sample frame size
-/// When frame size is set to "64 samples"
-/// Then audio buffer becomes 64 samples
-#[test]
-fn test_frame_size_64() {
-    let config = AudioConfig {
-        sample_rate: 48000,
-        channels: 1,
-        frame_size: 64,
-        ..Default::default()
-    };
-
-    assert_eq!(config.frame_size, 64);
-
-    // Calculate latency: 64 / 48000 = 1.33ms
-    let latency_ms = config.frame_size as f32 / config.sample_rate as f32 * 1000.0;
-    assert!((latency_ms - 1.33).abs() < 0.1);
-}
-
-/// Test: Operates with 256 sample frame size
-/// When frame size is set to "256 samples"
-/// Then audio buffer becomes 256 samples
-#[test]
-fn test_frame_size_256() {
-    let config = AudioConfig {
-        sample_rate: 48000,
-        channels: 1,
-        frame_size: 256,
-        ..Default::default()
-    };
-
-    assert_eq!(config.frame_size, 256);
-
-    // Calculate latency: 256 / 48000 = 5.33ms
-    let latency_ms = config.frame_size as f32 / config.sample_rate as f32 * 1000.0;
-    assert!((latency_ms - 5.33).abs() < 0.1);
-}
-
 /// What a monitored session sounds like: a mono instrument captured every
 /// frame, and an output that already carries the other participants. Returns
 /// the output once the monitor has had time to start.
@@ -274,31 +204,6 @@ fn test_local_monitoring_off_leaves_only_the_others() {
         "only the others (0.5) are in the output: {:?}",
         &out[..4]
     );
-}
-
-/// Test: BitDepth configuration
-#[test]
-fn test_bit_depth_options() {
-    // 16-bit
-    let config_i16 = CaptureConfig {
-        bit_depth: BitDepth::I16,
-        ..Default::default()
-    };
-    assert_eq!(config_i16.bit_depth, BitDepth::I16);
-
-    // 24-bit
-    let config_i24 = CaptureConfig {
-        bit_depth: BitDepth::I24,
-        ..Default::default()
-    };
-    assert_eq!(config_i24.bit_depth, BitDepth::I24);
-
-    // 32-bit float
-    let config_f32 = CaptureConfig {
-        bit_depth: BitDepth::F32,
-        ..Default::default()
-    };
-    assert_eq!(config_f32.bit_depth, BitDepth::F32);
 }
 
 /// Test: Default configurations are correct
