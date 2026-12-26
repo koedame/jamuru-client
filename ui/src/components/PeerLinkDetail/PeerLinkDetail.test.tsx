@@ -47,16 +47,16 @@ function upLink(changes: Partial<PeerLinkStatus> = {}): PeerLinkStatus {
     },
     latency: {
       upstream: [
-        { name: 'Capture buffer', ms: 0.67, info: null },
-        { name: 'Encode (pcm)', ms: 0, info: null },
-        { name: 'Network', ms: 6.2, info: null },
+        { kind: 'capture_buffer', name: 'Capture buffer', ms: 0.67, info: null },
+        { kind: 'encode', name: 'Encode (pcm)', ms: 0, info: null },
+        { kind: 'network', name: 'Network', ms: 6.2, info: null },
       ],
       upstream_total_ms: 6.87,
       downstream: [
-        { name: 'Network', ms: 6.2, info: null },
-        { name: 'Jitter buffer', ms: 2, info: null },
-        { name: 'Decode (pcm)', ms: 0, info: null },
-        { name: 'Playback buffer', ms: 1, info: null },
+        { kind: 'network', name: 'Network', ms: 6.2, info: null },
+        { kind: 'jitter_buffer', name: 'Jitter buffer', ms: 2, info: null },
+        { kind: 'decode', name: 'Decode (pcm)', ms: 0, info: null },
+        { kind: 'playback_buffer', name: 'Playback buffer', ms: 1, info: null },
       ],
       downstream_total_ms: 9.2,
       roundtrip_total_ms: 16.07,

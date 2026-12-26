@@ -22,15 +22,6 @@ pub enum AudioError {
     #[error("Stream error: {0}")]
     StreamError(String),
 
-    #[error("Buffer overflow")]
-    BufferOverflow,
-
-    #[error("Buffer underrun")]
-    BufferUnderrun,
-
-    #[error("Recording error: {0}")]
-    RecordingError(String),
-
     #[error("Plugin error: {0}")]
     PluginError(String),
 }

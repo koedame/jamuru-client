@@ -4,7 +4,7 @@
  * Provides unified access to events from the Rust backend.
  */
 
-import { useEffect, useCallback } from "react";
+import { useEffect, useRef } from "react";
 import { listenEvent } from "../lib/backend";
 
 type UnlistenFn = () => void;
@@ -28,72 +28,24 @@ export function useWindowEvent<T = unknown>(
   eventName: string,
   handler: (payload: T) => void
 ) {
+  const latest = useRef(handler);
+  latest.current = handler;
+
   useEffect(() => {
+    let cancelled = false;
     let unlisten: UnlistenFn | null = null;
 
-    listenEvent<T>(eventName, handler).then((fn) => {
-      unlisten = fn;
+    listenEvent<T>(eventName, (payload) => latest.current(payload)).then((stop) => {
+      if (cancelled) {
+        stop();
+        return;
+      }
+      unlisten = stop;
     });
 
     return () => {
+      cancelled = true;
       unlisten?.();
     };
-  }, [eventName, handler]);
-}
-
-/**
- * Hook to emit events to other windows
- *
- * @returns emit function
- *
- * @example
- * ```tsx
- * function MyComponent() {
- *   const emit = useWindowEmit();
- *
- *   const handleClick = async () => {
- *     await emit("my-event", { data: "hello" });
- *   };
- * }
- * ```
- */
-export function useWindowEmit() {
-  const emit = useCallback(
-    async <T = unknown>(eventName: string, payload?: T) => {
-      // Dynamic import to avoid issues in non-Tauri environments
-      const { emit: tauriEmit } = await import("@tauri-apps/api/event");
-      await tauriEmit(eventName, payload);
-    },
-    []
-  );
-
-  return emit;
-}
-
-/**
- * Hook to emit events to a specific window
- *
- * @returns emitTo function
- *
- * @example
- * ```tsx
- * function MyComponent() {
- *   const emitTo = useWindowEmitTo();
- *
- *   const notifyMixer = async () => {
- *     await emitTo("mixer", "volume-update", { channel: 0, volume: 80 });
- *   };
- * }
- * ```
- */
-export function useWindowEmitTo() {
-  const emitTo = useCallback(
-    async <T = unknown>(target: string, eventName: string, payload?: T) => {
-      const { emitTo: tauriEmitTo } = await import("@tauri-apps/api/event");
-      await tauriEmitTo(target, eventName, payload);
-    },
-    []
-  );
-
-  return emitTo;
+  }, [eventName]);
 }

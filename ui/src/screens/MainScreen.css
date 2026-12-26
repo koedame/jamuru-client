@@ -438,19 +438,6 @@ button.participant__summary:focus-visible {
   gap: var(--space-sm);
 }
 
-.main-footer__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-success);
-}
-
-.main-footer__status-text {
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-caption);
-  color: var(--color-text-primary);
-}
-
 /* Leave-confirm dialog: extracted to components/LeaveDialog (own CSS). */
 
 /* Retry button beside a reconnect notice in the toast stack */

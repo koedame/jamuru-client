@@ -5,8 +5,6 @@
 //! through [`dispatch`], which asks the one table in [`spec`] whether that
 //! portal may call that method. The judgment is made here, by the app being
 //! operated, never by the party operating it.
-//!
-#![allow(dead_code)]
 
 pub mod events;
 pub mod help;

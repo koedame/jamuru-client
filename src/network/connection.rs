@@ -1036,14 +1036,6 @@ impl ConnectionState {
         matches!(self, Self::Connected)
     }
 
-    /// Check if the connection is in progress
-    pub fn is_connecting(&self) -> bool {
-        matches!(
-            self,
-            Self::Connecting | Self::GatheringCandidates | Self::CheckingConnectivity
-        )
-    }
-
     /// Check if the connection can send/receive data
     pub fn can_transmit(&self) -> bool {
         matches!(self, Self::Connected | Self::Reconnecting)
@@ -1192,15 +1184,63 @@ pub type AudioCallback = Box<dyn Fn(u32, Vec<u8>, u32) + Send + Sync + 'static>;
 /// Callback for received peer latency info
 pub type LatencyInfoCallback = Box<dyn Fn(PeerLatencyInfo) + Send + Sync + 'static>;
 
+#[derive(Clone)]
+struct StateCell {
+    state: Arc<AtomicU8>,
+    last_error: Arc<std::sync::Mutex<Option<String>>>,
+    on_change: Option<Arc<StateChangeCallback>>,
+}
+
+impl StateCell {
+    fn new() -> Self {
+        Self {
+            state: Arc::new(AtomicU8::new(ConnectionState::Disconnected as u8)),
+            last_error: Arc::new(std::sync::Mutex::new(None)),
+            on_change: None,
+        }
+    }
+
+    fn get(&self) -> ConnectionState {
+        ConnectionState::from_u8(self.state.load(Ordering::SeqCst))
+    }
+
+    fn set(&self, state: ConnectionState) {
+        // Clear last_error when transitioning to a non-failed state
+        if state != ConnectionState::Failed {
+            if let Ok(mut err) = self.last_error.lock() {
+                *err = None;
+            }
+        }
+        let previous = self.state.swap(state as u8, Ordering::SeqCst);
+
+        // Only an actual transition is worth reporting, so a caller can act on
+        // the edge rather than filtering repeats itself.
+        if previous != state as u8 {
+            if let Some(ref callback) = self.on_change {
+                callback(state);
+            }
+        }
+    }
+
+    fn fail_because(&self, error: String) {
+        if let Ok(mut err) = self.last_error.lock() {
+            *err = Some(error);
+        }
+        self.set(ConnectionState::Failed);
+    }
+
+    fn last_error(&self) -> Option<String> {
+        self.last_error.lock().ok().and_then(|e| e.clone())
+    }
+}
+
 /// A P2P connection to a remote peer
 pub struct Connection {
     transport: Arc<UdpTransport>,
     /// [`OPENING_LEAD`], or [`OPENING_LEAD_AFTER_ADVERTISING`] once [`Connection::advertised_just_now`]
     opening_lead: Duration,
     route: Arc<Mutex<PeerRoute>>,
-    state: Arc<AtomicU8>,
-    /// Last error message that caused connection failure (if any)
-    last_error: Arc<std::sync::Mutex<Option<String>>>,
+    state: StateCell,
     /// Sequence for control packets (keep-alive, latency info).
     sequence: AtomicU32,
     /// Sequence for audio packets, kept apart from `sequence` so audio is
@@ -1235,8 +1275,6 @@ pub struct Connection {
     reconnect_config: ReconnectConfig,
     /// Whether 127/8 counts as a public address for guessing a peer's port (tests only)
     predict_on_loopback: bool,
-    /// Notified when the connection state changes
-    state_change_callback: Option<Arc<StateChangeCallback>>,
     /// Liveness monitor task
     liveness_handle: Option<tokio::task::JoinHandle<()>>,
     /// Tracks received audio sequence numbers so loss can be reported
@@ -1331,8 +1369,7 @@ impl Connection {
                 "0.0.0.0:0".parse().unwrap(),
                 Vec::new(),
             ))),
-            state: Arc::new(AtomicU8::new(ConnectionState::Disconnected as u8)),
-            last_error: Arc::new(std::sync::Mutex::new(None)),
+            state: StateCell::new(),
             sequence: AtomicU32::new(0),
             audio_sequence: AtomicU32::new(0),
             packets_sent: Arc::new(AtomicU64::new(0)),
@@ -1353,7 +1390,6 @@ impl Connection {
             audio_channels: 1,
             reconnect_config: ReconnectConfig::default().validated(),
             predict_on_loopback: false,
-            state_change_callback: None,
             liveness_handle: None,
             sequence_tracker: Arc::new(std::sync::Mutex::new(SequenceTracker::new())),
             receive_handle: None,
@@ -1507,19 +1543,13 @@ impl Connection {
         send_sealed(&self.transport, &self.secure_link, packet, remote_addr).await?;
         self.link_facts.sent_first();
 
-        // Record connection start time
-        if let Ok(mut start) = self.connection_start.lock() {
-            *start = Some(Instant::now());
-        }
-        self.start_silence_count();
-
-        self.link_facts.link_up(remote_addr, false, started);
-        self.link_facts.chosen_because(RouteReason::OnlyCandidate);
-        self.set_state(ConnectionState::Connected);
-        self.start_receive_loop();
-        self.start_keepalive_loop();
-        self.start_liveness_monitor();
-        self.start_secure_link_task();
+        self.establish_link(
+            remote_addr,
+            false,
+            RouteReason::OnlyCandidate,
+            started,
+            false,
+        );
 
         info!("Connected to {}", remote_addr);
         Ok(())
@@ -1701,20 +1731,7 @@ impl Connection {
                 }
                 *self.route.lock() = route;
 
-                // Record connection start time
-                if let Ok(mut start) = self.connection_start.lock() {
-                    *start = Some(Instant::now());
-                }
-                self.start_silence_count();
-
-                self.link_facts.link_up(selected_addr, true, started);
-                self.link_facts.chosen_because(RouteReason::Answered);
-                self.set_state(ConnectionState::Connected);
-                self.discard_audio_queued_while_probing();
-                self.start_receive_loop();
-                self.start_keepalive_loop();
-                self.start_liveness_monitor();
-                self.start_secure_link_task();
+                self.establish_link(selected_addr, true, RouteReason::Answered, started, true);
 
                 Ok(())
             }
@@ -1736,25 +1753,12 @@ impl Connection {
                 route.predicted.clone_from(&prediction);
                 *self.route.lock() = route;
 
-                // Record connection start time
-                if let Ok(mut start) = self.connection_start.lock() {
-                    *start = Some(Instant::now());
-                }
-                self.start_silence_count();
-
-                self.link_facts.link_up(fallback, false, started);
-                self.link_facts
-                    .chosen_because(if LinkRoute::of(fallback) == LinkRoute::Public {
-                        RouteReason::NoAnswerPublic
-                    } else {
-                        RouteReason::NoAnswerFirst
-                    });
-                self.set_state(ConnectionState::Connected);
-                self.discard_audio_queued_while_probing();
-                self.start_receive_loop();
-                self.start_keepalive_loop();
-                self.start_liveness_monitor();
-                self.start_secure_link_task();
+                let reason = if LinkRoute::of(fallback) == LinkRoute::Public {
+                    RouteReason::NoAnswerPublic
+                } else {
+                    RouteReason::NoAnswerFirst
+                };
+                self.establish_link(fallback, false, reason, started, true);
                 if let Some(prediction) = prediction {
                     info!(
                         "No candidate answered and the peer's router changes its port per destination: guessing {} ports",
@@ -1767,6 +1771,32 @@ impl Connection {
                 Ok(())
             }
         }
+    }
+
+    fn establish_link(
+        &mut self,
+        peer: SocketAddr,
+        answered: bool,
+        reason: RouteReason,
+        started: Instant,
+        after_probing: bool,
+    ) {
+        // Record connection start time
+        if let Ok(mut start) = self.connection_start.lock() {
+            *start = Some(Instant::now());
+        }
+        self.start_silence_count();
+
+        self.link_facts.link_up(peer, answered, started);
+        self.link_facts.chosen_because(reason);
+        self.set_state(ConnectionState::Connected);
+        if after_probing {
+            self.discard_audio_queued_while_probing();
+        }
+        self.start_receive_loop();
+        self.start_keepalive_loop();
+        self.start_liveness_monitor();
+        self.start_secure_link_task();
     }
 
     /// Disconnect from the remote peer
@@ -1803,43 +1833,19 @@ impl Connection {
 
     /// Get current connection state
     pub fn state(&self) -> ConnectionState {
-        ConnectionState::from_u8(self.state.load(Ordering::SeqCst))
+        self.state.get()
     }
 
     /// Set connection state
     fn set_state(&self, state: ConnectionState) {
-        // Clear last_error when transitioning to a non-failed state
-        if state != ConnectionState::Failed {
-            if let Ok(mut err) = self.last_error.lock() {
-                *err = None;
-            }
-        }
-        let previous = self.state.swap(state as u8, Ordering::SeqCst);
-
-        // Only an actual transition is worth reporting, so a caller can act on
-        // the edge rather than filtering repeats itself.
-        if previous != state as u8 {
-            if let Some(ref callback) = self.state_change_callback {
-                callback(state);
-            }
-        }
-    }
-
-    /// Set connection to failed state with error information
-    #[allow(dead_code)]
-    fn set_failed(&self, error: &NetworkError) {
-        if let Ok(mut err) = self.last_error.lock() {
-            *err = Some(error.to_string());
-        }
-        self.state
-            .store(ConnectionState::Failed as u8, Ordering::SeqCst);
+        self.state.set(state);
     }
 
     /// Get the last error message that caused connection failure
     ///
     /// Returns `None` if the connection has not failed or if no error was recorded.
     pub fn last_error(&self) -> Option<String> {
-        self.last_error.lock().ok().and_then(|e| e.clone())
+        self.state.last_error()
     }
 
     /// Configure how outgoing audio is encoded, and whether FEC is sent
@@ -1896,14 +1902,6 @@ impl Connection {
         self.audio_callback = Some(Arc::new(Box::new(callback)));
     }
 
-    /// Set callback for received peer latency info
-    pub fn set_latency_info_callback<F>(&mut self, callback: F)
-    where
-        F: Fn(PeerLatencyInfo) + Send + Sync + 'static,
-    {
-        self.latency_info_callback = Some(Arc::new(Box::new(callback)));
-    }
-
     /// Set the reconnection thresholds
     ///
     /// Must be called before [`Self::connect`]; the monitor captures them when it
@@ -1927,7 +1925,7 @@ impl Connection {
     where
         F: Fn(ConnectionState) + Send + Sync + 'static,
     {
-        self.state_change_callback = Some(Arc::new(Box::new(callback)));
+        self.state.on_change = Some(Arc::new(Box::new(callback)));
     }
 
     /// Start a full attempt again after automatic recovery gave up
@@ -2031,11 +2029,6 @@ impl Connection {
     /// first sample arrives
     pub fn rtt_ms(&self) -> Option<f32> {
         self.rtt_measurement.read().rtt_ms
-    }
-
-    /// Get the current jitter estimate in milliseconds
-    pub fn jitter_ms(&self) -> f32 {
-        self.rtt_measurement.read().jitter_ms
     }
 
     /// Get the peer's latency information (if received)
@@ -2332,9 +2325,7 @@ impl Connection {
 
             while let Some((packet, addr)) = rx.recv().await {
                 // Packets heard after the link gave up are what bring it back
-                if ConnectionState::from_u8(state.load(Ordering::SeqCst))
-                    == ConnectionState::Disconnected
-                {
+                if state.get() == ConnectionState::Disconnected {
                     break;
                 }
 
@@ -2607,8 +2598,6 @@ impl Connection {
         let config = self.reconnect_config;
         let fec_decoder = self.fec_decoder.clone();
         let sequence_tracker_for_monitor = self.sequence_tracker.clone();
-        let state_change_callback = self.state_change_callback.clone();
-        let last_error = self.last_error.clone();
         let route = self.route.clone();
 
         let handle = tokio::spawn(async move {
@@ -2617,7 +2606,7 @@ impl Connection {
             loop {
                 ticker.tick().await;
 
-                let current = ConnectionState::from_u8(state.load(Ordering::SeqCst));
+                let current = state.get();
                 if current == ConnectionState::Disconnected {
                     break;
                 }
@@ -2632,18 +2621,7 @@ impl Connection {
                     // Automatic recovery has had long enough. Ask the user;
                     // the keep-alives go on, so the link is
                     // taken up again if the peer is heard.
-                    if current == ConnectionState::Failed {
-                        None
-                    } else {
-                        if let Ok(mut err) = last_error.lock() {
-                            *err = Some(format!(
-                                "No packets from {} for {:.0}s",
-                                remote_addr,
-                                silence.as_secs_f32()
-                            ));
-                        }
-                        Some(ConnectionState::Failed)
-                    }
+                    (current != ConnectionState::Failed).then_some(ConnectionState::Failed)
                 } else if silence >= config.detect_after {
                     (current == ConnectionState::Connected).then_some(ConnectionState::Reconnecting)
                 } else {
@@ -2669,9 +2647,6 @@ impl Connection {
                     if let Ok(mut tracker) = sequence_tracker_for_monitor.lock() {
                         tracker.reset();
                     }
-                    if let Ok(mut err) = last_error.lock() {
-                        *err = None;
-                    }
                     info!("Reconnected to {}", remote_addr);
                 } else if next == ConnectionState::Reconnecting {
                     warn!(
@@ -2687,12 +2662,14 @@ impl Connection {
                     );
                 }
 
-                // Mirrors `set_state`, which the monitor cannot reach from here.
-                let previous = state.swap(next as u8, Ordering::SeqCst);
-                if previous != next as u8 {
-                    if let Some(ref callback) = state_change_callback {
-                        callback(next);
-                    }
+                if next == ConnectionState::Failed {
+                    state.fail_because(format!(
+                        "No packets from {} for {:.0}s",
+                        remote_addr,
+                        silence.as_secs_f32()
+                    ));
+                } else {
+                    state.set(next);
                 }
             }
         });
@@ -2720,7 +2697,7 @@ impl Connection {
                 interval.tick().await;
 
                 // Keeps probing after the link gave up, so the peer hears us as soon as it is back
-                let current_state = ConnectionState::from_u8(state.load(Ordering::SeqCst));
+                let current_state = state.get();
                 if current_state == ConnectionState::Disconnected {
                     break;
                 }
@@ -2822,8 +2799,7 @@ impl Connection {
                     let until = Instant::now() + time;
                     while Instant::now() < until {
                         if heard_any.load(Ordering::Relaxed) > heard_before
-                            || ConnectionState::from_u8(state.load(Ordering::SeqCst))
-                                == ConnectionState::Disconnected
+                            || state.get() == ConnectionState::Disconnected
                         {
                             return false;
                         }
@@ -2915,10 +2891,7 @@ impl Connection {
 
         let handle = tokio::spawn(async move {
             let sequence = AtomicU32::new(3_000_000);
-            let disconnected = || {
-                ConnectionState::from_u8(state.load(Ordering::SeqCst))
-                    == ConnectionState::Disconnected
-            };
+            let disconnected = || state.get() == ConnectionState::Disconnected;
             let silent = || {
                 last_received
                     .lock()
@@ -3027,7 +3000,7 @@ impl Connection {
             loop {
                 ticker.tick().await;
 
-                let current_state = ConnectionState::from_u8(state.load(Ordering::SeqCst));
+                let current_state = state.get();
                 if current_state == ConnectionState::Disconnected {
                     break;
                 }
@@ -4935,6 +4908,106 @@ mod tests {
         .await
         .expect("the reply to the peer's probe should come");
         assert_eq!(replies, vec![10]);
+    }
+
+    const QUICK: ReconnectConfig = ReconnectConfig {
+        keep_alive_interval: Duration::from_millis(50),
+        detect_after: Duration::from_millis(200),
+        give_up_after: Duration::from_millis(500),
+        check_interval: Duration::from_millis(20),
+    };
+
+    async fn watched_conn() -> (Connection, Arc<std::sync::Mutex<Vec<ConnectionState>>>) {
+        let mut conn = conn().await;
+        conn.set_reconnect_config(QUICK);
+        let states = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = states.clone();
+        conn.set_state_change_callback(move |state| seen.lock().unwrap().push(state));
+        (conn, states)
+    }
+
+    async fn wait_to_hear(conn: &Connection) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while conn.stats().packets_received == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the receive loop should be running");
+    }
+
+    #[tokio::test]
+    async fn when_a_link_goes_up_by_any_route_the_caller_is_told_once_and_the_peer_is_heard() {
+        use ConnectionState::{CheckingConnectivity, Connected, Connecting};
+
+        let (mut direct, states) = watched_conn().await;
+        let mut peer = conn().await;
+        peer.set_reconnect_config(QUICK);
+        trust_each_other(&mut direct, &mut peer);
+        direct.connect(peer.local_addr()).await.unwrap();
+        peer.connect(direct.local_addr()).await.unwrap();
+        wait_to_hear(&direct).await;
+        assert_eq!(*states.lock().unwrap(), [Connecting, Connected]);
+
+        let (mut checked, states) = watched_conn().await;
+        let mut peer = conn().await;
+        peer.set_reconnect_config(QUICK);
+        trust_each_other(&mut checked, &mut peer);
+        peer.connect(checked.local_addr()).await.unwrap();
+        let (_silent, nowhere) = silent();
+        checked
+            .connect_with_candidates(&[nowhere, peer.local_addr()])
+            .await
+            .unwrap();
+        wait_to_hear(&checked).await;
+        assert_eq!(*states.lock().unwrap(), [CheckingConnectivity, Connected]);
+
+        let (mut unanswered, states) = watched_conn().await;
+        let mut peer = conn().await;
+        peer.set_reconnect_config(QUICK);
+        trust_each_other(&mut unanswered, &mut peer);
+        let (_silent, nowhere) = silent();
+        unanswered
+            .connect_with_candidates(&[nowhere, peer.local_addr()])
+            .await
+            .unwrap();
+        assert_eq!(
+            *states.lock().unwrap(),
+            [CheckingConnectivity, Connecting, Connected]
+        );
+        peer.connect(unanswered.local_addr()).await.unwrap();
+        wait_to_hear(&unanswered).await;
+    }
+
+    #[tokio::test]
+    async fn when_a_link_stays_silent_and_is_then_closed_the_caller_is_told_of_each_step_once() {
+        use ConnectionState::{Connected, Connecting, Disconnected, Failed, Reconnecting};
+
+        let (mut conn, states) = watched_conn().await;
+        let (_silent, nowhere) = silent();
+        conn.connect(nowhere).await.unwrap();
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while conn.state() != Failed {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a silent link is given up on");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            *states.lock().unwrap(),
+            [Connecting, Connected, Reconnecting, Failed]
+        );
+        assert!(conn.last_error().is_some());
+
+        conn.disconnect();
+        conn.disconnect();
+        assert_eq!(
+            *states.lock().unwrap(),
+            [Connecting, Connected, Reconnecting, Failed, Disconnected]
+        );
+        assert_eq!(conn.last_error(), None);
     }
 
     /// The silence is counted from the moment the link is up, not from the moment the

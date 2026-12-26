@@ -60,6 +60,11 @@ pub const JUMP_ABOVE_MS: f64 = 100.0;
 /// Allocates when made; [`AlignDelay::process`] allocates nothing and never waits, so it can run
 /// on the output callback.
 pub struct AlignDelay {
+    sample_rate: u32,
+    /// The figure of the [`DelaySlot`] it was last set to, in microseconds
+    followed_us: Option<u32>,
+    /// Whether it has been fed without a rest
+    fed: bool,
     /// Interleaved stereo frames, as a ring
     store: Vec<f32>,
     frames: usize,
@@ -91,6 +96,9 @@ impl AlignDelay {
         // Two spare frames: one for the frame that is being written and one for reading between
         let frames = longest as usize + 3;
         Self {
+            sample_rate: sample_rate.max(1),
+            followed_us: None,
+            fed: false,
             store: vec![0.0; frames * WIRE_CHANNELS],
             frames,
             write: 0,
@@ -122,8 +130,8 @@ impl AlignDelay {
     }
 
     /// The most the delay may be, in milliseconds
-    pub fn longest_ms(&self, sample_rate: u32) -> f64 {
-        self.longest * 1000.0 / sample_rate.max(1) as f64
+    pub fn longest_ms(&self) -> f64 {
+        self.longest * 1000.0 / self.sample_rate as f64
     }
 
     /// Takes over what `old`, a shorter line, holds, so that the sound goes on from where it was:
@@ -144,6 +152,7 @@ impl AlignDelay {
         self.target = old.target;
         self.set = old.set;
         self.filled = held;
+        self.fed = old.fed;
     }
 
     /// Where the delay is to be, in milliseconds.
@@ -151,8 +160,8 @@ impl AlignDelay {
     /// The first figure is taken at once. A later one is followed only if it is [`IGNORE_BELOW_MS`]
     /// or more from the figure before, and then by [`SLEW_MS_PER_SECOND`], or at once when it is
     /// [`JUMP_ABOVE_MS`] or more away.
-    pub fn set_target_ms(&mut self, sample_rate: u32, ms: f64) {
-        self.set_target_frames(ms.max(0.0) * sample_rate as f64 / 1000.0);
+    pub fn set_target_ms(&mut self, ms: f64) {
+        self.set_target_frames(ms.max(0.0) * self.sample_rate as f64 / 1000.0);
     }
 
     /// Like [`AlignDelay::set_target_ms`], in frames
@@ -176,14 +185,35 @@ impl AlignDelay {
 
     /// Forgets what is held and the figure the delay stood at, for a line that was not being fed
     /// and is to be again: the first figure is taken at once and nothing old is played.
-    pub fn restart(&mut self) {
+    fn restart(&mut self) {
+        self.followed_us = None;
         self.set = false;
         self.filled = 0;
     }
 
+    pub fn rest(&mut self) {
+        self.fed = false;
+    }
+
+    pub fn follow(&mut self, slot: &DelaySlot) {
+        if !self.fed {
+            self.restart();
+            self.fed = true;
+        }
+        slot.take_longer(self);
+        let wanted_us = slot.wanted_us();
+        let wanted_ms = wanted_us as f64 / 1000.0;
+        // A figure the line is too short for waits for the longer one, which is on its
+        // way (`DelaySlot::set_ms` made it)
+        if self.followed_us != Some(wanted_us) && wanted_ms <= self.longest_ms() {
+            self.set_target_ms(wanted_ms);
+            self.followed_us = Some(wanted_us);
+        }
+    }
+
     /// The delay in force, in milliseconds.
-    pub fn delay_ms(&self, sample_rate: u32) -> f64 {
-        self.delay * 1000.0 / sample_rate.max(1) as f64
+    pub fn delay_ms(&self) -> f64 {
+        self.delay * 1000.0 / self.sample_rate as f64
     }
 
     /// Passes a run of interleaved stereo frames through: `out` gets what was `delay` ago.
@@ -270,7 +300,7 @@ impl DelaySlot {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let line = AlignDelay::for_delay(sample_rate, self.wanted_ms());
         state.sample_rate = sample_rate;
-        state.made_ms = line.longest_ms(sample_rate);
+        state.made_ms = line.longest_ms();
         state.longer = None;
         state.left = None;
         self.has_longer.store(false, Ordering::Release);
@@ -573,7 +603,7 @@ mod tests {
     #[test]
     fn when_the_delay_is_nothing_the_sound_comes_out_as_it_went_in() {
         let mut line = AlignDelay::new(RATE, 100.0);
-        line.set_target_ms(RATE, 0.0);
+        line.set_target_ms(0.0);
         let input = ramp(32, 5);
         let mut out = vec![0.0; input.len()];
 
@@ -586,8 +616,8 @@ mod tests {
     fn when_a_run_is_cut_into_pieces_the_sound_is_the_same_as_when_it_is_not() {
         let mut whole = AlignDelay::new(RATE, 100.0);
         let mut pieces = AlignDelay::new(RATE, 100.0);
-        whole.set_target_ms(RATE, 3.0);
-        pieces.set_target_ms(RATE, 3.0);
+        whole.set_target_ms(3.0);
+        pieces.set_target_ms(3.0);
         let input = ramp(480, 0);
         let mut out_whole = vec![0.0; input.len()];
         let mut out_pieces = vec![0.0; input.len()];
@@ -603,49 +633,49 @@ mod tests {
     #[test]
     fn when_the_target_moves_a_little_the_delay_stays_where_it_is() {
         let mut line = AlignDelay::new(RATE, 500.0);
-        line.set_target_ms(RATE, 40.0);
+        line.set_target_ms(40.0);
 
-        line.set_target_ms(RATE, 40.0 + IGNORE_BELOW_MS * 0.9);
+        line.set_target_ms(40.0 + IGNORE_BELOW_MS * 0.9);
 
         let mut out = vec![0.0; 2 * 4800];
         line.process(&vec![0.0; 2 * 4800], &mut out);
-        assert!((line.delay_ms(RATE) - 40.0).abs() < 1e-9);
+        assert!((line.delay_ms() - 40.0).abs() < 1e-9);
     }
 
     #[test]
     fn when_the_target_moves_by_ten_milliseconds_the_delay_creeps_there_one_millisecond_a_second() {
         let mut line = AlignDelay::new(RATE, 500.0);
-        line.set_target_ms(RATE, 40.0);
-        line.set_target_ms(RATE, 50.0);
+        line.set_target_ms(40.0);
+        line.set_target_ms(50.0);
         let second = vec![0.0; 2 * RATE as usize];
         let mut out = vec![0.0; second.len()];
 
         line.process(&second, &mut out);
         assert!(
-            (line.delay_ms(RATE) - 41.0).abs() < 0.01,
+            (line.delay_ms() - 41.0).abs() < 0.01,
             "after 1 s: {}",
-            line.delay_ms(RATE)
+            line.delay_ms()
         );
         for _ in 0..9 {
             line.process(&second, &mut out);
         }
         assert!(
-            (line.delay_ms(RATE) - 50.0).abs() < 0.01,
+            (line.delay_ms() - 50.0).abs() < 0.01,
             "after 10 s: {}",
-            line.delay_ms(RATE)
+            line.delay_ms()
         );
         line.process(&second, &mut out);
-        assert!((line.delay_ms(RATE) - 50.0).abs() < 0.01, "and stays");
+        assert!((line.delay_ms() - 50.0).abs() < 0.01, "and stays");
     }
 
     #[test]
     fn when_the_target_is_far_from_the_delay_it_is_taken_at_once() {
         let mut line = AlignDelay::new(RATE, 500.0);
-        line.set_target_ms(RATE, 40.0);
+        line.set_target_ms(40.0);
 
-        line.set_target_ms(RATE, 40.0 + JUMP_ABOVE_MS);
+        line.set_target_ms(40.0 + JUMP_ABOVE_MS);
 
-        assert!((line.delay_ms(RATE) - (40.0 + JUMP_ABOVE_MS)).abs() < 1e-9);
+        assert!((line.delay_ms() - (40.0 + JUMP_ABOVE_MS)).abs() < 1e-9);
     }
 
     #[test]
@@ -653,8 +683,8 @@ mod tests {
         // A tone with a delay that is moving must not jump from one sample to the next by more
         // than the tone itself does
         let mut line = AlignDelay::new(RATE, 500.0);
-        line.set_target_ms(RATE, 20.0);
-        line.set_target_ms(RATE, 60.0);
+        line.set_target_ms(20.0);
+        line.set_target_ms(60.0);
         let tone: Vec<f32> = (0..RATE as usize)
             .flat_map(|i| {
                 let s = (i as f32 * 2.0 * std::f32::consts::PI * 440.0 / RATE as f32).sin();
@@ -680,7 +710,7 @@ mod tests {
         let slot = DelaySlot::default();
         slot.set_ms(start_ms);
         let mut line = slot.attach(RATE);
-        line.set_target_ms(RATE, start_ms);
+        line.set_target_ms(start_ms);
         let input = ramp(frames, 1);
         let mut out = vec![0.0; input.len()];
         let split = grow_after.unwrap_or(frames) * 2;
@@ -688,7 +718,7 @@ mod tests {
         if grow_after.is_some() {
             slot.set_ms(1500.0);
             assert!(slot.take_longer(&mut line), "a longer line was taken");
-            line.set_target_ms(RATE, start_ms);
+            line.set_target_ms(start_ms);
         }
         line.process(&input[split..], &mut out[split..]);
         out
@@ -723,7 +753,7 @@ mod tests {
         slot.set_ms(FIRST_CAPACITY_MS);
 
         assert!(!slot.take_longer(&mut line));
-        assert_eq!(line.longest_ms(RATE), FIRST_CAPACITY_MS);
+        assert_eq!(line.longest_ms(), FIRST_CAPACITY_MS);
     }
 
     #[test]
@@ -733,11 +763,11 @@ mod tests {
 
         slot.set_ms(FIRST_CAPACITY_MS + 1.0);
         assert!(slot.take_longer(&mut line));
-        assert_eq!(line.longest_ms(RATE), FIRST_CAPACITY_MS * 2.0);
+        assert_eq!(line.longest_ms(), FIRST_CAPACITY_MS * 2.0);
 
         slot.set_ms(10_000.0);
         assert!(slot.take_longer(&mut line));
-        assert_eq!(line.longest_ms(RATE), LONGEST_DELAY_MS);
+        assert_eq!(line.longest_ms(), LONGEST_DELAY_MS);
         assert!(!slot.take_longer(&mut line), "nothing is left to take");
     }
 
@@ -749,7 +779,7 @@ mod tests {
 
         let mut line = slot.attach(RATE);
 
-        assert!(line.longest_ms(RATE) >= 700.0);
+        assert!(line.longest_ms() >= 700.0);
         assert!(!slot.take_longer(&mut line));
     }
 
