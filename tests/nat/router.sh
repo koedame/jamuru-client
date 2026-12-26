@@ -15,6 +15,10 @@
 # port from then on, and forget the ports it had given (a router that renumbers: it was
 # restarted, or took the flow out of its table, or moved the app to another of its addresses
 # after the app had been told its port).
+# TCP_IDLE (seconds, given to the container as the kernel's TCP flow timeout too) makes the router
+# forget a TCP connection that carried nothing for that long and drop whatever comes for it after,
+# from either end, without a word to anyone: what a carrier's or a cloud's NAT does to an idle
+# connection.
 # What comes in from the wan is let through only for a flow that went out first (the kernel's
 # connection tracking: the packet has to come from the address and port the app sent to).
 set -eu
@@ -47,6 +51,11 @@ if [ "${RECORD_UNSOLICITED:-0}" != 1 ]; then
 fi
 # Counts what the app sends out, for the send rate
 iptables-legacy -t mangle -A POSTROUTING -o "$WAN_IF" -p udp -j RETURN
+
+if [ -n "${TCP_IDLE:-}" ]; then
+  iptables-legacy -t filter -I FORWARD -m state --state INVALID -j DROP
+  iptables-legacy -t filter -A INPUT -i "$WAN_IF" -p tcp -j DROP
+fi
 
 case "$MODE" in
   cone)

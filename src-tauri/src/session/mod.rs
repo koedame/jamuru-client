@@ -15,6 +15,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use jamjam::network::dropout::SERVER_PING_EVERY;
 use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::room_session::Snapshot;
 use jamjam::network::roster::LinkHealth;
@@ -49,6 +50,7 @@ const CLOCK_RECHECK_INTERVAL: Duration = Duration::from_secs(10);
 const CLOCK_RECHECK_INTERVAL: Duration = Duration::from_millis(100);
 /// How often the room's events are read.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
+const PING_INTERVAL: Duration = SERVER_PING_EVERY;
 /// What a room this app creates is called.
 const ROOM_NAME: &str = "My Room";
 
@@ -61,6 +63,7 @@ impl SessionState {
             reconnect_base_delay: RECONNECT_BASE_DELAY,
             clock_recheck_interval: CLOCK_RECHECK_INTERVAL,
             poll_interval: POLL_INTERVAL,
+            ping_interval: PING_INTERVAL,
         })))
     }
 
@@ -199,14 +202,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
 
     async fn connect(&self) -> Result<u32, NetworkError> {
         let app = &self.app;
-        signaling::signaling_connect(
-            app.clone(),
-            app.state(),
-            app.state(),
-            app.state(),
-            app.state(),
-        )
-        .await
+        signaling::signaling_connect(app.state(), app.state(), app.state(), app.state()).await
     }
 
     async fn disconnect(&self, conn: u32) -> Result<(), String> {
@@ -247,6 +243,10 @@ impl<R: Runtime> Backend for AppBackend<R> {
     async fn leave_room(&self, conn: u32) -> Result<(), String> {
         let app = &self.app;
         signaling::signaling_leave_room(conn, app.state(), app.state(), app.state()).await
+    }
+
+    async fn keep_alive(&self, conn: u32, in_room: bool) -> Result<(), String> {
+        signaling::signaling_keep_alive(conn, in_room, self.app.state()).await
     }
 
     async fn poll_events(&self, conn: u32) -> Result<Vec<Polled<SignalingEvent>>, String> {
