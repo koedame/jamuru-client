@@ -1,3 +1,8 @@
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+const REVIEWED_TREE: &str = "ba0f4152843e38de5ffb574d0b6e66af495866db4eb545e16b16fb8c66960fc5";
+
 fn cpal_entries(lockfile: &str) -> Vec<String> {
     let path = format!("{}/{lockfile}", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
@@ -19,4 +24,44 @@ fn every_lockfile_builds_cpal_from_the_vendored_copy() {
              See vendor/README.md."
         );
     }
+}
+
+#[test]
+fn the_vendored_cpal_is_the_copy_that_was_reviewed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/cpal");
+    let mut files = Vec::new();
+    collect_files(&root, "", &mut files);
+    files.retain(|(name, _)| name != "Cargo.lock");
+    files.sort();
+
+    let mut manifest = String::new();
+    for (name, path) in &files {
+        let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("{name}: {error}"));
+        manifest.push_str(&format!("{} {name}\n", sha256_hex(&bytes)));
+    }
+
+    assert_eq!(
+        sha256_hex(manifest.as_bytes()),
+        REVIEWED_TREE,
+        "vendor/cpal differs from the reviewed copy. See vendor/README.md."
+    );
+}
+
+fn collect_files(directory: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) {
+    for entry in std::fs::read_dir(directory).expect("vendor/cpal is readable") {
+        let entry = entry.expect("vendor/cpal is readable");
+        let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        if entry.path().is_dir() {
+            collect_files(&entry.path(), &format!("{name}/"), files);
+        } else {
+            files.push((name, entry.path()));
+        }
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }

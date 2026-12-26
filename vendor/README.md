@@ -20,6 +20,12 @@ a second of silence each time.
 - When the wait runs out on a running or prepared stream, the events are claimed as ready. That makes
   the plugin look again at what it has, and a period is processed only if one is really there.
 
+### Changing the copy
+
+`tests/vendored_cpal_test.rs` pins a hash of every file in `cpal/` except its `Cargo.lock`, which a
+path dependency does not use (`.gitattributes` keeps a checkout from rewriting their line endings). After an intended change, compare the difference against the published
+crate and put the new hash in the test (the failure message of the test shows it).
+
 ### When to remove it
 
 Remove `cpal/` and the two `[patch.crates-io]` entries when every distribution the app supports ships
