@@ -55,7 +55,8 @@ unsafe fn audio_devices() -> Result<Vec<AudioDeviceID>, Error> {
     );
     try_status_or_return!(status);
 
-    audio_devices.set_len(device_count as usize);
+    let written = data_size as usize / mem::size_of::<AudioDeviceID>();
+    audio_devices.set_len(written.min(device_count as usize));
 
     Ok(audio_devices)
 }
