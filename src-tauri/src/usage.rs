@@ -1096,6 +1096,7 @@ mod tests {
 
         usage.settings_saved(&AppConfig {
             buffer_size: 128,
+            usage_reporting: Some(false),
             ..AppConfig::default()
         });
         usage.devices_selected(Some("no-such-device".to_string()), None);
