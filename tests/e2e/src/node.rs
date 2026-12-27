@@ -39,28 +39,6 @@ impl Platform {
     }
 }
 
-/// Parses a platform name, as `FromStr` rather than an inherent method so
-/// `"macos".parse()` works and nothing shadows the standard trait.
-///
-/// An unrecognised name is an error, not Linux. Silently defaulting would run
-/// a suite against the wrong platform's audio stack and report the results as
-/// if they came from the requested one.
-impl std::str::FromStr for Platform {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "linux" => Ok(Platform::Linux),
-            "macos" | "darwin" => Ok(Platform::MacOS),
-            "windows" | "win" => Ok(Platform::Windows),
-            other => Err(format!(
-                "unknown platform {:?}; expected linux, macos/darwin or windows/win",
-                other
-            )),
-        }
-    }
-}
-
 /// A test node (local or remote machine)
 #[derive(Debug, Clone)]
 pub struct TestNode {
@@ -302,35 +280,6 @@ mod tests {
             platform,
             Platform::Linux | Platform::MacOS | Platform::Windows
         ));
-    }
-
-    /// Every accepted spelling maps to its platform, and an unknown one is
-    /// rejected rather than silently becoming Linux.
-    #[test]
-    fn test_platform_parsing() {
-        for (name, expected) in [
-            ("linux", Platform::Linux),
-            ("LINUX", Platform::Linux),
-            ("macos", Platform::MacOS),
-            ("darwin", Platform::MacOS),
-            ("windows", Platform::Windows),
-            ("win", Platform::Windows),
-        ] {
-            assert_eq!(
-                name.parse::<Platform>().unwrap(),
-                expected,
-                "{:?} should parse as {:?}",
-                name,
-                expected
-            );
-        }
-
-        let error = "windwos".parse::<Platform>().unwrap_err();
-        assert!(
-            error.contains("windwos") && error.contains("windows"),
-            "the error should name what was given and what is accepted, got {:?}",
-            error
-        );
     }
 
     #[test]

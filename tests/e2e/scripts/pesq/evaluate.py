@@ -215,12 +215,11 @@ def main():
         sys.exit(1)
 
     # Calculate PESQ
-    if PESQ_AVAILABLE and not fallback:
-        result = calculate_pesq(reference, degraded, mode)
-    else:
+    if fallback and not PESQ_AVAILABLE:
         result = calculate_correlation_mos(reference, degraded)
-        if not PESQ_AVAILABLE:
-            result['warning'] = 'PESQ not available, using correlation fallback'
+        result['warning'] = 'PESQ not available, using correlation fallback'
+    else:
+        result = calculate_pesq(reference, degraded, mode)
 
     # Output JSON result
     print(json.dumps(result))

@@ -156,20 +156,17 @@ impl Page {
 /// the app open another address.
 #[tauri::command]
 pub fn terms_open_page(page: Page) -> Result<(), String> {
-    open_with(crate::logging::desktop_opener(), page.url())
+    open_in_browser(page.url())
 }
 
 /// Opens one of the app's fixed pages in the browser. For the menu, which names
 /// its pages itself; the screen still goes through [`terms_open_page`].
 pub(crate) fn open_url(url: &str) -> Result<(), String> {
-    open_with(crate::logging::desktop_opener(), url)
+    open_in_browser(url)
 }
 
-fn open_with(opener: &str, url: &str) -> Result<(), String> {
-    std::process::Command::new(opener)
-        .arg(url)
-        .spawn()
-        .map(|_| ())
+fn open_in_browser(url: &str) -> Result<(), String> {
+    crate::desktop::open_with(crate::desktop::opener(), url)
         .map_err(|e| format!("Could not open {}: {}", url, e))
 }
 

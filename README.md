@@ -23,7 +23,7 @@ Open a room, send the 9-character invite code to your bandmates and play. Audio 
 - **Built around delay.** The design target is under 2 ms of delay added by the app itself, one way, so the delay is mostly your network (about 10-25 ms RTT on a domestic fibre line).
 - **Direct connections.** Audio flows peer to peer; no central server carries it.
 - **A mixer for the room.** Each participant gets a fader, pan and level meter, and you can record the room.
-- **Three desktop platforms.** macOS, Windows, and Linux including 64-bit ARM; the command-line tool also runs on 32-bit ARM Linux.
+- **Three desktop platforms.** macOS, Windows, and Linux including 64-bit and 32-bit ARM, with a command-line tool for Linux on ARM and 64-bit Windows.
 
 ## Install
 

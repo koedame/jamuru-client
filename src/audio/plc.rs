@@ -4,11 +4,6 @@
 //! lost packets in uncompressed PCM audio streams.
 
 /// PCM Packet Loss Concealment
-///
-/// Strategy:
-/// - 1st loss: Repeat the last good frame
-/// - 2nd+ loss: Apply exponential fadeout (0.9^n)
-/// - 5+ consecutive losses: Output silence
 pub struct PcmPlc {
     /// Last successfully received frame
     last_frame: Vec<f32>,
@@ -18,11 +13,10 @@ pub struct PcmPlc {
     frame_size: u32,
     /// Number of channels
     channels: u16,
-    /// Maximum consecutive losses before silence
-    max_losses_before_silence: u32,
-    /// Fadeout factor per consecutive loss
-    fadeout_factor: f32,
 }
+
+const MAX_LOSSES_BEFORE_SILENCE: u32 = 5;
+const FADEOUT_PER_LOSS: f32 = 0.85;
 
 impl PcmPlc {
     /// Create a new PCM PLC instance
@@ -37,32 +31,6 @@ impl PcmPlc {
             consecutive_losses: 0,
             frame_size,
             channels,
-            max_losses_before_silence: 5,
-            fadeout_factor: 0.85,
-        }
-    }
-
-    /// Create with custom fadeout parameters
-    ///
-    /// # Arguments
-    /// * `frame_size` - Number of samples per channel per frame
-    /// * `channels` - Number of audio channels
-    /// * `max_losses` - Maximum consecutive losses before outputting silence
-    /// * `fadeout_factor` - Multiplier applied per consecutive loss (0.0-1.0)
-    pub fn with_config(
-        frame_size: u32,
-        channels: u16,
-        max_losses: u32,
-        fadeout_factor: f32,
-    ) -> Self {
-        let total_samples = frame_size as usize * channels as usize;
-        Self {
-            last_frame: vec![0.0; total_samples],
-            consecutive_losses: 0,
-            frame_size,
-            channels,
-            max_losses_before_silence: max_losses,
-            fadeout_factor: fadeout_factor.clamp(0.0, 1.0),
         }
     }
 
@@ -77,19 +45,18 @@ impl PcmPlc {
 
     /// Write concealment audio for a lost frame into `out`.
     ///
-    /// The allocation-free form of [`Self::generate_concealment`], for callers
-    /// on the audio callback, where allocating is not allowed.
+    /// Allocates nothing, so it may run on the audio callback.
     /// `out` is filled to its own length, so a caller with a different frame
     /// size still gets a complete buffer.
     pub fn conceal_into(&mut self, out: &mut [f32]) {
         self.consecutive_losses += 1;
 
-        if self.consecutive_losses > self.max_losses_before_silence {
+        if self.consecutive_losses > MAX_LOSSES_BEFORE_SILENCE {
             out.fill(0.0);
             return;
         }
 
-        let gain = self.fadeout_factor.powi(self.consecutive_losses as i32);
+        let gain = FADEOUT_PER_LOSS.powi(self.consecutive_losses as i32);
         for (slot, &last) in out.iter_mut().zip(self.last_frame.iter()) {
             *slot = last * gain;
         }
@@ -98,26 +65,6 @@ impl PcmPlc {
         if out.len() > self.last_frame.len() {
             out[self.last_frame.len()..].fill(0.0);
         }
-    }
-
-    /// Generate concealment audio for a lost frame
-    ///
-    /// Returns interpolated audio based on the last good frame.
-    /// Applies fadeout for consecutive losses.
-    pub fn generate_concealment(&mut self) -> Vec<f32> {
-        self.consecutive_losses += 1;
-
-        // After too many consecutive losses, output silence
-        if self.consecutive_losses > self.max_losses_before_silence {
-            let total_samples = self.frame_size as usize * self.channels as usize;
-            return vec![0.0; total_samples];
-        }
-
-        // Calculate fadeout gain: factor^consecutive_losses
-        let gain = self.fadeout_factor.powi(self.consecutive_losses as i32);
-
-        // Apply fadeout to last frame
-        self.last_frame.iter().map(|&s| s * gain).collect()
     }
 
     /// Reset PLC state
@@ -133,16 +80,17 @@ impl PcmPlc {
     pub fn consecutive_losses(&self) -> u32 {
         self.consecutive_losses
     }
-
-    /// Check if currently in concealment mode
-    pub fn is_concealing(&self) -> bool {
-        self.consecutive_losses > 0
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn conceal(plc: &mut PcmPlc) -> Vec<f32> {
+        let mut out = vec![f32::NAN; plc.frame_size as usize * plc.channels as usize];
+        plc.conceal_into(&mut out);
+        out
+    }
 
     #[test]
     fn test_plc_first_loss() {
@@ -153,7 +101,7 @@ mod tests {
         plc.store_frame(&frame);
 
         // First loss - should repeat with fadeout
-        let concealed = plc.generate_concealment();
+        let concealed = conceal(&mut plc);
         assert_eq!(concealed.len(), 120);
 
         // Should be attenuated by fadeout_factor (0.85)
@@ -172,13 +120,13 @@ mod tests {
         plc.store_frame(&frame);
 
         // Multiple consecutive losses
-        let c1 = plc.generate_concealment();
+        let c1 = conceal(&mut plc);
         assert!((c1[0] - 0.85).abs() < 1e-6); // 0.85^1
 
-        let c2 = plc.generate_concealment();
+        let c2 = conceal(&mut plc);
         assert!((c2[0] - 0.7225).abs() < 1e-4); // 0.85^2
 
-        let c3 = plc.generate_concealment();
+        let c3 = conceal(&mut plc);
         assert!((c3[0] - 0.614125).abs() < 1e-4); // 0.85^3
     }
 
@@ -191,11 +139,11 @@ mod tests {
 
         // Generate 6 concealment frames (max is 5)
         for _ in 0..6 {
-            plc.generate_concealment();
+            conceal(&mut plc);
         }
 
         // 6th+ should be silence
-        let concealed = plc.generate_concealment();
+        let concealed = conceal(&mut plc);
         assert!(concealed.iter().all(|&s| s == 0.0));
     }
 
@@ -207,8 +155,8 @@ mod tests {
         plc.store_frame(&frame);
 
         // Some losses
-        plc.generate_concealment();
-        plc.generate_concealment();
+        conceal(&mut plc);
+        conceal(&mut plc);
         assert_eq!(plc.consecutive_losses(), 2);
 
         // Good frame resets counter
@@ -216,7 +164,7 @@ mod tests {
         assert_eq!(plc.consecutive_losses(), 0);
 
         // Next loss starts from 1 again
-        let c = plc.generate_concealment();
+        let c = conceal(&mut plc);
         assert!((c[0] - 0.85).abs() < 1e-6);
     }
 
@@ -228,7 +176,7 @@ mod tests {
         let frame: Vec<f32> = (0..240).map(|i| (i % 2) as f32).collect();
         plc.store_frame(&frame);
 
-        let concealed = plc.generate_concealment();
+        let concealed = conceal(&mut plc);
         assert_eq!(concealed.len(), 240);
     }
 
@@ -238,8 +186,8 @@ mod tests {
 
         let frame = vec![1.0; 120];
         plc.store_frame(&frame);
-        plc.generate_concealment();
-        plc.generate_concealment();
+        conceal(&mut plc);
+        conceal(&mut plc);
 
         plc.reset();
         assert_eq!(plc.consecutive_losses(), 0);

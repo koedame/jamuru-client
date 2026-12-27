@@ -435,6 +435,48 @@ fn a_cli_with_usage_reporting_on_tells_the_server_the_audio_device_it_uses() {
 /// play-out path the app uses (a buffered preset, so FEC and the play-out
 /// delay are both in play).
 ///
+fn cli_creating_a_room(server: &FakeSignaling, home: &Path) -> Running {
+    let creator = Running::start(
+        home,
+        &["create-room", "--server", server.url(), "--chat-only"],
+    );
+    creator
+        .wait_for("Invite code:")
+        .expect("the room should be created");
+    creator
+}
+
+#[test]
+fn a_cli_waiting_alone_in_a_room_pings_the_server() {
+    let server = FakeSignaling::start();
+    let home = tempfile::tempdir().expect("temp HOME");
+    let _creator = cli_creating_a_room(&server, home.path());
+
+    let deadline = Instant::now() + OUTPUT_TIMEOUT;
+    while server.pings_in_a_room() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    assert!(
+        server.pings_in_a_room() >= 2,
+        "the CLI should keep pinging while it waits, got {} ping(s)",
+        server.pings_in_a_room()
+    );
+}
+
+#[test]
+fn when_the_server_stops_answering_a_cli_in_a_room_it_connects_again_and_enters_the_room_again() {
+    let server = FakeSignaling::start();
+    let home = tempfile::tempdir().expect("temp HOME");
+    let creator = cli_creating_a_room(&server, home.path());
+
+    server.stop_answering_the_connections_made_so_far();
+
+    creator
+        .wait_for("Joined room:")
+        .expect("the CLI should notice the silence and enter the room again");
+}
+
 /// The sound card is replaced by `--input-tone` and `--output-file`, so this
 /// runs wherever `cargo test` runs.
 #[test]

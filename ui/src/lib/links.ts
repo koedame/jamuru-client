@@ -59,9 +59,9 @@ export interface LocalBuffers {
  */
 export function localBuffers(latency: DetailedLatency | null | undefined): LocalBuffers | null {
   if (!latency) return null;
-  const capture = latency.upstream.find((c) => c.name.includes("Capture"));
-  const playback = latency.downstream.find((c) => c.name.includes("Playback"));
-  const jitter = latency.downstream.find((c) => c.name.includes("Jitter"));
+  const capture = latency.upstream.find((c) => c.kind === "capture_buffer");
+  const playback = latency.downstream.find((c) => c.kind === "playback_buffer");
+  const jitter = latency.downstream.find((c) => c.kind === "jitter_buffer");
   if (!capture || !playback || !jitter) return null;
   return { input: capture.ms, output: playback.ms, jitter: jitter.ms };
 }

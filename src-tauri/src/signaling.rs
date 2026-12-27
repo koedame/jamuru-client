@@ -30,7 +30,7 @@ pub(crate) use dropouts::tick_while_unconnected;
 
 use jamjam::network::buffer_request::{BufferEvent, BufferRequests, Policy};
 use jamjam::network::device_delay_notice::DeviceDelayNotice;
-use jamjam::network::dropout::{Dropouts, Network, SERVER_PING_EVERY};
+use jamjam::network::dropout::{Dropouts, Network};
 use jamjam::network::recording_notice::RecordingNotice;
 use jamjam::network::settings_help::{
     notice, Help, HelpError, HelpEvent, HelpMessage, Link, NoticeEvent, Out, PeerBody, Role,
@@ -39,13 +39,6 @@ use jamjam::telemetry::{Component, EndReason, SessionMode};
 
 /// Connection ID counter
 static NEXT_CONN_ID: AtomicU32 = AtomicU32::new(1);
-
-/// How often the host pings the signaling connection: to keep it alive through an edge/proxy idle
-/// timeout, and to find out that it is dead. Independent of the frontend's event polling, which
-/// only runs while inside a room and only puts bytes on the wire when there is a message to
-/// relay. In a room the server also keeps when it last heard one, which is what it tells the
-/// others of this connection.
-const KEEPALIVE_INTERVAL: Duration = SERVER_PING_EVERY;
 
 /// Reaction on a chat message
 #[derive(Debug, Clone, Serialize)]
@@ -298,8 +291,7 @@ impl Default for SignalingState {
 /// where its signaling is, then presents this installation's device identity
 /// on the handshake, so the server can identify the device without
 /// any account registration.
-pub async fn signaling_connect<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn signaling_connect(
     state: tauri::State<'_, SignalingState>,
     identity_state: tauri::State<'_, DeviceIdentityState>,
     config_state: tauri::State<'_, ConfigState>,
@@ -337,35 +329,19 @@ pub async fn signaling_connect<R: Runtime>(
         conn_id
     );
 
-    spawn_keepalive(app, conn_id);
     Ok(conn_id)
 }
 
-/// Pings `conn_id` on a timer until the connection is gone (disconnected by
-/// the frontend, or dead - a ping on a closed socket errors just like any
-/// other send). Self-terminating, so callers don't need to cancel it.
-fn spawn_keepalive<R: Runtime>(app: AppHandle<R>, conn_id: u32) {
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(KEEPALIVE_INTERVAL).await;
-            let state = app.state::<SignalingState>();
-            let mut connections = state.connections.lock().await;
-            let Some(conn) = connections.get_mut(&conn_id) else {
-                return; // Disconnected.
-            };
-            // Only a connection in a room tells the others how long ago it was last heard from
-            let in_room = state.room_state.lock().await.is_some();
-            let pinged = if in_room {
-                conn.send_ping().await
-            } else {
-                conn.send_frame_ping().await
-            };
-            if let Err(e) = pinged {
-                tracing::debug!("Keep-alive ping for conn_id={} failed: {}", conn_id, e);
-                return; // signaling_poll_events will surface the loss.
-            }
-        }
-    });
+pub async fn signaling_keep_alive(
+    conn_id: u32,
+    in_room: bool,
+    state: tauri::State<'_, SignalingState>,
+) -> Result<(), String> {
+    let mut connections = state.connections.lock().await;
+    let conn = connections
+        .get_mut(&conn_id)
+        .ok_or("Connection not found")?;
+    conn.keep_alive(in_room).await.map_err(|e| e.to_string())
 }
 
 /// Disconnect from a signaling server
@@ -911,7 +887,7 @@ pub async fn signaling_poll_events(
     usage: tauri::State<'_, UsageState>,
     streaming: tauri::State<'_, StreamingState>,
 ) -> Result<Vec<SignalingEvent>, String> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::Duration;
 
     // What the UI's own help actions produced since the last poll comes first.
     let mut events = queued_events(&state);
@@ -945,21 +921,9 @@ pub async fn signaling_poll_events(
     }
 
     // Poll with 50ms timeout to avoid blocking too long
-    loop {
-        let received = timeout(Duration::from_millis(50), conn.recv()).await;
-        // The server answers a ping at once: a connection that has heard nothing for longer than a
-        // ping may be late is dead, though the socket has not been told so
-        let received = match received {
-            Err(_) if dropouts::connection_is_dead(conn) => {
-                Ok(Err(NetworkError::SignalingError(format!(
-                    "No answer from the server for {} s",
-                    conn.quiet_for().as_secs()
-                ))))
-            }
-            other => other,
-        };
+    while let Some(received) = conn.recv_within(Duration::from_millis(50)).await {
         match received {
-            Ok(Ok(msg)) => {
+            Ok(msg) => {
                 match msg {
                     SignalingMessage::PeerJoined { peer } => {
                         crate::logging::register_participant_name(&peer.name);
@@ -1176,7 +1140,7 @@ pub async fn signaling_poll_events(
                     }
                 }
             }
-            Ok(Err(e)) => {
+            Err(e) => {
                 // Connection error, stop polling. Reported once: the frontend
                 // reconnects as soon as it sees the first ConnectionLost
                 // event, so later polls of this dead conn_id (if any slip in
@@ -1206,10 +1170,6 @@ pub async fn signaling_poll_events(
                         reason: e.to_string(),
                     });
                 }
-                break;
-            }
-            Err(_) => {
-                // Timeout, no more messages
                 break;
             }
         }

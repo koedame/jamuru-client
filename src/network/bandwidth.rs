@@ -732,6 +732,30 @@ mod tests {
     }
 
     #[test]
+    fn verdict_in_the_startup_grace_period_returns_no_signal_for_an_interval_that_carried_nothing()
+    {
+        let start = Instant::now();
+        let mut verdict = BandwidthVerdict::default();
+
+        for elapsed_secs in 0..4 {
+            let at = start + Duration::from_secs(elapsed_secs);
+            assert_eq!(
+                verdict.confirm_at(None, at),
+                None,
+                "{elapsed_secs}s after connecting, nothing came and the verdict said otherwise"
+            );
+            assert_eq!(status_label(verdict.confirm_at(None, at)), "no_signal");
+        }
+        assert_eq!(
+            verdict.confirm_at(
+                Some(BandwidthStatus::Insufficient),
+                start + Duration::from_secs(3)
+            ),
+            Some(BandwidthStatus::Sufficient)
+        );
+    }
+
+    #[test]
     fn verdict_requires_consecutive_confirmation_before_reporting_insufficient() {
         let start = Instant::now();
         let mut verdict = BandwidthVerdict::default();

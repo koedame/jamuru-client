@@ -240,7 +240,7 @@ pub fn playout_source(
         if line_up {
             lined_up.add_monitor(&monitor, &alignment, &mut out[..samples]);
         } else {
-            lined_up.fed = false;
+            lined_up.own_delay.rest();
             monitor.mix_into(&mut out[..samples]);
         }
         limiter.process(&mut out[..samples], 2);
@@ -267,11 +267,7 @@ struct LinedUp {
     own: Vec<f32>,
     own_held_back: Vec<f32>,
     own_delay: super::time_align::AlignDelay,
-    own_set_us: Option<u32>,
-    sample_rate: u32,
     limiter: SwitchedLimiter,
-    /// Whether the last frame was made this way; not so after it was off
-    fed: bool,
 }
 
 impl LinedUp {
@@ -283,10 +279,7 @@ impl LinedUp {
             own: vec![0.0; frame],
             own_held_back: vec![0.0; frame],
             own_delay: mix.alignment().own_slot().attach(mix.sample_rate()),
-            own_set_us: None,
-            sample_rate: mix.sample_rate(),
             limiter,
-            fed: false,
         }
     }
 
@@ -306,28 +299,12 @@ impl LinedUp {
         out: &mut [f32],
     ) {
         let samples = out.len();
-        if !self.fed {
-            self.own_delay.restart();
-            self.own_set_us = None;
-            self.fed = true;
-        }
         self.own[..samples].fill(0.0);
         monitor.mix_into(&mut self.own[..samples]);
         for (sum, own) in out.iter_mut().zip(&self.own[..samples]) {
             *sum += own;
         }
-        if alignment.own_slot().take_longer(&mut self.own_delay) {
-            self.own_set_us = None;
-        }
-        let wanted_us = alignment.own_slot().wanted_us();
-        let wanted_ms = wanted_us as f64 / 1000.0;
-        // A figure the line is too short for waits for the longer one that is on its way
-        if self.own_set_us != Some(wanted_us)
-            && wanted_ms <= self.own_delay.longest_ms(self.sample_rate)
-        {
-            self.own_delay.set_target_ms(self.sample_rate, wanted_ms);
-            self.own_set_us = Some(wanted_us);
-        }
+        self.own_delay.follow(alignment.own_slot());
         self.own_delay
             .process(&self.own[..samples], &mut self.own_held_back[..samples]);
         for (sum, own) in self.heard[..samples]

@@ -1387,28 +1387,35 @@ impl Backend for CliBackend {
             .map_err(|e| e.to_string())
     }
 
+    async fn keep_alive(&self, conn: u32, in_room: bool) -> Result<(), String> {
+        self.held(conn)
+            .await?
+            .keep_alive(in_room)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     async fn poll_events(&self, conn: u32) -> Result<Vec<Polled<SignalingMessage>>, String> {
         let Ok(mut connection) = self.held(conn).await else {
             return Ok(Vec::new());
         };
         let mut events = Vec::new();
-        loop {
-            match tokio::time::timeout(Duration::from_millis(50), connection.recv()).await {
-                Ok(Ok(SignalingMessage::PeerJoined { peer })) => {
+        while let Some(received) = connection.recv_within(Duration::from_millis(50)).await {
+            match received {
+                Ok(SignalingMessage::PeerJoined { peer }) => {
                     events.push(Polled::Room(RoomEvent::PeerJoined(peer)))
                 }
-                Ok(Ok(SignalingMessage::PeerUpdated { peer })) => {
+                Ok(SignalingMessage::PeerUpdated { peer }) => {
                     events.push(Polled::Room(RoomEvent::PeerUpdated(peer)))
                 }
-                Ok(Ok(SignalingMessage::PeerLeft { peer_id })) => {
+                Ok(SignalingMessage::PeerLeft { peer_id }) => {
                     events.push(Polled::Room(RoomEvent::PeerLeft(peer_id)))
                 }
-                Ok(Ok(other)) => events.push(Polled::Other(other)),
-                Ok(Err(e)) => {
+                Ok(other) => events.push(Polled::Other(other)),
+                Err(e) => {
                     events.push(Polled::Room(RoomEvent::ConnectionLost(e.to_string())));
                     break;
                 }
-                Err(_) => break,
             }
         }
         Ok(events)

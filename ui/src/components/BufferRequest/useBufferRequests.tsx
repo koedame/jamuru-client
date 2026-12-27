@@ -187,10 +187,7 @@ export function useBufferRequests(connId: number | null, participants: Participa
     },
     [nameOf, onStanding, t]
   );
-  const onEventRef = useRef(onEvent);
-  onEventRef.current = onEvent;
-  const handleEvent = useCallback((event: BufferRequestEvent) => onEventRef.current(event), []);
-  useWindowEvent<BufferRequestEvent>(BUFFER_REQUEST_EVENT, handleEvent);
+  useWindowEvent<BufferRequestEvent>(BUFFER_REQUEST_EVENT, onEvent);
 
   const ask = useCallback(
     async (peer: string, terms: BufferTerms) => {

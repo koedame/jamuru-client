@@ -61,7 +61,6 @@ const ERROR_PATTERNS: Array<[RegExp, ErrorCategory]> = [
   [/disconnected/i, "connection.lost"],
 
   // Room errors
-  [/invalid\s*invite\s*link/i, "invite.invalidLink"],
   [/room\s*(is\s*)?full/i, "room.full"],
   [/room\s*not\s*found/i, "room.notFound"],
   [/invalid\s*(invite\s*)?code/i, "room.notFound"],
@@ -166,5 +165,15 @@ export function formatErrorForDisplay(
       clockSkew === null
         ? t(parsed.messageKey)
         : t(parsed.messageKey, { amount: formatClockGap(clockSkew, language) }),
+  };
+}
+
+export function formatCategoryForDisplay(
+  category: ErrorCategory,
+  t: TFunction
+): { title: string; message: string } {
+  return {
+    title: t(`error.${category}.title`),
+    message: t(`error.${category}.message`),
   };
 }

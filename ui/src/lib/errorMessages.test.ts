@@ -66,10 +66,6 @@ describe("getErrorCategory", () => {
     it("categorizes 'incorrect password' as password", () => {
       expect(getErrorCategory("Incorrect password")).toBe("room.password");
     });
-
-    it("categorizes 'invalid invite link' as invite.invalidLink, not notFound", () => {
-      expect(getErrorCategory("invalid invite link")).toBe("invite.invalidLink");
-    });
   });
 
   describe("audio errors", () => {

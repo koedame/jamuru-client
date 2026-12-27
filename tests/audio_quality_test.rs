@@ -1,45 +1,13 @@
 //! Tests for audio quality functionality.
 
 use jamjam::audio::{
-    capture_to_wire, create_resampler, pan_received, AudioCodec, AudioConfig, AudioEngine,
-    AudioPreset, BitDepth, CaptureConfig, CodecConfig, CodecType, LocalMonitor, PcmCodec,
-    PlaybackConfig, PACKED_HEADER_BYTES, PCM_BYTES_PER_SAMPLE, WIRE_CHANNELS,
+    capture_to_wire, pan_received, AudioCodec, AudioConfig, AudioEngine, AudioPreset,
+    AudioResampler, BitDepth, CaptureConfig, CodecConfig, CodecType, FastResampler, LocalMonitor,
+    PcmCodec, PlaybackConfig, PACKED_HEADER_BYTES, PCM_BYTES_PER_SAMPLE, WIRE_CHANNELS,
 };
 mod common;
 
 use jamjam::protocol::Packet;
-
-/// Test: Operates at 48kHz sample rate
-/// When sample rate is set to "48000Hz"
-/// Then audio engine operates at 48kHz
-#[test]
-fn test_sample_rate_48khz() {
-    let config = AudioConfig {
-        sample_rate: 48000,
-        channels: 1,
-        frame_size: 128,
-        ..Default::default()
-    };
-    let engine = AudioEngine::new(config);
-
-    assert_eq!(engine.config().sample_rate, 48000);
-}
-
-/// Test: Operates at 96kHz sample rate
-/// When sample rate is set to "96000Hz"
-/// Then audio engine operates at 96kHz
-#[test]
-fn test_sample_rate_96khz() {
-    let config = AudioConfig {
-        sample_rate: 96000,
-        channels: 1,
-        frame_size: 128,
-        ..Default::default()
-    };
-    let engine = AudioEngine::new(config);
-
-    assert_eq!(engine.config().sample_rate, 96000);
-}
 
 /// Runs one captured frame the way a session sends it - `capture_to_wire`,
 /// then `Connection::send_audio` over a UDP socket - and returns what the peer
@@ -180,44 +148,6 @@ fn test_peer_channel_count_is_carried_in_latency_info() {
     assert_eq!(decoded.channel_count, 1);
 }
 
-/// Test: Operates with 64 sample frame size
-/// When frame size is set to "64 samples"
-/// Then audio buffer becomes 64 samples
-#[test]
-fn test_frame_size_64() {
-    let config = AudioConfig {
-        sample_rate: 48000,
-        channels: 1,
-        frame_size: 64,
-        ..Default::default()
-    };
-
-    assert_eq!(config.frame_size, 64);
-
-    // Calculate latency: 64 / 48000 = 1.33ms
-    let latency_ms = config.frame_size as f32 / config.sample_rate as f32 * 1000.0;
-    assert!((latency_ms - 1.33).abs() < 0.1);
-}
-
-/// Test: Operates with 256 sample frame size
-/// When frame size is set to "256 samples"
-/// Then audio buffer becomes 256 samples
-#[test]
-fn test_frame_size_256() {
-    let config = AudioConfig {
-        sample_rate: 48000,
-        channels: 1,
-        frame_size: 256,
-        ..Default::default()
-    };
-
-    assert_eq!(config.frame_size, 256);
-
-    // Calculate latency: 256 / 48000 = 5.33ms
-    let latency_ms = config.frame_size as f32 / config.sample_rate as f32 * 1000.0;
-    assert!((latency_ms - 5.33).abs() < 0.1);
-}
-
 /// What a monitored session sounds like: a mono instrument captured every
 /// frame, and an output that already carries the other participants. Returns
 /// the output once the monitor has had time to start.
@@ -274,31 +204,6 @@ fn test_local_monitoring_off_leaves_only_the_others() {
         "only the others (0.5) are in the output: {:?}",
         &out[..4]
     );
-}
-
-/// Test: BitDepth configuration
-#[test]
-fn test_bit_depth_options() {
-    // 16-bit
-    let config_i16 = CaptureConfig {
-        bit_depth: BitDepth::I16,
-        ..Default::default()
-    };
-    assert_eq!(config_i16.bit_depth, BitDepth::I16);
-
-    // 24-bit
-    let config_i24 = CaptureConfig {
-        bit_depth: BitDepth::I24,
-        ..Default::default()
-    };
-    assert_eq!(config_i24.bit_depth, BitDepth::I24);
-
-    // 32-bit float
-    let config_f32 = CaptureConfig {
-        bit_depth: BitDepth::F32,
-        ..Default::default()
-    };
-    assert_eq!(config_f32.bit_depth, BitDepth::F32);
 }
 
 /// Test: Default configurations are correct
@@ -462,6 +367,77 @@ fn test_pcm_codec_packs_without_loss_and_never_beyond_the_samples() {
     );
 }
 
+#[test]
+fn test_pcm_codec_sends_at_most_1_15_mbps_per_channel_when_nothing_packs() {
+    for sample_rate in [48_000u32, 96_000] {
+        let frame_size = 128u32;
+        let config = CodecConfig {
+            codec_type: CodecType::Pcm,
+            sample_rate,
+            channels: 1,
+            frame_size,
+            ..Default::default()
+        };
+        let mut codec = PcmCodec::new(&config);
+        let noise: Vec<f32> = (0..frame_size)
+            .map(|i| {
+                (i.wrapping_mul(2_654_435_761u32) >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+            })
+            .collect();
+
+        let encoded = codec.encode(&noise).expect("PCM encode should not fail");
+
+        let frames_per_second = f64::from(sample_rate) / f64::from(frame_size);
+        let bits_per_second =
+            (encoded.len() - PACKED_HEADER_BYTES) as f64 * 8.0 * frames_per_second;
+        assert!(
+            bits_per_second <= 24.0 * f64::from(sample_rate) + 1.0,
+            "{sample_rate} Hz: {bits_per_second:.0} bps is more than 24 bits a sample"
+        );
+        if sample_rate == 48_000 {
+            assert!(
+                bits_per_second <= 1_152_000.0 + 1.0,
+                "{bits_per_second:.0} bps is more than the ~1.15 Mbps a channel"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_pcm_codec_holds_no_samples_back_from_one_frame_to_the_next() {
+    let config = CodecConfig {
+        codec_type: CodecType::Pcm,
+        sample_rate: 48_000,
+        channels: 2,
+        frame_size: 64,
+        ..Default::default()
+    };
+    let mut encoder = PcmCodec::new(&config);
+    let mut decoder = PcmCodec::new(&config);
+    let values = [0.0f32, 0.25, -0.5, 0.75, 1.0 / 8_388_608.0, -1.0, 0.125];
+
+    for (index, value) in values.iter().enumerate() {
+        let frame: Vec<f32> = (0..128)
+            .map(|i| {
+                let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+                sign * value * (1.0 - i as f32 / 256.0)
+            })
+            .collect();
+        let frame: Vec<f32> = frame
+            .iter()
+            .map(|sample| (sample * 8_388_608.0).round() / 8_388_608.0)
+            .collect();
+
+        let encoded = encoder.encode(&frame).expect("encode");
+        let decoded = decoder.decode(&encoded).expect("decode");
+
+        assert_eq!(
+            decoded, frame,
+            "frame {index} did not come out as it went in, at once"
+        );
+    }
+}
+
 /// PCM encoding rounds to 24 bits once and nothing else: decoding returns a sample that was
 /// already 24-bit exactly, and any other to within half a step of 24 bits - no dithering, no
 /// noise shaping, no requantisation on the way.
@@ -602,7 +578,7 @@ fn test_24_bit_wire_adds_no_audible_noise() {
 fn test_mismatched_sample_rates_are_resampled() {
     const CHUNK: usize = 128;
 
-    let mut resampler = create_resampler(96000, 48000, CHUNK)
+    let mut resampler = FastResampler::with_channels(96000, 48000, CHUNK, 1)
         .expect("96kHz -> 48kHz resampler should be creatable");
 
     let input: Vec<f32> = (0..CHUNK)
@@ -629,11 +605,6 @@ fn test_mismatched_sample_rates_are_resampled() {
         CHUNKS,
         produced
     );
-
-    // Matching rates must not introduce any conversion at all.
-    let mut passthrough = create_resampler(48000, 48000, CHUNK).expect("passthrough");
-    assert_eq!(passthrough.process(&input).expect("passthrough"), input);
-    assert_eq!(passthrough.latency_samples(), 0);
 }
 
 /// Each preset must carry the frame size, jitter buffer depth, codec and FEC
@@ -766,8 +737,6 @@ fn test_opus_codec_compresses_audio() {
 /// The receive path is stereo, so this is the case that actually runs.
 #[test]
 fn test_stereo_resampling_converts_both_channels() {
-    use jamjam::audio::create_resampler_with_channels;
-
     const FRAMES: usize = 128;
     const CHANNELS: usize = 2;
 
@@ -775,7 +744,7 @@ fn test_stereo_resampling_converts_both_channels() {
     // value that is neither.
     let interleaved: Vec<f32> = (0..FRAMES).flat_map(|_| [0.5f32, -0.5f32]).collect();
 
-    let mut resampler = create_resampler_with_channels(96_000, 48_000, FRAMES, CHANNELS)
+    let mut resampler = FastResampler::with_channels(96_000, 48_000, FRAMES, CHANNELS)
         .expect("stereo 96k -> 48k resampler");
 
     // Several chunks, so the startup transient does not dominate.
@@ -816,14 +785,6 @@ fn test_stereo_resampling_converts_both_channels() {
         }
     }
 
-    // Matching rates must still bypass conversion entirely.
-    let mut passthrough =
-        create_resampler_with_channels(48_000, 48_000, FRAMES, CHANNELS).expect("passthrough");
-    assert_eq!(
-        passthrough.process(&interleaved).expect("passthrough"),
-        interleaved
-    );
-
     // A zero channel count is a configuration error, not a silent mono fallback.
-    assert!(create_resampler_with_channels(96_000, 48_000, FRAMES, 0).is_err());
+    assert!(FastResampler::with_channels(96_000, 48_000, FRAMES, 0).is_err());
 }

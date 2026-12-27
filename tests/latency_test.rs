@@ -429,8 +429,13 @@ fn plc_fades_out_instead_of_producing_a_click() {
     plc.store_frame(&last_good);
     assert_eq!(plc.consecutive_losses(), 0);
 
-    let first = plc.generate_concealment();
-    assert_eq!(first.len(), last_good.len());
+    let conceal = |plc: &mut PcmPlc| {
+        let mut out = vec![f32::NAN; FRAME_SIZE as usize];
+        plc.conceal_into(&mut out);
+        out
+    };
+
+    let first = conceal(&mut plc);
     assert!(
         first[0] > 0.0 && first[0] < last_good[0],
         "the first concealed frame must be attenuated but not silent, got {}",
@@ -440,7 +445,7 @@ fn plc_fades_out_instead_of_producing_a_click() {
     // Each further loss must be quieter than the previous one.
     let mut previous = first[0];
     for _ in 0..3 {
-        let next = plc.generate_concealment();
+        let next = conceal(&mut plc);
         assert!(
             next[0] < previous,
             "concealment must keep fading: {} did not drop below {}",
@@ -453,9 +458,9 @@ fn plc_fades_out_instead_of_producing_a_click() {
     // After enough consecutive losses the output is silence rather than a
     // sustained tone.
     for _ in 0..5 {
-        let _ = plc.generate_concealment();
+        let _ = conceal(&mut plc);
     }
-    let silent = plc.generate_concealment();
+    let silent = conceal(&mut plc);
     assert!(
         silent.iter().all(|&s| s == 0.0),
         "prolonged loss must decay to silence"

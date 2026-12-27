@@ -49,6 +49,10 @@ pub fn settings_for_report(config: &AppConfig) -> Map<String, Value> {
     let Ok(Value::Object(items)) = serde_json::to_value(config) else {
         return Map::new();
     };
+    reportable(items)
+}
+
+pub(super) fn reportable(items: Map<String, Value>) -> Map<String, Value> {
     items
         .into_iter()
         .filter(|(name, _)| !LEFT_OUT.contains(&name.as_str()))

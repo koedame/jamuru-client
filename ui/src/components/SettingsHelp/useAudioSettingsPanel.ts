@@ -8,13 +8,12 @@
  * arrive in no fixed order (a read, the answer to a change, an announcement), and
  * the revision says which is newest.
  */
-import { useCallback, useEffect, useState } from "react";
-import { useWindowEvent } from "../../hooks/useWindowEvents";
+import { useCallback, useState } from "react";
+import { useSnapshot } from "../../hooks/useSnapshot";
 import {
   AUDIO_SETTINGS_CHANGED,
   settingsChange,
   settingsGet,
-  type AudioSettings,
   type HelpRefusal,
   type SettingChange,
 } from "../../lib/tauri";
@@ -37,19 +36,9 @@ export function useAudioSettingsPanel(
   /** The panel is the helper's: the sound of a measuring would come out of the helped person's speakers */
   asHelper = false
 ) {
-  const [audio, setAudio] = useState<AudioSettings | null>(null);
+  const [audio, showSettings] = useSnapshot(AUDIO_SETTINGS_CHANGED, settingsGet, "the audio settings");
   const [note, setNote] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
-
-  const showSettings = useCallback((next: AudioSettings) => {
-    setAudio((shown) => (shown && shown.revision > next.revision ? shown : next));
-  }, []);
-  useEffect(() => {
-    settingsGet()
-      .then(showSettings)
-      .catch((e) => console.error("Could not read the audio settings:", e));
-  }, [showSettings]);
-  useWindowEvent<AudioSettings>(AUDIO_SETTINGS_CHANGED, showSettings);
 
   const change = useCallback(
     (settingChange: SettingChange) => {

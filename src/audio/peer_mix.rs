@@ -76,10 +76,6 @@ pub struct AlignedMix<'a> {
 struct AlignPath {
     delay: AlignDelay,
     ramp: GainRamp,
-    /// The delay it was last set to, in microseconds
-    set_us: Option<u32>,
-    /// Whether the last frame was made for this path. Not so on the first frame after it was off.
-    was_fed: bool,
     held_back: Vec<f32>,
 }
 
@@ -226,8 +222,6 @@ impl PeerMix {
             align: AlignPath {
                 delay: gain.align_delay.attach(self.inner.sample_rate),
                 ramp: GainRamp::new(self.inner.sample_rate),
-                set_us: None,
-                was_fed: false,
                 held_back: vec![0.0; frame_samples],
             },
             receive,
@@ -279,7 +273,6 @@ impl PeerMix {
             aligned.heard[..samples].fill(0.0);
         }
         let master = master_percent as f32 / 100.0;
-        let sample_rate = self.inner.sample_rate;
 
         for slot in self.inner.voices.iter() {
             let Ok(mut slot) = slot.try_lock() else {
@@ -310,24 +303,7 @@ impl PeerMix {
             }
             if let Some(aligned) = aligned.as_mut() {
                 let path = &mut voice.align;
-                if !path.was_fed {
-                    path.delay.restart();
-                    path.set_us = None;
-                }
-                path.was_fed = true;
-                if voice.gain.align_delay.take_longer(&mut path.delay) {
-                    // What the longer line was asked for may now be there to follow
-                    path.set_us = None;
-                }
-                let wanted_us = voice.gain.align_delay.wanted_us();
-                let wanted_ms = wanted_us as f64 / 1000.0;
-                // A figure the line is too short for waits for the longer one, which is on its
-                // way (`DelaySlot::set_ms` made it)
-                if path.set_us != Some(wanted_us) && wanted_ms <= path.delay.longest_ms(sample_rate)
-                {
-                    path.delay.set_target_ms(sample_rate, wanted_ms);
-                    path.set_us = Some(wanted_us);
-                }
+                path.delay.follow(&voice.gain.align_delay);
                 path.delay.process(theirs, &mut path.held_back[..samples]);
                 for (sum, sample) in aligned.dry[..samples]
                     .iter_mut()
@@ -353,7 +329,7 @@ impl PeerMix {
                     *sum += sample;
                 }
             } else {
-                voice.align.was_fed = false;
+                voice.align.delay.rest();
             }
             pan_received(theirs, voice.receive.peer_channels(), 1.0, voice.gain.pan());
             // The fader and mute move to their new gain over a few

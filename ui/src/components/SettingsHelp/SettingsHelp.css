@@ -107,10 +107,6 @@
   gap: var(--space-sm);
 }
 
-.settings-help-question__stop {
-  margin-right: auto;
-}
-
 .settings-help-bar {
   display: flex;
   align-items: center;

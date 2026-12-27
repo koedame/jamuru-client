@@ -113,8 +113,6 @@ export function answers(session: SessionSnapshot, extra: Answers = {}): Answers 
             output_level: 40,
           }
         : { is_active: false, peers: [], device_problems: [], wasapi_opened: { input: null, output: null } },
-    streaming_get_mute: false,
-    streaming_get_input_level: 35,
     ...extra,
   };
 }

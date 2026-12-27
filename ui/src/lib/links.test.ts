@@ -7,7 +7,7 @@ import {
   slowestPeerId,
   worstBandwidthLink,
 } from "./links";
-import type { BandwidthStatus, ConnectionQualityBand, PeerLinkStatus } from "./tauri";
+import type { BandwidthStatus, ConnectionQualityBand, PeerLinkStatus, DetailedLatency } from "./tauri";
 
 /**
  * A link in `state`. With `measured`, one that is up: it has received
@@ -185,16 +185,16 @@ describe("worstBandwidthLink", () => {
 
 describe("localBuffers", () => {
   it("when the breakdown has capture, playback and jitter buffers, gives this machine's input, output and jitter delay", () => {
-    const latency = {
+    const latency: DetailedLatency = {
       upstream: [
-        { name: "Capture buffer", ms: 0.67, info: null },
-        { name: "Network", ms: 5, info: null },
+        { kind: "capture_buffer", name: "Capture buffer", ms: 0.67, info: null },
+        { kind: "network", name: "Network", ms: 5, info: null },
       ],
       upstream_total_ms: 5.67,
       downstream: [
-        { name: "Network", ms: 5, info: null },
-        { name: "Jitter buffer", ms: 2, info: null },
-        { name: "Playback buffer", ms: 1.33, info: null },
+        { kind: "network", name: "Network", ms: 5, info: null },
+        { kind: "jitter_buffer", name: "Jitter buffer", ms: 2, info: null },
+        { kind: "playback_buffer", name: "Playback buffer", ms: 1.33, info: null },
       ],
       downstream_total_ms: 8.33,
       roundtrip_total_ms: 14,

@@ -22,6 +22,7 @@ mod config;
 #[cfg(feature = "debug-remote")]
 mod debug_remote;
 mod delay;
+mod desktop;
 mod device_identity;
 mod diagnostics;
 #[cfg(feature = "e2e-control")]
@@ -166,7 +167,6 @@ pub fn run() {
     let mut builder = builder
         // The logger exists before anything below can log.
         .plugin(logging::init(log_spec.clone()))
-        .plugin(tauri_plugin_shell::init())
         // Hands `jamuru://join/<code>` links from the OS to the app.
         // The scheme is declared in tauri.conf.json under plugins.deep-link.
         .plugin(tauri_plugin_deep_link::init())

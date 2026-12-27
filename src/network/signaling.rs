@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::clock::{clock_skew_of_refusal, now_unix_secs};
 use super::device_identity::DeviceIdentity;
 use super::discovery::discover_signaling_url;
+use super::dropout::CONNECTION_DEAD_AFTER;
 use super::error::{NetworkError, SignalingFailure};
 use super::link_facts::route_preference;
 use super::port_mapping::{self, PortMapping, PortMappingError};
@@ -697,6 +698,32 @@ impl SignalingConnection {
     /// a connection that is quiet for longer than a ping is late is not carrying anything.
     pub fn quiet_for(&self) -> Duration {
         self.last_heard.elapsed()
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.quiet_for() > CONNECTION_DEAD_AFTER
+    }
+
+    pub async fn recv_within(
+        &mut self,
+        wait: Duration,
+    ) -> Option<Result<SignalingMessage, NetworkError>> {
+        match tokio::time::timeout(wait, self.recv()).await {
+            Ok(received) => Some(received),
+            Err(_) if self.is_dead() => Some(Err(NetworkError::SignalingError(format!(
+                "No answer from the server for {} s",
+                self.quiet_for().as_secs()
+            )))),
+            Err(_) => None,
+        }
+    }
+
+    pub async fn keep_alive(&mut self, in_room: bool) -> Result<(), NetworkError> {
+        if in_room {
+            self.send_ping().await
+        } else {
+            self.send_frame_ping().await
+        }
     }
 
     /// Send a message to the server

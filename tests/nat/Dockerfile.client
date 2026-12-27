@@ -1,4 +1,4 @@
-# The machine the app runs on, behind the router: the peer is a glibc binary, and `ip` sets its
-# default route to the router
+# The machine the app runs on, behind the router: the binaries are glibc ones (the CLI needs the
+# ALSA library), and `ip` sets its default route to the router
 FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends iproute2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 libasound2t64 ca-certificates && rm -rf /var/lib/apt/lists/*
