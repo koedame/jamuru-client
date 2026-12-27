@@ -1,5 +1,6 @@
 //! Audio engine for capture and playback
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::StreamConfig;
 use tracing::{debug, error, info, warn};
 
+use super::alsa_card::{writes_straight_to_full_speed_usb, PROC_ASOUND};
 use super::channels::{pick_channels, place_stereo, smallest_channel_count, OutputRoute};
 use super::device::{
     display_name, input_open_rate, offered_channel_counts, open_sample_format, output_open_rate,
@@ -23,7 +25,8 @@ use super::playout::widest_frame_samples;
 use super::resampler::{CaptureResampler, ResamplerError};
 use super::sample_format::{converting_input, converting_output, format_name};
 use super::wasapi_mode::{
-    next_note, note_opened, opened_through_wasapi, standard_period_us, Noted, OpenedWay, WasapiMode,
+    next_note, note_opened, note_raised_output_period, opened_through_wasapi, standard_period_us,
+    Noted, NotedPeriod, OpenedWay, WasapiMode,
 };
 
 /// Events that can occur during audio streaming
@@ -453,6 +456,7 @@ impl AudioEngine {
             debug!("Capture opened with {} device channel(s)", device_channels);
             Ok(HeldStream::Cpal {
                 _stream: stream,
+                _period: None,
                 _way: through_wasapi.then(|| {
                     note_opened(
                         DeviceSide::Input,
@@ -539,11 +543,12 @@ impl AudioEngine {
         let route = self.playback_route;
         let sample_rate = self.config.sample_rate;
         let mode = self.config.wasapi_mode;
-        let period = output_period_frames(self.config.frame_size, device_id);
-        if period != self.config.frame_size {
+        let frame_size = self.config.frame_size;
+        let period = output_period_frames(frame_size, device_id);
+        if period != frame_size {
             info!(
                 "Playback opens with a period of {} frames, not the frame size {}",
-                period, self.config.frame_size
+                period, frame_size
             );
         }
         let wanted = device_id.cloned();
@@ -705,6 +710,10 @@ impl AudioEngine {
                 .map_err(|e| AudioError::StreamError(e.to_string()))?;
             Ok(HeldStream::Cpal {
                 _stream: stream,
+                _period: (period > frame_size).then(|| {
+                    let period_us = u64::from(period) * 1_000_000 / u64::from(device_rate);
+                    note_raised_output_period(note, period_us as u32)
+                }),
                 _way: through_wasapi.then(|| {
                     note_opened(
                         DeviceSide::Output,
@@ -768,6 +777,7 @@ enum HeldStream {
     Cpal {
         _stream: cpal::Stream,
         _way: Option<Noted>,
+        _period: Option<NotedPeriod>,
     },
     #[cfg(target_os = "windows")]
     Wasapi {
@@ -951,6 +961,8 @@ pub const LINUX_MIN_OUTPUT_PERIOD: u32 = 64;
 
 pub const PLUGHW_MIN_OUTPUT_PERIOD: u32 = 96;
 
+pub const FULL_SPEED_USB_MIN_OUTPUT_PERIOD: u32 = 96;
+
 fn is_plughw(device: Option<&AudioDeviceId>) -> bool {
     device.is_some_and(|id| {
         id.0.strip_prefix("alsa:")
@@ -959,16 +971,22 @@ fn is_plughw(device: Option<&AudioDeviceId>) -> bool {
     })
 }
 
-/// How many frames the output device is asked for at a time. The frame source
-/// carries the remainder of a request over to the next (`FramePuller`), so a
-/// period longer than the session's frame costs no samples; PipeWire's period
-/// floor is this value already, so it costs no latency there either.
 fn output_period_frames(frame_size: u32, device: Option<&AudioDeviceId>) -> u32 {
+    output_period_with_cards_in(Path::new(PROC_ASOUND), frame_size, device)
+}
+
+fn output_period_with_cards_in(
+    proc_asound: &Path,
+    frame_size: u32,
+    device: Option<&AudioDeviceId>,
+) -> u32 {
     if !cfg!(target_os = "linux") {
         return frame_size;
     }
     let floor = if is_plughw(device) {
         PLUGHW_MIN_OUTPUT_PERIOD
+    } else if device.is_some_and(|id| writes_straight_to_full_speed_usb(proc_asound, id)) {
+        FULL_SPEED_USB_MIN_OUTPUT_PERIOD
     } else {
         LINUX_MIN_OUTPUT_PERIOD
     };
@@ -1345,10 +1363,33 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    fn period_at_64_frames_with_a_usb_card(speed: &str, id: &str) -> u32 {
+        let proc_asound = tempfile::tempdir().unwrap();
+        let card = proc_asound.path().join("Audio");
+        std::fs::create_dir(&card).unwrap();
+        std::fs::write(
+            card.join("stream0"),
+            format!("Interface at usb-1, {speed} speed : USB Audio\n"),
+        )
+        .unwrap();
+        let device = AudioDeviceId(id.to_string());
+        output_period_with_cards_in(proc_asound.path(), 64, Some(&device))
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
-    fn on_linux_a_hw_output_at_64_frames_keeps_a_period_of_64() {
-        let hw = AudioDeviceId("alsa:hw:CARD=Audio,DEV=0".to_string());
-        assert_eq!(output_period_frames(64, Some(&hw)), 64);
+    fn on_linux_a_hw_output_of_a_full_speed_usb_card_at_64_frames_opens_with_a_period_of_96() {
+        let period = period_at_64_frames_with_a_usb_card("full", "alsa:hw:CARD=Audio,DEV=0");
+
+        assert_eq!(period, 96);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_linux_a_hw_output_of_a_high_speed_usb_card_at_64_frames_keeps_a_period_of_64() {
+        let period = period_at_64_frames_with_a_usb_card("high", "alsa:hw:CARD=Audio,DEV=0");
+
+        assert_eq!(period, 64);
     }
 
     #[cfg(not(target_os = "linux"))]
