@@ -1,5 +1,5 @@
 //! Usage reporting: what the app tells the jamuru server about how it runs,
-//! when the user has turned "usage reporting" on.
+//! while "usage reporting" is on.
 //!
 //! - While it is off nothing is collected or sent, and there is no install ID.
 //! - **What is sent** is defined by `schema.json`: seven events (`app_start`,

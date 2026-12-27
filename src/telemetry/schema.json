@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/koedame/jamuru-client/src/telemetry/schema.json",
   "title": "jamuru usage log line",
-  "description": "One line of the usage log the app sends when the user turns 'usage reporting' on. Every line is one JSON object: the envelope below plus the fields of its event. Values not listed here are rejected.",
+  "description": "One line of the usage log the app sends while 'usage reporting' is on. Every line is one JSON object: the envelope below plus the fields of its event. Values not listed here are rejected.",
   "type": "object",
   "$ref": "#/$defs/envelope",
   "oneOf": [
@@ -36,7 +36,7 @@
         },
         "seq": { "type": "integer", "minimum": 0, "description": "Counter within one launch." },
         "event": { "enum": ["app_start", "audio_env", "session_start", "session_end", "error", "crash", "hang"] },
-        "install_id": { "$ref": "#/$defs/id", "description": "16 random bytes made when the user turns usage reporting on; discarded when they turn it off." },
+        "install_id": { "$ref": "#/$defs/id", "description": "16 random bytes made while usage reporting is on; discarded when the user turns it off." },
         "launch_id": { "$ref": "#/$defs/id", "description": "16 random bytes made at every launch." },
         "session_id": {
           "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }],
