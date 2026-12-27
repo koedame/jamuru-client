@@ -18,6 +18,8 @@ on:
       - "tests/e2e/Cargo.lock"
       - "ui/package-lock.json"
       - ".github/workflows/audit.yml"
+      - "vendor/**"
+      - "scripts/audit-vendored.sh"
   push:
     branches:
       - main
@@ -53,6 +55,9 @@ jobs:
       # The three workspaces have separate lock files.
       - name: Audit the core library
         run: cargo audit --file Cargo.lock
+
+      - name: Audit the vendored crates as their crates.io releases
+        run: ./scripts/audit-vendored.sh
 
       # RUSTSEC-2026-0724 is ignored for the app only. The core library, which
       # talks to rtkit on the system bus, requires zbus 6.9 in its Cargo.toml,
