@@ -12,7 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jamjam::network::port_mapping::{open_with, probe_with, Options, PortMappingError};
-use jamjam::network::{gather_candidates_mapped, AddressCandidate, CandidateType, StunClient};
+use jamjam::network::{
+    gather_candidates_mapped, AddressCandidate, CandidateOrigin, CandidateType, StunClient,
+    UpnpResult,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
@@ -338,9 +341,20 @@ async fn router_forwards_the_port_then_the_address_is_a_candidate_ahead_of_the_o
     .await;
 
     assert!(gathered.port_mapping.is_some());
+    assert_eq!(gathered.router, UpnpResult::Opened);
     assert_eq!(
         reflexive(&gathered.candidates),
         vec![outside(port), stun_saw]
+    );
+    let origins: Vec<CandidateOrigin> = gathered
+        .candidates
+        .iter()
+        .filter(|c| c.candidate_type == CandidateType::ServerReflexive)
+        .map(AddressCandidate::origin)
+        .collect();
+    assert_eq!(
+        origins,
+        vec![CandidateOrigin::RouterMapped, CandidateOrigin::Stun]
     );
 }
 
@@ -360,6 +374,17 @@ async fn router_already_gives_the_stun_address_then_it_is_offered_once() {
     .await;
 
     assert_eq!(reflexive(&gathered.candidates), vec![outside(port)]);
+    // The one address is both what STUN saw and what the router forwards: it is the forward
+    assert_eq!(gathered.router, UpnpResult::Opened);
+    assert_eq!(
+        gathered
+            .candidates
+            .iter()
+            .find(|c| c.candidate_type == CandidateType::ServerReflexive)
+            .unwrap()
+            .origin(),
+        CandidateOrigin::RouterMapped
+    );
 }
 
 #[tokio::test]
@@ -442,8 +467,18 @@ async fn router_refuses_then_only_the_candidates_stun_gave_are_offered() {
     .await;
 
     assert!(gathered.port_mapping.is_none());
+    assert_eq!(gathered.router, UpnpResult::Refused);
     assert_eq!(reflexive(&gathered.candidates), vec![stun_saw]);
     assert!(router.forwards().is_empty());
+    assert_eq!(
+        gathered
+            .candidates
+            .iter()
+            .find(|c| c.candidate_type == CandidateType::ServerReflexive)
+            .unwrap()
+            .origin(),
+        CandidateOrigin::Stun
+    );
 }
 
 #[tokio::test]
@@ -477,7 +512,35 @@ async fn no_router_answers_then_only_the_candidates_stun_gave_are_offered() {
     .await;
 
     assert!(gathered.port_mapping.is_none());
+    assert_eq!(gathered.router, UpnpResult::NoRouter);
     assert_eq!(reflexive(&gathered.candidates), vec![stun_saw]);
+}
+
+#[tokio::test]
+async fn router_is_behind_another_nat_then_the_candidates_say_it_is_not_public() {
+    let router = FakeRouter::start(Mood::BehindAnotherNat).await;
+    let audio = audio_socket().await;
+    let options = router.options(3600);
+
+    let gathered = gather_candidates_mapped(&audio, &[], Some(|p| open_with(options, p))).await;
+
+    assert!(gathered.port_mapping.is_none());
+    assert_eq!(gathered.router, UpnpResult::NotPublic);
+}
+
+#[tokio::test]
+async fn router_does_not_answer_in_time_then_the_candidates_say_it_timed_out() {
+    let audio = audio_socket().await;
+
+    let gathered = gather_candidates_mapped(
+        &audio,
+        &[],
+        Some(|_| std::future::ready(Err(PortMappingError::TimedOut))),
+    )
+    .await;
+
+    assert!(gathered.port_mapping.is_none());
+    assert_eq!(gathered.router, UpnpResult::TimedOut);
 }
 
 #[tokio::test]
@@ -528,6 +591,7 @@ async fn the_router_is_not_asked_when_the_setting_is_off() {
         .await;
 
     assert!(gathered.port_mapping.is_none());
+    assert_eq!(gathered.router, UpnpResult::Off);
     assert!(router.adds().is_empty());
 }
 

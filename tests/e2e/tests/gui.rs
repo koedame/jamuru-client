@@ -49,6 +49,19 @@ fn launch() -> (MutexGuard<'static, ()>, App) {
     (guard, app)
 }
 
+/// [`launch`] as someone whose saved settings keep usage reporting off, the way
+/// a release build starts. The app under test is the beta build (`debug-remote`),
+/// which starts with it on, so the scenarios that turn it on begin from here.
+fn launch_with_usage_reporting_off() -> (MutexGuard<'static, ()>, App) {
+    let guard = exclusive();
+    let app = App::launch_with_devices_and_settings(None, None, "usage_reporting = false")
+        .expect("app should launch with the e2e-control feature");
+    app.connection_screen()
+        .wait_until_interactive(LAUNCH_SETTLE)
+        .expect("connection screen should settle into an operable state");
+    (guard, app)
+}
+
 /// The start-up auto-connect has to time out against a signaling server that
 /// is not there, which takes longer than an ordinary UI transition.
 const LAUNCH_SETTLE: Duration = Duration::from_secs(30);
@@ -1299,10 +1312,11 @@ fn the_diagnostics_tab_offers_to_open_the_log_folder() {
     assert!(button.is_enabled().unwrap());
 }
 
-/// Nobody is asked about usage reporting: it is off, nothing pops up on the
-/// first launch, and the install ID does not exist until the user turns it on.
+/// Nobody is asked about usage reporting: nothing pops up on the first launch,
+/// and the setting is what the build starts with. This build is the beta
+/// (`debug-remote`), which starts with it on.
 #[test]
-fn on_the_first_launch_usage_reporting_is_off_and_nothing_asks_about_it() {
+fn on_the_first_launch_usage_reporting_starts_on_in_the_beta_and_nothing_asks_about_it() {
     let (_guard, app) = launch();
 
     let main = app.main_window_html().unwrap();
@@ -1322,8 +1336,27 @@ fn on_the_first_launch_usage_reporting_is_off_and_nothing_asks_about_it() {
         .wait_until_visible(UI_TIMEOUT)
         .expect("the privacy tab should offer the usage reporting switch");
 
-    assert!(!privacy.is_usage_reporting_on().unwrap());
+    assert!(privacy.is_usage_reporting_on().unwrap());
     assert!(!settings.window_html().unwrap().contains("role=\"dialog\""));
+}
+
+/// A user whose saved settings keep it off stays off: nothing is collected and
+/// the install ID does not exist until they turn it on.
+#[test]
+fn when_the_saved_setting_is_off_usage_reporting_stays_off_and_no_install_id_exists() {
+    let (_guard, app) = launch_with_usage_reporting_off();
+
+    app.connection_screen().settings_button().click().unwrap();
+    let settings = app.settings_screen();
+    settings.wait_until_open(UI_TIMEOUT).unwrap();
+    settings.select_tab(SettingsTab::Privacy).unwrap();
+    let privacy = settings.privacy_tab();
+    privacy
+        .usage_reporting_switch()
+        .wait_until_visible(UI_TIMEOUT)
+        .expect("the privacy tab should offer the usage reporting switch");
+
+    assert!(!privacy.is_usage_reporting_on().unwrap());
     assert!(
         !app.usage_state_dir().join("install_id").exists(),
         "no install ID should exist while usage reporting is off"
@@ -1334,7 +1367,7 @@ fn on_the_first_launch_usage_reporting_is_off_and_nothing_asks_about_it() {
 /// and turns it off again: the lines are gone, so is the ID.
 #[test]
 fn turning_usage_reporting_on_shows_what_is_sent_and_turning_it_off_discards_it() {
-    let (_guard, app) = launch();
+    let (_guard, app) = launch_with_usage_reporting_off();
 
     app.connection_screen().settings_button().click().unwrap();
     let settings = app.settings_screen();
@@ -1446,7 +1479,7 @@ fn seq_of(line: &str) -> u64 {
 /// not once per save the app made.
 #[test]
 fn changing_a_setting_while_usage_reporting_is_on_reports_the_new_settings_once() {
-    let (_guard, app) = launch();
+    let (_guard, app) = launch_with_usage_reporting_off();
     with_usage_reporting_on(&app);
 
     let settings = app.settings_screen();
@@ -1482,7 +1515,7 @@ fn changing_a_setting_while_usage_reporting_is_on_reports_the_new_settings_once(
 /// again, once. Needs two input devices, like the scenario that switches them.
 #[test]
 fn choosing_another_input_device_while_usage_reporting_is_on_reports_the_devices() {
-    let (_guard, app) = launch();
+    let (_guard, app) = launch_with_usage_reporting_off();
     with_usage_reporting_on(&app);
 
     let settings = app.settings_screen();
