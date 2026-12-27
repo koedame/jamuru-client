@@ -1,7 +1,7 @@
 //! The install ID and the small files kept next to it.
 //!
-//! Made when the user turns usage reporting on, and discarded when they turn
-//! it off. It lives in its own directory, apart from `config.toml` (the
+//! Made while usage reporting is on, and discarded when the user turns it
+//! off. It lives in its own directory, apart from `config.toml` (the
 //! settings are sent whole, so nothing else may sit in that file) and from
 //! `device_identity.json` (the ID is not tied to the device's key: turning
 //! reporting off and on again gives a new one).

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::network::{AddressCandidate, CandidateType, LinkSnapshot};
 
-use super::event::{EndReason, SessionEnd};
+use super::event::{EndReason, SessionEnd, UpnpResult};
 
 /// How many of the user's own addresses one session line carries at most.
 const MAX_LOCAL_IPS: usize = 16;
@@ -32,6 +32,9 @@ pub struct SessionTally {
     last_xrun_total: u64,
     last_giveup_total: u64,
     last_fec_total: u64,
+    link_failures: u32,
+    last_link_failure_total: u64,
+    upnp: Option<UpnpResult>,
     participants: u32,
     peers_max: u32,
     link: LinkSnapshot,
@@ -60,6 +63,9 @@ impl SessionTally {
             last_xrun_total: 0,
             last_giveup_total: 0,
             last_fec_total: 0,
+            link_failures: 0,
+            last_link_failure_total: 0,
+            upnp: None,
             participants: 0,
             peers_max: 0,
             link: LinkSnapshot::default(),
@@ -126,6 +132,21 @@ impl SessionTally {
                 }
             }
         }
+    }
+
+    /// How asking the user's router to forward the audio port went, as the room was told
+    /// the address. `None` clears it, for an address told without asking anyone.
+    pub fn set_upnp(&mut self, result: Option<UpnpResult>) {
+        self.upnp = result;
+    }
+
+    /// The failed-link total a counter that restarts from zero shows now (see
+    /// [`Self::add_reconnects_total`]).
+    pub fn add_link_failures_total(&mut self, total: u64) {
+        let new = counter_growth(&mut self.last_link_failure_total, total);
+        self.link_failures = self
+            .link_failures
+            .saturating_add(u32::try_from(new).unwrap_or(u32::MAX));
     }
 
     /// How many people are in the room now, the user included.
@@ -211,6 +232,9 @@ impl SessionTally {
             xrun_count: self.xrun_count,
             route: self.link.route,
             route_confirmed: self.link.route_confirmed,
+            route_origin: self.link.route_origin,
+            upnp: self.upnp,
+            link_failures: self.link_failures,
             connect_ms: self.link.connect_ms,
             first_audio_ms: self.link.first_audio_ms,
             local_ips: self.local_ips.clone(),

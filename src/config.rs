@@ -141,6 +141,12 @@ pub fn validate_peer_name(name: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
+/// What [`AppConfig::usage_reporting_on`] answers until the user chooses: on
+/// only in a beta build. Reporting still waits for the terms of use.
+pub const fn default_usage_reporting() -> bool {
+    cfg!(feature = "usage-reporting-default-on")
+}
+
 fn default_sample_rate() -> u32 {
     DEFAULT_SAMPLE_RATE
 }
@@ -279,10 +285,12 @@ pub struct AppConfig {
     #[serde(default)]
     pub language: Option<String>,
 
-    /// Whether the app may tell the jamuru server how it runs (`telemetry`).
-    /// Off unless the user turns it on.
-    #[serde(default)]
-    pub usage_reporting: bool,
+    /// The user's choice on telling the jamuru server how the app runs
+    /// (`telemetry`). `None` until they choose, and then not written to the
+    /// file, so a beta build's starting value never carries into a release
+    /// build. Read it through [`AppConfig::usage_reporting_on`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_reporting: Option<bool>,
 
     /// Whether the app installs a new release by itself. On unless
     /// the user turns it off in `config.toml`.
@@ -356,7 +364,7 @@ impl Default for AppConfig {
             output_limiter: true,
             wasapi_mode: WasapiMode::default(),
             language: None,
-            usage_reporting: false,
+            usage_reporting: None,
             auto_update: true,
             buffer_asks: crate::network::buffer_request::Policy::default(),
             terms_version: None,
@@ -367,6 +375,22 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn usage_reporting_on(&self) -> bool {
+        self.usage_reporting.unwrap_or_else(default_usage_reporting)
+    }
+
+    pub fn with_usage_reporting_resolved(mut self) -> Self {
+        self.usage_reporting = Some(self.usage_reporting_on());
+        self
+    }
+
+    pub fn after_damaged_file() -> Self {
+        Self {
+            usage_reporting: Some(false),
+            ..Self::default()
+        }
+    }
+
     /// Whether the user has agreed to the terms of use in force
     /// ([`TERMS_VERSION`]).
     pub fn terms_accepted(&self) -> bool {
@@ -587,8 +611,8 @@ pub struct LoadedConfig {
 /// [`load_config`], but a damaged file does not stop the start: it is renamed
 /// to `config.toml.bak` (`.bak2`, ... when that is taken) and the defaults are
 /// used, so the next save cannot overwrite what the user had written.
-/// A missing file yields the defaults quietly. Fails only when the damaged
-/// file cannot be moved aside - the caller must then not save.
+/// A missing file yields the defaults quietly. Fails only when the damaged file
+/// cannot be moved aside or replaced - the caller must then not save.
 pub fn load_config_or_set_aside() -> Result<LoadedConfig, String> {
     load_config_or_set_aside_from(&config_path().ok_or(ConfigError::NoDirectory)?)
 }
@@ -632,8 +656,19 @@ fn load_or_set_aside(
                 reason,
             };
             tracing::warn!("{set_aside}");
+            let config = AppConfig::after_damaged_file();
+            if let Err(e) = save_config_to(path, &config) {
+                let SetAside { from, to, reason } = set_aside;
+                let restored = fs::rename(&to, &from).map_or_else(
+                    |back| format!("; it is left at {to:?}: {back}"),
+                    |()| String::new(),
+                );
+                return Err(format!(
+                    "{reason}; and fresh settings could not be written: {e}{restored}"
+                ));
+            }
             Ok(LoadedConfig {
-                config: AppConfig::default(),
+                config,
                 set_aside: Some(set_aside),
             })
         }
@@ -1226,11 +1261,37 @@ mod tests {
 
         let loaded = load_config_or_set_aside_from(&path).unwrap();
 
-        assert_eq!(loaded.config, AppConfig::default());
+        assert_eq!(loaded.config, AppConfig::after_damaged_file());
         let set_aside = loaded.set_aside.expect("the file was set aside");
         assert_eq!(set_aside.to, dir.path().join("config.toml.bak"));
         assert_eq!(fs::read_to_string(&set_aside.to).unwrap(), "preset = [");
-        assert!(!path.exists(), "the next save writes a fresh file");
+    }
+
+    #[test]
+    fn when_a_damaged_file_was_set_aside_the_next_load_still_has_usage_reporting_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "preset = [").unwrap();
+
+        load_config_or_set_aside_from(&path).unwrap();
+        let next = load_config_or_set_aside_from(&path).unwrap();
+
+        assert_eq!(next.config.usage_reporting, Some(false));
+        assert_eq!(next.set_aside, None);
+    }
+
+    #[test]
+    fn when_fresh_settings_cannot_be_written_the_damaged_file_stays_where_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "preset = [").unwrap();
+        fs::create_dir(path.with_extension("toml.partial")).unwrap();
+
+        let result = load_config_or_set_aside_from(&path);
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "preset = [");
+        assert!(!dir.path().join("config.toml.bak").exists());
     }
 
     #[test]

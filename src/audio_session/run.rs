@@ -927,6 +927,7 @@ pub(super) async fn run(
                 }
                 Ok(Err(e)) => {
                     tracing::warn!("The audio link to {} could not be set up: {}", link.peer, e);
+                    shared.link_failures.fetch_add(1, Ordering::Relaxed);
                     link.report.set_state("failed", None);
                     LinkStage::Down
                 }
@@ -936,6 +937,7 @@ pub(super) async fn run(
                         link.peer,
                         e
                     );
+                    shared.link_failures.fetch_add(1, Ordering::Relaxed);
                     link.report.set_state("failed", None);
                     LinkStage::Down
                 }

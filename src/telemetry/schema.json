@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/koedame/jamuru-client/src/telemetry/schema.json",
   "title": "jamuru usage log line",
-  "description": "One line of the usage log the app sends when the user turns 'usage reporting' on. Every line is one JSON object: the envelope below plus the fields of its event. Values not listed here are rejected.",
+  "description": "One line of the usage log the app sends while 'usage reporting' is on. Every line is one JSON object: the envelope below plus the fields of its event. Values not listed here are rejected.",
   "type": "object",
   "$ref": "#/$defs/envelope",
   "oneOf": [
@@ -36,7 +36,7 @@
         },
         "seq": { "type": "integer", "minimum": 0, "description": "Counter within one launch." },
         "event": { "enum": ["app_start", "audio_env", "session_start", "session_end", "error", "crash", "hang"] },
-        "install_id": { "$ref": "#/$defs/id", "description": "16 random bytes made when the user turns usage reporting on; discarded when they turn it off." },
+        "install_id": { "$ref": "#/$defs/id", "description": "16 random bytes made while usage reporting is on; discarded when the user turns it off." },
         "launch_id": { "$ref": "#/$defs/id", "description": "16 random bytes made at every launch." },
         "session_id": {
           "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }],
@@ -127,6 +127,9 @@
         "xrun_count": { "type": "integer", "minimum": 0 },
         "route": { "enum": ["lan", "public", "loopback"], "description": "The kind of address the audio went to on the last link the session brought up." },
         "route_confirmed": { "type": "boolean", "description": "Whether that address was picked because it answered a probe." },
+        "route_origin": { "enum": ["host", "stun", "router_mapped"], "description": "How the peer came to publish that address: one of its own interfaces, the public address a STUN server saw, or a port its router was asked to forward (UPnP). Absent when the peer did not publish it as a candidate." },
+        "upnp": { "enum": ["opened", "off", "no_router", "not_public", "refused", "timed_out"], "description": "How asking the user's own router to forward the audio port went: the router forwards it, the setting is off, no router answered, the router is behind another NAT, the router refused, or it did not answer in time. Only the kind of answer; never an address, a port or the router's make." },
+        "link_failures": { "type": "integer", "minimum": 0, "description": "How many links to a peer never came up: the check of the peer's addresses ended in an error or ended early." },
         "connect_ms": { "type": "integer", "minimum": 0, "maximum": 3600000, "description": "From starting to connect to the link going up." },
         "first_audio_ms": { "type": "integer", "minimum": 0, "maximum": 3600000, "description": "From the link going up to the first audio packet." },
         "local_ips": {
