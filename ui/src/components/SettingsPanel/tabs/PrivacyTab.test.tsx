@@ -58,7 +58,7 @@ describe('PrivacyTab usage reporting section', () => {
     expect(section).toHaveTextContent('Sent: app version, OS, CPU and memory, audio device names');
     expect(section).toHaveTextContent('your own IP addresses');
     expect(section).toHaveTextContent(
-      'Never sent: display name, room history, machine identifier, anything about the other people in the room (their IP addresses included), audio, chat.'
+      'Never sent: display name, room history, machine identifier, the IP addresses or names of the other people in the room, audio, chat.'
     );
     expect(section).toHaveTextContent("Taro's AirPods");
     expect(section).toHaveTextContent('discards the ID');
