@@ -866,6 +866,7 @@ struct StreamWorkerContext {
     descriptors: Box<[libc::pollfd]>,
     transfer_buffer: Box<[u8]>,
     poll_timeout: i32,
+    catching_up: bool,
 }
 
 impl StreamWorkerContext {
@@ -916,6 +917,7 @@ impl StreamWorkerContext {
             descriptors,
             transfer_buffer,
             poll_timeout,
+            catching_up: false,
         }
     }
 }
@@ -1089,10 +1091,12 @@ fn poll_for_period(
     let StreamWorkerContext {
         ref mut descriptors,
         ref poll_timeout,
+        ref mut catching_up,
         ..
     } = *ctxt;
 
-    let res = alsa::poll::poll(descriptors, *poll_timeout)?;
+    let timeout = if *catching_up { 0 } else { *poll_timeout };
+    let res = alsa::poll::poll(descriptors, timeout)?;
     if res == 0 {
         // Timeout expired with no events. Query PCM state to handle cases where
         // POLLERR/POLLHUP was not delivered before the timeout fired (e.g. some
@@ -1111,7 +1115,8 @@ fn poll_for_period(
             // Suspend with POLLHUP/POLLERR missed: attempt hardware resume.
             alsa::pcm::State::Suspended => return try_resume(&stream.handle),
             alsa::pcm::State::Running | alsa::pcm::State::Prepared => {
-                assume_ready_in_case_the_wakeup_was_lost(&mut descriptors[1..])
+                assume_ready_in_case_the_wakeup_was_lost(&mut descriptors[1..]);
+                *catching_up = true;
             }
             _ => return Ok(Poll::Pending),
         }
@@ -1125,6 +1130,7 @@ fn poll_for_period(
     let revents = stream.handle.revents(&descriptors[1..])?;
     // No events: spurious wakeup, poll again.
     if revents.is_empty() {
+        *catching_up = false;
         return Ok(Poll::Pending);
     }
     // POLLHUP/POLLNVAL: the device has been disconnected.
@@ -1154,6 +1160,7 @@ fn poll_for_period(
     // Compare in Frames (i64) so that a negative avail_frames from a buggy driver
     // naturally fails the guard rather than wrapping to a huge usize that passes it.
     if avail_frames < stream.period_size as alsa::pcm::Frames {
+        *catching_up = false;
         return Ok(Poll::Pending);
     }
 

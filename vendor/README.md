@@ -19,6 +19,9 @@ a second of silence each time.
 - A stream opened without a timeout now waits at most two periods (and not less than 10 ms).
 - When the wait runs out on a running or prepared stream, the events are claimed as ready. That makes
   the plugin look again at what it has, and a period is processed only if one is really there.
+- The stream then keeps going without waiting until less than a period is left. The plugin signals
+  only when its state changes, so it recovers only after it has seen the stream caught up. Handling
+  one period per time limit would leave it silent for good, with the audio arriving far too slowly.
 
 ### Changing the copy
 
