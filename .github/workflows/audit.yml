@@ -54,8 +54,14 @@ jobs:
       - name: Audit the core library
         run: cargo audit --file Cargo.lock
 
+      # RUSTSEC-2026-0724 is ignored for the app only. The core library, which
+      # talks to rtkit on the system bus, takes a fixed zbus. The app also gets
+      # zbus 5 from tauri-plugin-single-instance, which has no release on zbus 6
+      # for Tauri 2 and only uses the session bus, where the peers that could
+      # send it such a message already run as the same user. Drop the flag when
+      # the plugin moves to zbus >= 6.9.
       - name: Audit the app
-        run: cargo audit --file src-tauri/Cargo.lock
+        run: cargo audit --file src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
 
       - name: Audit the e2e crate
         run: cargo audit --file tests/e2e/Cargo.lock
