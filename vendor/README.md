@@ -29,9 +29,13 @@ a second of silence each time.
 path dependency does not use (`.gitattributes` keeps a checkout from rewriting their line endings). After an intended change, compare the difference against the published
 crate and put the new hash in the test (the failure message of the test shows it).
 
+`cargo audit` and Dependabot skip path dependencies, so
+`scripts/audit-vendored.sh` audits each copy here under its crates.io name and
+version; the Audit workflow runs it.
+
 ### When to remove it
 
-Remove `cpal/` and the two `[patch.crates-io]` entries when every distribution the app supports ships
+Remove `cpal/`, the two `[patch.crates-io]` entries and the audit step when every distribution the app supports ships
 PipeWire 1.2.0 or later (or the fix backported), or when a cpal release recovers from a lost wake-up
 by itself. A version update of cpal has to bring the change along: a patch whose version no longer
 matches is silently unused, which `tests/vendored_cpal_test.rs` catches.
