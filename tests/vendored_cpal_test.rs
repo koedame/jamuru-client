@@ -1,7 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-const REVIEWED_TREE: &str = "07b880b045de13ae998b45c6d6ceb7703217f22b77a6803d7d626787541db0b4";
+const REVIEWED_TREE: &str = "a51c91965be391f48ec7baabf3cc07a877d0061d0362ad1520fbf84763c940a3";
 
 fn cpal_entries(lockfile: &str) -> Vec<String> {
     let path = format!("{}/{lockfile}", env!("CARGO_MANIFEST_DIR"));

@@ -1098,6 +1098,7 @@ fn poll_for_period(
     let timeout = if *catching_up { 0 } else { *poll_timeout };
     let res = alsa::poll::poll(descriptors, timeout)?;
     if res == 0 {
+        *catching_up = false;
         // Timeout expired with no events. Query PCM state to handle cases where
         // POLLERR/POLLHUP was not delivered before the timeout fired (e.g. some
         // power-management suspend paths or VM/container ALSA shims).
