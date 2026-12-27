@@ -17,7 +17,9 @@
 # forgets an idle TCP connection, waits there alone for longer than that, and a second CLI joins.
 # Both have to hear each other. The signaling server is the one the CLI's tests run.
 #
-# Needs docker and the ability to give a container NET_ADMIN.
+# Needs docker and the ability to give a container NET_ADMIN. Nothing from this checkout is
+# bind-mounted: the binaries are copied into the containers, and the two peers trade their offers
+# through a docker volume (kept with NAT_LAB_KEEP=1, as the containers are).
 #
 # What the routers can and cannot be: the kernel gives a port per destination *address and port*
 # only with --random. "sequential" is a port per destination *address* (a rule per address, in a
@@ -33,6 +35,7 @@ wan=jamuru-nat-wan-$suffix
 lan_a=jamuru-nat-lan-a-$suffix
 lan_b=jamuru-nat-lan-b-$suffix
 prefix=jamuru-nat-$suffix
+lab_volume=jamuru-nat-lab-$suffix
 router_image=jamuru-nat-router:lab
 client_image=jamuru-nat-client:lab
 stun_ips="${wan_prefix}11 ${wan_prefix}12 ${wan_prefix}13"
@@ -52,6 +55,7 @@ fail=0
 cleanup() {
   docker rm -f "$prefix-stun" "$prefix-router-a" "$prefix-router-b" "$prefix-a" "$prefix-b" \
     >/dev/null 2>&1 || true
+  docker volume rm "$lab_volume" >/dev/null 2>&1 || true
   docker network rm "$wan" "$lan_a" "$lan_b" >/dev/null 2>&1 || true
 }
 [ -n "${NAT_LAB_KEEP:-}" ] || trap cleanup EXIT
@@ -77,15 +81,24 @@ start_router() {
   docker start "$prefix-router-$side" >/dev/null
 }
 
-start_client() { # start_client <a|b> <peer args...>; connect_at_a / connect_at_b: epoch ms to connect at
+create_with_binary() { # create_with_binary <name> <binary> <docker create args...>
+  local name=$1 binary=$2; shift 2
+  docker create --name "$name" "$@" >/dev/null
+  docker cp "$binary" "$name":/bin-under-test
+}
+
+start_with_binary() { # start_with_binary <name> <binary> <docker create args...>
+  create_with_binary "$@"
+  docker start "$1" >/dev/null
+}
+
+create_client() { # create_client <a|b> <peer args...>; /connect-at, if copied in before the start, is added to them
   local side=$1; shift
-  local at_var=connect_at_$side connect_arg=""
-  if [ -n "${!at_var:-}" ]; then connect_arg="--connect-at-ms ${!at_var}"; fi
   local lan=$lan_a net=1 other=b
   if [ "$side" = b ]; then lan=$lan_b net=2 other=a; fi
-  docker run -d --name "$prefix-$side" --cap-add NET_ADMIN --network "$lan" --ip "10.78.$net.10" \
-    -v "$peer_bin":/peer:ro -v "$work":/lab "$client_image" \
-    sh -c "ip route replace default via 10.78.$net.2 && exec /peer --name $side --peer $other --dir /lab --stun $stun_arg --settle-secs $settle --audio-secs $audio $connect_arg ${NAT_LAB_PEER_ARGS:-} \"\$@\"" sh "$@" >/dev/null
+  create_with_binary "$prefix-$side" "$peer_bin" --cap-add NET_ADMIN --network "$lan" --ip "10.78.$net.10" \
+    -v "$lab_volume":/lab "$client_image" \
+    sh -c "ip route replace default via 10.78.$net.2 && exec /bin-under-test --name $side --peer $other --dir /lab --stun $stun_arg --settle-secs $settle --audio-secs $audio \$(cat /connect-at 2>/dev/null) ${NAT_LAB_PEER_ARGS:-} \"\$@\"" sh "$@"
 }
 
 # run_case <name> <a mode> <b mode> <gap> <expected: heard|silent> [skew ms] [records: a|b|ab] [patient] [moved: a|b] [no-restun] [joined: a|b]
@@ -113,24 +126,32 @@ run_case() {
   docker network create --subnet "${wan_prefix}0/24" "$wan" >/dev/null
   docker network create --internal --subnet 10.78.1.0/24 "$lan_a" >/dev/null
   docker network create --internal --subnet 10.78.2.0/24 "$lan_b" >/dev/null
-  docker create --name "$prefix-stun" --cap-add NET_ADMIN --network "$wan" --ip "${wan_prefix}11" \
-    -v "$stun_bin":/stun:ro "$client_image" \
-    sh -c "ip addr add ${wan_prefix}12/24 dev eth0; ip addr add ${wan_prefix}13/24 dev eth0; ip addr add ${wan_prefix}14/24 dev eth0; ip addr add ${wan_prefix}15/24 dev eth0; exec /stun $(for ip in $stun_ips ${wan_prefix}14 ${wan_prefix}15; do printf '%s:3478 ' "$ip"; done)" >/dev/null
-  docker start "$prefix-stun" >/dev/null
+  docker volume create "$lab_volume" >/dev/null
+  start_with_binary "$prefix-stun" "$stun_bin" --cap-add NET_ADMIN --network "$wan" --ip "${wan_prefix}11" \
+    "$client_image" \
+    sh -c "ip addr add ${wan_prefix}12/24 dev eth0; ip addr add ${wan_prefix}13/24 dev eth0; ip addr add ${wan_prefix}14/24 dev eth0; ip addr add ${wan_prefix}15/24 dev eth0; exec /bin-under-test $(for ip in $stun_ips ${wan_prefix}14 ${wan_prefix}15; do printf '%s:3478 ' "$ip"; done)"
+  # copying a binary takes seconds: done before any clock the case depends on starts
+  local args_a=() args_b=()
+  [ "$joined" != a ] || args_a=(--advertised-just-now)
+  [ "$joined" != b ] || args_b=(--advertised-just-now)
+  create_client a "${args_a[@]}"
+  create_client b "${args_b[@]}"
   local move_ms=""
   if [ "$moved" != - ]; then move_ms=$(( $(date +%s%3N) + 9000 )); fi
   start_router a ${move_ms:+$([ "$moved" = a ] && echo "-e MOVE_AT_MS=$move_ms")} -e MODE="$mode_a" -e GAP="$gap" -e PORTSET_MIDDLE=5 -e PORTSET_BLOCKS=3,10,17,24,31,38,45,52 -e SAMPLE=1 -e RECORD_UNSOLICITED="$([[ $record == *a* ]] && echo 1 || echo 0)"
   start_router b ${move_ms:+$([ "$moved" = b ] && echo "-e MOVE_AT_MS=$move_ms")} -e MODE="$mode_b" -e GAP="$gap" -e PORTSET_MIDDLE=5 -e PORTSET_BLOCKS=3,10,17,24,31,38,45,52 -e SAMPLE=1 -e RECORD_UNSOLICITED="$([[ $record == *b* ]] && echo 1 || echo 0)"
   sleep 1.5
-  connect_at_a="" connect_at_b=""
   if [ "$skew" != - ]; then
     # far enough on for both to have gathered and traded offers
     local base_ms=$(( $(date +%s%3N) + 6000 ))
     [ -z "$move_ms" ] || base_ms=$(( move_ms + 1500 ))
-    connect_at_b=$base_ms; connect_at_a=$((base_ms + skew))
+    echo "--connect-at-ms $((base_ms + skew))" >"$work/connect-at-a"
+    echo "--connect-at-ms $base_ms" >"$work/connect-at-b"
+    docker cp "$work/connect-at-a" "$prefix-a":/connect-at
+    docker cp "$work/connect-at-b" "$prefix-b":/connect-at
   fi
-  start_client a $([ "$joined" = a ] && echo --advertised-just-now)
-  start_client b $([ "$joined" = b ] && echo --advertised-just-now)
+  docker start "$prefix-a" >/dev/null
+  docker start "$prefix-b" >/dev/null
   for _ in $(seq $(( (60 + settle + audio) * 2 ))); do
     docker logs "$prefix-a" 2>&1 | grep -q '^DONE' && docker logs "$prefix-b" 2>&1 | grep -q '^DONE' && break
     sleep 0.5
@@ -181,25 +202,16 @@ run_case() {
   grep -h "^GATHER_MS\|^AUDIO" <<<"$log_b" | sed "s/^/    b: /"
 }
 
-start_with_binary() { # start_with_binary <name> <binary> <docker create args...>
-  local name=$1 binary=$2; shift 2
-  docker create --name "$name" "$@" >/dev/null
-  docker cp "$binary" "$name":/bin-under-test
-  docker start "$name" >/dev/null
-}
-
 run_cli_idle_host() {
   local name=cli-idle-host tcp_idle=${NAT_LAB_TCP_IDLE_SECS:-20} alone=60 server=${wan_prefix}11:8080 wan_joiner=${wan_prefix}20
   cleanup
-  work=$work_root/$suffix-$name
-  rm -rf "$work"; mkdir -p "$work"
   docker network create --subnet "${wan_prefix}0/24" "$wan" >/dev/null
   docker network create --internal --subnet 10.78.1.0/24 "$lan_a" >/dev/null
   docker network create --internal --subnet 10.78.2.0/24 "$lan_b" >/dev/null
   start_with_binary "$prefix-stun" "$signaling_bin" --network "$wan" --ip "${wan_prefix}11" \
     "$client_image" /bin-under-test "$server"
-  start_router a -e MODE=cone -e TCP_IDLE=$tcp_idle \
-    --sysctl net.netfilter.nf_conntrack_tcp_timeout_established=$tcp_idle \
+  start_router a -e MODE=cone -e TCP_IDLE="$tcp_idle" \
+    --sysctl net.netfilter.nf_conntrack_tcp_timeout_established="$tcp_idle" \
     --sysctl net.netfilter.nf_conntrack_tcp_loose=0
   sleep 1.5
   local audio_args="--preset balanced --sample-rate 48000"
@@ -275,6 +287,11 @@ for line in "${cases[@]}"; do
 done
 if [ "$#" -eq 0 ] || printf '%s\n' "$@" | grep -qx cli-idle-host; then
   run_cli_idle_host
+fi
+
+if [ "${#results[@]}" -eq 0 ]; then
+  echo "no case ran (no case is named: $*)" >&2
+  exit 1
 fi
 
 echo

@@ -448,6 +448,8 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    outputs:
+      superseded_by: ${{ steps.newer.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -540,10 +542,25 @@ jobs:
           done | sort -k2 > SHA256SUMS
           cat SHA256SUMS
 
+      - name: Look for a newer release of this channel
+        id: newer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          newer=$(scripts/newer-release.sh "${TAG}")
+          echo "tag=${newer}" >> "${GITHUB_OUTPUT}"
+          if [ -n "${newer}" ]; then
+            echo "::notice::${newer} is already published; not publishing ${TAG}"
+          fi
+
       # A signed record of which commit and workflow built each file, checked
       # with `gh attestation verify <file> --repo koedame/jamuru-client`.
       # This does not touch the update signature (`.sig`).
       - name: Attest build provenance
+        if: steps.newer.outputs.tag == ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -558,6 +575,7 @@ jobs:
             SHA256SUMS
 
       - name: Create Release
+        if: steps.newer.outputs.tag == ''
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
@@ -609,6 +627,7 @@ jobs:
     name: Update the beta update channel
     runs-on: ubuntu-latest
     needs: [prepare, release]
+    if: needs.release.outputs.superseded_by == ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -627,6 +646,9 @@ jobs:
     name: Update Homebrew Cask
     runs-on: ubuntu-latest
     needs: [prepare, release]
+    if: needs.release.outputs.superseded_by == ''
+    permissions:
+      contents: read
     # The token that pushes to the tap is in this environment, which admits
     # `main` and `v*` tags only.
     environment: tap-publish
@@ -699,6 +721,7 @@ jobs:
       - name: Push to homebrew-tap
         env:
           TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
@@ -710,16 +733,9 @@ jobs:
           # The token ends up in tap/.git/config, so this checkout must
           # never be uploaded as an artifact.
           git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/koedame/homebrew-tap.git" tap
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          CASK_TOKEN=$(cat ../cask-token)
-          mkdir -p Casks
-          cp ../cask.rb "Casks/${CASK_TOKEN}.rb"
-          git add "Casks/${CASK_TOKEN}.rb"
-          # `--allow-empty` keeps a re-run on the same tag idempotent.
-          git commit --allow-empty -m "Update ${CASK_TOKEN} cask to ${TAG#v}"
-          git push
+          git -C tap config user.name "github-actions[bot]"
+          git -C tap config user.email "github-actions[bot]@users.noreply.github.com"
+          scripts/publish-cask.sh "${TAG}" "$(cat cask-token)" cask.rb tap
 
   # Only the newest release of a channel stays on the releases page: an older
   # build may carry a flaw that someone who installs it would then have (the
