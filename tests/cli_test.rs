@@ -312,6 +312,12 @@ fn tone_frequency(samples: &[f32], sample_rate: u32) -> f32 {
     sample_rate as f32 / periods[periods.len() / 2] as f32
 }
 
+fn save_usage_reporting_off(home: &Path) {
+    let config = config_path(home);
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "usage_reporting = false\n").unwrap();
+}
+
 /// The server's record of who entered has the CLI's version and OS, as it has the app's, and
 /// not what is the person's: the display name, or an audio device while usage reporting is off.
 #[test]
@@ -319,6 +325,7 @@ fn a_cli_entering_a_room_tells_the_server_its_version_and_os_but_not_its_display
     let _alone = one_audio_session_at_a_time();
     let server = FakeSignaling::start();
     let creator_home = tempfile::tempdir().expect("temp HOME");
+    save_usage_reporting_off(creator_home.path());
     let creator_out = creator_home.path().join("played.f32");
     let creator = Running::start(
         creator_home.path(),
@@ -344,6 +351,7 @@ fn a_cli_entering_a_room_tells_the_server_its_version_and_os_but_not_its_display
         .expect("the invite code follows its label")
         .to_string();
     let joiner_home = tempfile::tempdir().expect("temp HOME");
+    save_usage_reporting_off(joiner_home.path());
     let joiner_out = joiner_home.path().join("played.f32");
     let joiner = Running::start(
         joiner_home.path(),

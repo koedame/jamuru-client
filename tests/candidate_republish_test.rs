@@ -123,6 +123,7 @@ impl Audios {
                     peer,
                     candidates,
                     link_key,
+                    ..
                 } => {
                     self.started += 1;
                     let key = link_key;

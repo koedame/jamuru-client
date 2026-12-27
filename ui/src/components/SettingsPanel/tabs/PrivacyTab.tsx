@@ -22,7 +22,6 @@ export interface PrivacyTabProps {
   previousHangAnswered?: boolean;
   /** Whether "send" also attaches the current jamuru.log (true before the app's 1.0.0 release) */
   previousHangAttachesLog?: boolean;
-  /** Whether usage reporting is on (off by default) */
   usageReporting?: boolean;
   /** Turn usage reporting on or off (renders the usage reporting section) */
   onUsageReportingChange?: (enabled: boolean) => void;
