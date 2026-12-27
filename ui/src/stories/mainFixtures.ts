@@ -76,6 +76,8 @@ export function link(peerId: string, up: number, down: number, level: number): P
 
 export const idleRecording = { recording: false, seconds: 0, dropped_frames: 0, self_dropped_frames: 0, file_name: null, last: null, peers: [] };
 
+export const idleAlignment = { on: false, reference: "self", reference_peer: null, extra_ms: 0, own_manual_ms: 0, own_delay_ms: null, latest_ms: null, voices: [] };
+
 export function answers(session: SessionSnapshot, extra: Answers = {}): Answers {
   const peers = session.room?.participants ?? [];
   const mixer: MixerSnapshot = {
@@ -94,6 +96,7 @@ export function answers(session: SessionSnapshot, extra: Answers = {}): Answers 
     update_notice_get: null,
     signaling_get_chat_messages: [],
     recording_status: idleRecording,
+    alignment_status: idleAlignment,
     streaming_status:
       links.length > 0
         ? {
