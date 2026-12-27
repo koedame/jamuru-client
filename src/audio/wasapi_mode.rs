@@ -387,16 +387,19 @@ pub struct OpenedWay {
 pub struct OpenedWays {
     pub input: Option<OpenedWay>,
     pub output: Option<OpenedWay>,
+    #[serde(skip)]
+    pub raised_output_period_us: Option<u32>,
 }
 
 impl OpenedWays {
     /// The periods the input and the output run at, in microseconds. A side
-    /// that is not open through WASAPI, or whose period is not known, is
-    /// `None`.
+    /// whose period is not known is `None`.
     pub fn periods_us(&self) -> (Option<u32>, Option<u32>) {
         (
             self.input.and_then(|way| way.period_us),
-            self.output.and_then(|way| way.period_us),
+            self.output
+                .and_then(|way| way.period_us)
+                .or(self.raised_output_period_us),
         )
     }
 }
@@ -407,6 +410,30 @@ impl OpenedWays {
 /// does not take the replacement's note with it.
 static OPENED: Mutex<[Option<(u64, OpenedWay)>; 2]> = Mutex::new([None, None]);
 static NEXT_NOTE: AtomicU64 = AtomicU64::new(1);
+static RAISED_OUTPUT_PERIOD: Mutex<Option<(u64, u32)>> = Mutex::new(None);
+
+pub(crate) struct NotedPeriod(u64);
+
+pub(crate) fn note_raised_output_period(note: u64, period_us: u32) -> NotedPeriod {
+    let mut raised = RAISED_OUTPUT_PERIOD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if raised.is_none_or(|(current, _)| current < note) {
+        *raised = Some((note, period_us));
+    }
+    NotedPeriod(note)
+}
+
+impl Drop for NotedPeriod {
+    fn drop(&mut self) {
+        let mut raised = RAISED_OUTPUT_PERIOD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if raised.is_some_and(|(current, _)| current == self.0) {
+            *raised = None;
+        }
+    }
+}
 
 fn slot(side: DeviceSide) -> usize {
     match side {
@@ -457,6 +484,10 @@ pub fn opened_ways() -> OpenedWays {
     OpenedWays {
         input: opened[0].map(|(_, way)| way),
         output: opened[1].map(|(_, way)| way),
+        raised_output_period_us: RAISED_OUTPUT_PERIOD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|(_, period_us)| period_us),
     }
 }
 
@@ -963,5 +994,16 @@ mod tests {
         assert_eq!(opened_ways().input, Some(way));
         drop(replacement);
         assert_eq!(opened_ways().input, None);
+    }
+
+    #[test]
+    fn when_an_output_is_opened_with_a_raised_period_it_is_told_until_the_stream_is_closed() {
+        let replaced = note_raised_output_period(next_note(), 2000);
+        let noted = note_raised_output_period(next_note(), 2667);
+
+        drop(replaced);
+        assert_eq!(opened_ways().periods_us().1, Some(2667));
+        drop(noted);
+        assert_eq!(opened_ways().periods_us().1, None);
     }
 }

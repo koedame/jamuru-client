@@ -55,8 +55,8 @@ pub use encryption::{LinkClaim, LinkIdentity, LinkSecurity, Opened, SecureLink, 
 pub use error::{NetworkError, SignalingFailure};
 pub use fec::{FecDecoder, FecEncoder, FecPacket, RecoveredPacket, FEC_GROUP_SIZE};
 pub use latency::{
-    longer_of_buffer_and_period, DownstreamLatency, LatencyBreakdown, LocalLatencyInfo,
-    NetworkLatencyInfo, UpstreamLatency,
+    buffer_info, longer_of_buffer_and_period, DownstreamLatency, LatencyBreakdown,
+    LocalLatencyInfo, NetworkLatencyInfo, UpstreamLatency,
 };
 pub use link_facts::{LinkFacts, LinkRoute, LinkSnapshot, RouteReason};
 pub use mapping_watch::{untold, AskPlan, MappingWatch, MAX_TOLD_MAPPINGS};

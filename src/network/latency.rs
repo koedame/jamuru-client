@@ -71,6 +71,14 @@ pub fn longer_of_buffer_and_period(buffer_ms: f32, period_us: Option<u32>) -> f3
     buffer_ms.max(period_us.map_or(0.0, |us| us as f32 / 1000.0))
 }
 
+pub fn buffer_info(frames: String, buffer_ms: f32, frame_ms: f32) -> String {
+    if buffer_ms > frame_ms + 0.01 {
+        format!("{}, system period {:.1} ms", frames, buffer_ms)
+    } else {
+        frames
+    }
+}
+
 /// Network latency info (measured)
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NetworkLatencyInfo {
@@ -251,6 +259,20 @@ mod tests {
 
         assert!((info.capture_buffer_ms - 10.0).abs() < 0.001);
         assert!((info.playback_buffer_ms - 10.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn when_the_system_period_makes_the_buffer_longer_than_its_frames_the_row_names_the_period() {
+        let row = buffer_info("64 samples".to_string(), 2.0, 64.0 / 48.0);
+
+        assert_eq!(row, "64 samples, system period 2.0 ms");
+    }
+
+    #[test]
+    fn when_the_buffer_is_as_long_as_its_frames_the_row_names_only_the_frames() {
+        let row = buffer_info("64 samples".to_string(), 64.0 / 48.0, 64.0 / 48.0);
+
+        assert_eq!(row, "64 samples");
     }
 
     #[test]
