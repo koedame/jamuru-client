@@ -2,9 +2,9 @@
 //!
 //! It answers `GET /api/v1/signaling` with its own WebSocket, takes the device identity headers
 //! without checking them, and keeps rooms the way the real server does for what the CLI uses:
-//! create, join, list (always empty), publish an address, chat, leave. Whoever publishes an
-//! address is announced at `127.0.0.1` on the port of its audio socket, so two CLIs reach each
-//! other on any machine, whatever interfaces it has.
+//! create, join, list (always empty), publish an address, chat, leave, and a ping, which it
+//! answers. Whoever publishes an address is announced at `127.0.0.1` on the port of its audio
+//! socket, so two CLIs reach each other on any machine, whatever interfaces it has.
 
 #![allow(dead_code)]
 
@@ -12,7 +12,9 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
-use jamjam::network::{AddressCandidate, CandidateType, InviteCode, PeerInfo, SignalingMessage};
+use jamjam::network::{
+    AddressCandidate, CandidateType, InviteCode, PeerInfo, SignalingMessage, PING_TEXT, PONG_TEXT,
+};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
@@ -38,6 +40,10 @@ struct State {
     residents: Vec<PeerInfo>,
     /// The `data` of every `CreateRoom` and `JoinRoom` received, oldest first
     entering: Vec<serde_json::Value>,
+    as_published: bool,
+    pings_in_a_room: usize,
+    entered: usize,
+    deaf_below: usize,
 }
 
 /// The server. Runs until dropped.
@@ -81,18 +87,27 @@ impl FakeSignaling {
     }
 
     fn start_with_residents(residents: Vec<PeerInfo>) -> Self {
+        Self::listen(SocketAddr::from(([127, 0, 0, 1], 0)), residents, false)
+    }
+
+    pub fn start_at(address: SocketAddr) -> Self {
+        Self::listen(address, Vec::new(), true)
+    }
+
+    fn listen(address: SocketAddr, residents: Vec<PeerInfo>, as_published: bool) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .expect("runtime of the fake signaling server");
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the server");
+        let listener = std::net::TcpListener::bind(address).expect("bind the server");
         listener.set_nonblocking(true).expect("non-blocking");
         let addr = listener.local_addr().expect("server address");
         let state = Arc::new(Mutex::new(State {
             rooms: Vec::new(),
             residents,
-            entering: Vec::new(),
+            as_published,
+            ..State::default()
         }));
         let serving = state.clone();
         runtime.spawn(async move {
@@ -111,6 +126,15 @@ impl FakeSignaling {
     /// The `data` of the `CreateRoom` and `JoinRoom` messages received so far, oldest first
     pub fn entering_messages(&self) -> Vec<serde_json::Value> {
         self.state.lock().unwrap().entering.clone()
+    }
+
+    pub fn pings_in_a_room(&self) -> usize {
+        self.state.lock().unwrap().pings_in_a_room
+    }
+
+    pub fn stop_answering_the_connections_made_so_far(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.deaf_below = state.entered + 1;
     }
 
     /// What `--server` takes
@@ -149,20 +173,38 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
     };
     let (mut sink, mut incoming) = ws.split();
     let (tx, mut outgoing) = unbounded_channel::<SignalingMessage>();
+    let (pong, mut pongs) = unbounded_channel::<Message>();
     let writer = tokio::spawn(async move {
-        while let Some(message) = outgoing.recv().await {
-            let json = serde_json::to_string(&message).expect("serialize");
-            if sink.send(Message::Text(json.into())).await.is_err() {
+        loop {
+            let frame = tokio::select! {
+                Some(message) = outgoing.recv() => {
+                    Message::Text(serde_json::to_string(&message).expect("serialize").into())
+                }
+                Some(frame) = pongs.recv() => frame,
+                else => break,
+            };
+            if sink.send(frame).await.is_err() {
                 break;
             }
         }
     });
 
     let mut me: Option<(String, Uuid)> = None;
+    let mut entry_number = 0;
     while let Some(Ok(frame)) = incoming.next().await {
         let Message::Text(text) = frame else {
             continue;
         };
+        if text.as_str() == PING_TEXT {
+            let mut state = state.lock().unwrap();
+            if me.is_some() {
+                state.pings_in_a_room += 1;
+            }
+            if entry_number == 0 || entry_number >= state.deaf_below {
+                let _ = pong.send(Message::Text(PONG_TEXT.into()));
+            }
+            continue;
+        }
         let Ok(message) = serde_json::from_str::<SignalingMessage>(&text) else {
             continue;
         };
@@ -171,6 +213,8 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
             message,
             SignalingMessage::CreateRoom { .. } | SignalingMessage::JoinRoom { .. }
         ) {
+            state.entered += 1;
+            entry_number = state.entered;
             if let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) {
                 state.entering.push(frame["data"].clone());
             }
@@ -254,16 +298,23 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
                 let Some((room_id, peer_id)) = &me else {
                     continue;
                 };
-                // The app's own socket's port: its host candidate's
-                let Some(port) = candidates
-                    .iter()
-                    .find(|c| c.candidate_type == CandidateType::Host)
-                    .or(candidates.first())
-                    .map(|c| c.address.port())
-                else {
-                    continue;
+                let announced = if state.as_published {
+                    candidates
+                } else {
+                    // The app's own socket's port: its host candidate's
+                    let Some(port) = candidates
+                        .iter()
+                        .find(|c| c.candidate_type == CandidateType::Host)
+                        .or(candidates.first())
+                        .map(|c| c.address.port())
+                    else {
+                        continue;
+                    };
+                    vec![AddressCandidate::host(SocketAddr::from((
+                        [127, 0, 0, 1],
+                        port,
+                    )))]
                 };
-                let address = SocketAddr::from(([127, 0, 0, 1], port));
                 let Some(room) = state.rooms.iter_mut().find(|room| &room.id == room_id) else {
                     continue;
                 };
@@ -272,7 +323,7 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
                     .iter_mut()
                     .find(|member| &member.info.id == peer_id)
                     .map(|member| {
-                        member.info.candidates = vec![AddressCandidate::host(address)];
+                        member.info.candidates = announced;
                         member.info.clone()
                     })
                 else {

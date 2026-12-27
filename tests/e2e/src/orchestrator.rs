@@ -113,23 +113,6 @@ impl TestOrchestrator {
         result
     }
 
-    /// Run a loopback test through a real jamuru process on `node`
-    ///
-    /// Driving the audio path of a separate process needs virtual audio devices
-    /// bound to it. The in-process audio path is already covered by
-    /// `scenarios::loopback`, which runs the production codec, packet, jitter
-    /// buffer and PLC types.
-    pub async fn run_loopback_test(&mut self, node: TestNode) -> TestResult {
-        let scenario = format!("loopback-{:?}", node.platform);
-        info!("Starting loopback test: {}", scenario);
-
-        TestResult::not_implemented(
-            scenario,
-            "needs virtual audio devices bound to a spawned jamuru process; \
-             the in-process audio path is covered by scenarios::loopback",
-        )
-    }
-
     /// Cleanup all running processes
     async fn cleanup(&mut self) {
         for (id, mut process) in self.processes.drain() {

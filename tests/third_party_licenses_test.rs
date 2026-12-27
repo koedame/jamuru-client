@@ -11,6 +11,7 @@
 //! `cargo test`. The dependency licenses themselves are checked by
 //! `cargo deny check licenses` (deny.toml) in CI.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -79,5 +80,30 @@ fn every_mpl_licensed_crate_comes_with_where_its_source_is() {
             notices.contains(&format!("https://crates.io/crates/{crate_name}/")),
             "{crate_name} (MPL-2.0) has no source location in THIRD_PARTY_LICENSES.md"
         );
+    }
+}
+
+#[test]
+fn the_license_checks_cover_every_target_a_release_is_built_for() {
+    let released: BTreeSet<String> = read(".github/workflows/release.yml")
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("target: "))
+        .map(str::to_owned)
+        .collect();
+    assert!(!released.is_empty(), "no target found in release.yml");
+
+    for policy in ["deny.toml", "about.toml"] {
+        let text = read(policy);
+        let checked: BTreeSet<String> = text
+            .split_once("targets = [")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .unwrap_or_else(|| panic!("{policy} has no targets list"))
+            .0
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(checked, released, "targets in {policy}");
     }
 }

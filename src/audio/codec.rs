@@ -19,15 +19,6 @@ pub enum CodecType {
 }
 
 impl CodecType {
-    /// Get codec type from flags byte value
-    pub fn from_flags(value: u8) -> Self {
-        match value & 0b11 {
-            0 => CodecType::Pcm,
-            1 => CodecType::Opus,
-            _ => CodecType::Pcm,
-        }
-    }
-
     /// Get flags byte value for this codec type
     pub fn to_flags(&self) -> u8 {
         match self {
@@ -209,43 +200,6 @@ pub(super) fn quantize(sample: f32) -> (i32, bool) {
     // `as` saturates and turns NaN into 0, which is what is wanted here
     let value = (sample * PCM_FULL_SCALE).round() as i32;
     (value.clamp(-(1 << 23), (1 << 23) - 1), clipped)
-}
-
-/// The sample count of 24-bit PCM `data`, or an error if it is not whole samples
-fn pcm24_sample_count(data: &[u8]) -> Result<usize, CodecError> {
-    #[allow(clippy::manual_is_multiple_of)]
-    if data.len() % PCM_BYTES_PER_SAMPLE != 0 {
-        return Err(CodecError::InvalidData(format!(
-            "PCM data length {} is not a multiple of {}",
-            data.len(),
-            PCM_BYTES_PER_SAMPLE
-        )));
-    }
-    Ok(data.len() / PCM_BYTES_PER_SAMPLE)
-}
-
-/// Decode 24-bit signed little-endian PCM into `output`, returning the number of samples written
-///
-/// # Errors
-/// [`CodecError::InvalidData`] if `data` is not a whole number of samples,
-/// [`CodecError::InvalidFrameSize`] if `output` is too small.
-pub fn decode_pcm24(data: &[u8], output: &mut [f32]) -> Result<usize, CodecError> {
-    let sample_count = pcm24_sample_count(data)?;
-    if output.len() < sample_count {
-        return Err(CodecError::InvalidFrameSize {
-            expected: sample_count,
-            actual: output.len(),
-        });
-    }
-    for (slot, bytes) in output
-        .iter_mut()
-        .zip(data.as_chunks::<PCM_BYTES_PER_SAMPLE>().0)
-    {
-        // Put the three bytes at the top of an i32 and shift back down: the shift carries the sign
-        let value = i32::from_le_bytes([0, bytes[0], bytes[1], bytes[2]]) >> 8;
-        *slot = value as f32 / PCM_FULL_SCALE;
-    }
-    Ok(sample_count)
 }
 
 /// PCM codec: 24-bit integers, packed without loss
@@ -612,10 +566,6 @@ mod tests {
     fn test_codec_type_flags() {
         assert_eq!(CodecType::Pcm.to_flags(), 0);
         assert_eq!(CodecType::Opus.to_flags(), 1);
-
-        assert_eq!(CodecType::from_flags(0), CodecType::Pcm);
-        assert_eq!(CodecType::from_flags(1), CodecType::Opus);
-        assert_eq!(CodecType::from_flags(2), CodecType::Pcm); // Unknown defaults to PCM
     }
 
     #[test]

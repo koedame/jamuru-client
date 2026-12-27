@@ -158,6 +158,7 @@ jobs:
         run: |
           set -o pipefail
           cargo test --features network-local two_node -- \
+            --ignored \
             --test-threads=1 \
             --nocapture 2>&1 | tee test.log
           ./scripts/require-tests-ran.sh test.log 1

@@ -33,19 +33,6 @@ pub trait AudioResampler: Send {
     }
 }
 
-/// Passthrough resampler for same sample rate (no conversion)
-pub struct PassthroughResampler;
-
-impl AudioResampler for PassthroughResampler {
-    fn process(&mut self, input: &[f32]) -> Result<Vec<f32>, ResamplerError> {
-        Ok(input.to_vec())
-    }
-
-    fn latency_samples(&self) -> usize {
-        0
-    }
-}
-
 /// Fast resampler using rubato for real-time audio
 pub struct FastResampler {
     resampler: Async<f32>,
@@ -59,20 +46,6 @@ pub struct FastResampler {
 }
 
 impl FastResampler {
-    /// Create a new fast resampler
-    ///
-    /// # Arguments
-    /// * `input_rate` - Input sample rate in Hz
-    /// * `output_rate` - Output sample rate in Hz
-    /// * `chunk_size` - Expected input chunk size (frame size)
-    pub fn new(
-        input_rate: u32,
-        output_rate: u32,
-        chunk_size: usize,
-    ) -> Result<Self, ResamplerError> {
-        Self::with_channels(input_rate, output_rate, chunk_size, 1)
-    }
-
     /// Create a resampler for interleaved audio with `channels` channels
     ///
     /// # Arguments
@@ -265,57 +238,14 @@ impl CaptureResampler {
     }
 }
 
-/// Create a resampler for the given sample rates
-///
-/// Returns a PassthroughResampler if input and output rates are the same,
-/// otherwise returns a FastResampler.
-pub fn create_resampler(
-    input_rate: u32,
-    output_rate: u32,
-    chunk_size: usize,
-) -> Result<Box<dyn AudioResampler>, ResamplerError> {
-    create_resampler_with_channels(input_rate, output_rate, chunk_size, 1)
-}
-
-/// Create a resampler for interleaved audio with `channels` channels
-///
-/// `chunk_size` is frames, not samples. The receive path is stereo, so passing
-/// 1 there would resample only every other sample and shift the pitch.
-pub fn create_resampler_with_channels(
-    input_rate: u32,
-    output_rate: u32,
-    chunk_size: usize,
-    channels: usize,
-) -> Result<Box<dyn AudioResampler>, ResamplerError> {
-    if input_rate == output_rate {
-        Ok(Box::new(PassthroughResampler))
-    } else {
-        Ok(Box::new(FastResampler::with_channels(
-            input_rate,
-            output_rate,
-            chunk_size,
-            channels,
-        )?))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_passthrough_resampler() {
-        let mut resampler = PassthroughResampler;
-        let input: Vec<f32> = vec![0.1, 0.2, 0.3, 0.4, 0.5];
-        let output = resampler.process(&input).unwrap();
-        assert_eq!(input, output);
-        assert_eq!(resampler.latency_samples(), 0);
-    }
-
-    #[test]
     fn test_fast_resampler_44100_to_48000() {
         let chunk_size = 128;
-        let mut resampler = FastResampler::new(44100, 48000, chunk_size).unwrap();
+        let mut resampler = FastResampler::with_channels(44100, 48000, chunk_size, 1).unwrap();
 
         // Create a test signal (sine wave)
         let input: Vec<f32> = (0..chunk_size).map(|i| (i as f32 * 0.1).sin()).collect();
@@ -337,7 +267,7 @@ mod tests {
     #[test]
     fn test_fast_resampler_48000_to_44100() {
         let chunk_size = 128;
-        let mut resampler = FastResampler::new(48000, 44100, chunk_size).unwrap();
+        let mut resampler = FastResampler::with_channels(48000, 44100, chunk_size, 1).unwrap();
 
         let input: Vec<f32> = (0..chunk_size).map(|i| (i as f32 * 0.1).sin()).collect();
 
@@ -351,19 +281,6 @@ mod tests {
             expected_len,
             output.len()
         );
-    }
-
-    #[test]
-    fn test_create_resampler_passthrough() {
-        let resampler = create_resampler(48000, 48000, 128).unwrap();
-        assert_eq!(resampler.latency_samples(), 0);
-    }
-
-    #[test]
-    fn test_create_resampler_conversion() {
-        let resampler = create_resampler(44100, 48000, 128).unwrap();
-        // FastResampler should have some latency (just verify it works)
-        let _ = resampler.latency_samples();
     }
 
     fn convert(resampler: &mut CaptureResampler, input: &[f32], piece: usize) -> Vec<f32> {

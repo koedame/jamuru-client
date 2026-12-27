@@ -1,7 +1,7 @@
 /**
  * Renders the components whose strings used to be written straight into JSX
- * (reactions, side panel, settings, diagnostics, session stats, device
- * selector, mixer labels) in each UI language.
+ * (reactions, side panel, settings, diagnostics, device selector, mixer
+ * labels) in each UI language.
  *
  * The bug this guards: with the language set to Japanese, these showed English
  * ("Settings", "Balanced", "Name is required", ...)
@@ -16,7 +16,6 @@ import en from '../../locales/en.json';
 import ja from '../../locales/ja.json';
 import { QuickReactions, ReactionButton } from '../components/ChatPanel';
 import { SidePanel } from '../components/SidePanel';
-import { SessionStats } from '../components/SessionStats';
 import { DeviceSelector } from '../components/DeviceSelector';
 import { MixerPanel, type MixerChannel } from '../components/MixerPanel';
 import { DiagnosticsTab } from '../components/SettingsPanel/tabs/DiagnosticsTab';
@@ -25,9 +24,7 @@ import { SettingsPanelAdapter } from '../components/SettingsPanel';
 import { audioSettings } from '../components/SettingsPanel/audioSettingsFixture';
 import type {
   CompleteDiagnosticsResult,
-  DetailedLatency,
   DiagnosticProblem,
-  NetworkStats,
 } from '../lib/tauri';
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -86,30 +83,6 @@ const channels: MixerChannel[] = [
     isMuted: false,
   },
 ];
-
-const network: NetworkStats = {
-  rtt_ms: 18.42,
-  jitter_ms: 0.83,
-  packet_loss_percent: 0.1,
-  quality: 'good',
-  measured_bps: 3_200_000,
-  required_bps: 3_100_000,
-  bandwidth_status: 'sufficient',
-  uptime_seconds: 125,
-  packets_sent: 1000,
-  packets_received: 998,
-  encryption: 'encrypted',
-  bytes_sent: 512_000,
-  bytes_received: 511_000,
-};
-
-const latency: DetailedLatency = {
-  upstream: [],
-  upstream_total_ms: 1,
-  downstream: [],
-  downstream_total_ms: 2,
-  roundtrip_total_ms: 3,
-};
 
 /**
  * One problem per `ProblemCode` variant (rm:887), so the "no English leaks
@@ -372,30 +345,24 @@ describe('components without hard-coded text', () => {
     expect(undecided).not.toHaveTextContent(phrases[language].osSettings);
   });
 
-  // Given the session statistics and a device selector
+  // Given a device selector
   // When the language is English or Japanese
-  // Then their labels read in that language
-  it.each(languages)('shows the session statistics and device selector in %s', async (language, bundle: Bundle) => {
+  // Then its labels read in that language
+  it.each(languages)('shows the device selector in %s', async (language, bundle: Bundle) => {
     await i18n.changeLanguage(language);
     const { container } = render(
-      <>
-        <SessionStats network={network} latency={latency} />
-        <DeviceSelector
-          type="input"
-          devices={[{ id: 'a', name: 'Mic', is_default: true, is_asio: false, is_bluetooth: false, supported_sample_rates: [], supported_channels: [] }]}
-          selectedDeviceId="a"
-          onDeviceChange={() => {}}
-        />
-      </>
+      <DeviceSelector
+        type="input"
+        devices={[{ id: 'a', name: 'Mic', is_default: true, is_asio: false, is_bluetooth: false, supported_sample_rates: [], supported_channels: [] }]}
+        selectedDeviceId="a"
+        onDeviceChange={() => {}}
+      />
     );
 
-    expect(screen.getByText(bundle.sessionStats.packetLoss)).toBeInTheDocument();
-    expect(screen.getByText(bundle.sessionStats.latencyBreakdown)).toBeInTheDocument();
-    expect(screen.getByText(bundle.sessionStats.roundTrip)).toBeInTheDocument();
     expect(screen.getByText(bundle.deviceSelector.input)).toBeInTheDocument();
     expect(screen.getByText(`Mic (${bundle.common.default})`)).toBeInTheDocument();
     if (language === 'ja') {
-      expect(latinWords(container, ['Mic', 'RTT', 'ms', 'KB', 'kHz'])).toEqual([]);
+      expect(latinWords(container, ['Mic'])).toEqual([]);
     }
   });
 

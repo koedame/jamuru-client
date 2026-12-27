@@ -37,9 +37,14 @@ fn python(body: &str) -> String {
 /// between the runners ("open" or "lost"), and `across` the share of a turn the other runner's
 /// participants were heard in.
 fn verdict(udp_between: &str, across: f64) -> String {
+    verdict_on("linux", udp_between, across)
+}
+
+/// The same as `verdict`, with every runner of the system `os`.
+fn verdict_on(os: &str, udp_between: &str, across: f64) -> String {
     python(&format!(
         r#"
-udp_between, across = {udp_between:?}, {across}
+os, udp_between, across = {os:?}, {udp_between:?}, {across}
 folder = pathlib.Path(tempfile.mkdtemp())
 flows = 16
 def udp(other):
@@ -49,7 +54,7 @@ for index in range(4):
     runner = index // 2
     heard = {{str(other): (1.0 if other // 2 == runner else across) for other in range(4) if other != index}}
     result = {{
-        'id': index, 'runner': runner, 'os': 'linux', 'offset': 0.0,
+        'id': index, 'runner': runner, 'os': os, 'offset': 0.0,
         'heard': heard, 'level': {{k: 0.3 for k in heard}}, 'leak': {{k: 0.0 for k in heard}},
         'links': [], 'elapsed_seconds': 100.0, 'cpu_seconds': 10.0, 'max_rss_mb': 40.0,
         'runner_facts': {{'udp': udp(1 - runner)}},
@@ -73,6 +78,23 @@ fn runners_that_lost_udp_between_them_even_without_the_app_are_not_measured_and_
 #[test]
 fn runners_that_reach_each_other_without_the_app_but_not_with_it_fail() {
     assert_eq!(verdict("open", 0.0), r#"{"rc": 1, "verdict": "FAIL"}"#);
+}
+
+#[test]
+fn two_macos_runners_that_lost_udp_but_did_not_hear_each_other_fail_and_are_not_put_down_to_the_environment(
+) {
+    assert_eq!(
+        verdict_on("macos", "lost", 0.0),
+        r#"{"rc": 1, "verdict": "FAIL"}"#
+    );
+}
+
+#[test]
+fn two_macos_runners_that_lost_udp_but_heard_each_other_pass() {
+    assert_eq!(
+        verdict_on("macos", "lost", 1.0),
+        r#"{"rc": 0, "verdict": "PASS"}"#
+    );
 }
 
 #[test]
@@ -240,13 +262,19 @@ fn a_runner_that_gives_up_because_github_refused_says_what_github_said() {
     );
 }
 
+const CLOCK_ON_TIME: &str = r#"{"offset_ms": 0, "error_ms": 5}"#;
+const CLOCK_BEHIND_900_MS: &str = r#"{"offset_ms": -900, "error_ms": 5}"#;
+const CLOCK_NOT_MEASURED: &str = r#"{"source": null, "error_ms": null}"#;
+
 /// Two participants on different runners, each with the link facts it was given, run through the
-/// summary; returns the lines it printed about their first packets.
-fn first_packet_report(facts_of_0: &str, facts_of_1: &str) -> String {
+/// summary; returns the lines it printed about their first packets. The first runner's clock is on
+/// time, and the second's is `clock_of_1`.
+fn first_packet_report(facts_of_0: &str, facts_of_1: &str, clock_of_1: &str) -> String {
     python(&format!(
         r#"
 folder = pathlib.Path(tempfile.mkdtemp())
 facts = [json.loads({facts_of_0:?}), json.loads({facts_of_1:?})]
+clocks = [json.loads({CLOCK_ON_TIME:?}), json.loads({clock_of_1:?})]
 for index in range(2):
     heard = {{str(1 - index): 0.0}}
     link = {{'peer': 1 - index, 'packets_received': 0, 'rtt_ms': None, 'loss': 0.0, 'played': 0, 'concealed': 0, 'late': 0, 'scope': 'unreached', 'route': 'public', 'route_reason': 'no_answer_public',
@@ -256,10 +284,11 @@ for index in range(2):
         'id': index, 'runner': index, 'os': 'macos', 'offset': 0.0,
         'heard': heard, 'level': {{k: 0.0 for k in heard}}, 'leak': {{k: 0.0 for k in heard}},
         'links': [link], 'elapsed_seconds': 100.0, 'cpu_seconds': 10.0, 'max_rss_mb': 40.0,
+        'runner_facts': {{'clock': clocks[index], 'clock_end': clocks[index]}},
     }}
     (folder / f'p{{index:02d}}.json').write_text(json.dumps(result))
 done = subprocess.run([sys.executable, script, 'summary', '--results', str(folder), '--total', '2'], capture_output=True, text=True)
-print(json.dumps([line.strip() for line in done.stdout.splitlines() if 'order of events' in line]))
+print(json.dumps([line.strip() for line in done.stdout.splitlines() if 'order of events' in line or 'first packet gap' in line]))
 "#
     ))
 }
@@ -269,11 +298,12 @@ fn when_a_pair_was_not_heard_the_summary_puts_the_events_of_both_ends_in_one_ord
     let report = first_packet_report(
         r#"{"started_unix_ms": 10000, "opener_unix_ms": 10010, "first_sent_unix_ms": 10400, "first_heard_unix_ms": null, "advertised_before_link": false}"#,
         r#"{"started_unix_ms": 9000, "opener_unix_ms": 9020, "first_sent_unix_ms": 11400, "first_heard_unix_ms": null, "advertised_before_link": true}"#,
+        CLOCK_ON_TIME,
     );
 
     let lines: Vec<String> = serde_json::from_str(&report).unwrap();
-    assert_eq!(lines.len(), 1, "{report}");
-    let order = &lines[0];
+    assert_eq!(lines.len(), 2, "{report}");
+    let order = &lines[1];
     // Times count from the earlier end's check start; the end that told the room first is marked.
     assert!(
         order.contains("p01 check began +0, p01 told first +0, p01 NAT opened +20, p00 check began +1000, p00 NAT opened +1010, p00 first probe +1400, p01 first probe +2400"),
@@ -283,11 +313,116 @@ fn when_a_pair_was_not_heard_the_summary_puts_the_events_of_both_ends_in_one_ord
 
 #[test]
 fn when_the_app_did_not_tell_when_the_check_began_the_order_says_so() {
-    let report = first_packet_report("{}", "{}");
+    let report = first_packet_report("{}", "{}", CLOCK_ON_TIME);
 
     let lines: Vec<String> = serde_json::from_str(&report).unwrap();
     assert!(
-        lines[0].contains("not told by this app version"),
+        lines[1].contains("not told by this app version"),
         "{report}"
     );
+}
+
+const FACTS_OF_0: &str =
+    r#"{"started_unix_ms": 10000, "opener_unix_ms": 10001, "first_sent_unix_ms": 10401}"#;
+const FACTS_OF_1: &str =
+    r#"{"started_unix_ms": 9400, "opener_unix_ms": 9401, "first_sent_unix_ms": 11400}"#;
+
+#[test]
+fn when_the_two_clocks_differ_the_gap_and_the_order_are_corrected_by_them() {
+    let report = first_packet_report(FACTS_OF_0, FACTS_OF_1, CLOCK_BEHIND_900_MS);
+
+    let lines: Vec<String> = serde_json::from_str(&report).unwrap();
+    assert!(
+        lines[0].contains("first packet gap -1899 ms (within 10)"),
+        "{report}"
+    );
+    assert!(
+        lines[1].ends_with(
+            "order of events: p00 check began +0, p00 NAT opened +1, p01 check began +300, \
+             p01 NAT opened +301, p00 first probe +401, p01 first probe +2300"
+        ),
+        "{report}"
+    );
+}
+
+#[test]
+fn when_a_clock_was_not_measured_the_two_ends_are_not_put_in_one_order() {
+    let report = first_packet_report(FACTS_OF_0, FACTS_OF_1, CLOCK_NOT_MEASURED);
+
+    let lines: Vec<String> = serde_json::from_str(&report).unwrap();
+    assert!(lines[0].contains("first packet gap unknown"), "{report}");
+    assert!(
+        lines[1].ends_with(
+            "order of events: clocks not compared, each end from its own check start: \
+             p00 check began +0, p00 NAT opened +1, p00 first probe +401; \
+             p01 check began +0, p01 NAT opened +1, p01 first probe +2000"
+        ),
+        "{report}"
+    );
+}
+
+#[test]
+fn when_ntp_does_not_answer_a_runner_the_clock_is_taken_over_https() {
+    let said = python(
+        r#"
+room_check.chrony_clock = lambda: None
+room_check.sntp_clock = lambda: {'source': None, 'error_ms': None, 'failed': {'TimeoutError': 8}}
+room_check.https_clock = lambda: {'source': 'https', 'offset_ms': -900.0, 'error_ms': 4.0}
+print(room_check.probe_clock()['source'])
+"#,
+    );
+
+    assert_eq!(said, "https");
+}
+
+#[test]
+fn the_host_waits_for_the_start_at_least_as_long_as_its_own_steps_before_saying_it() {
+    let found = python(
+        "r = room_check\n\
+         steps = r.HOST_STEPS_BEFORE_START_SECONDS\n\
+         print(json.dumps({'enough': r.START_WAIT_SECONDS > steps, 'margin': r.START_WAIT_SECONDS - steps}))",
+    );
+    let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(found["enough"], true, "{found}");
+    assert!(found["margin"].as_i64().unwrap() >= 120, "{found}");
+}
+
+#[test]
+fn a_participant_that_is_never_told_when_the_turns_start_leaves_and_leaves_a_note_of_it() {
+    let found = python(
+        r#"
+folder = pathlib.Path(tempfile.mkdtemp())
+room_check.START_WAIT_SECONDS = 1
+args = type('A', (), {
+    'command': ['sh', '-c', 'read line'], 'start_file': str(folder / 'start.json'),
+    'out': str(folder / 'p00'), 'index': 0, 'total': 2, 'slot': 3,
+})()
+room_check.supervise(args)
+print(json.dumps({'gave_up': (folder / 'p00.gaveup').exists(), 'timed': (folder / 'p00.time').exists()}))
+"#,
+    );
+    assert_eq!(found, r#"{"gave_up": true, "timed": true}"#);
+}
+
+#[test]
+fn a_participant_that_left_before_the_turns_is_named_in_the_verdict_as_not_told_the_start() {
+    let found = python(
+        r#"
+folder = pathlib.Path(tempfile.mkdtemp())
+for index in range(2):
+    other = str(1 - index)
+    result = {
+        'id': index, 'runner': index, 'os': 'linux', 'offset': 0.0,
+        'heard': {other: 0.0}, 'level': {other: 0.0}, 'leak': {other: 0.0},
+        'links': [], 'elapsed_seconds': 100.0, 'cpu_seconds': 10.0, 'max_rss_mb': 40.0,
+        'runner_facts': {},
+    }
+    if index == 0:
+        result['never_told_start'] = True
+    (folder / f'p{index:02d}.json').write_text(json.dumps(result))
+done = subprocess.run([sys.executable, script, 'summary', '--results', str(folder), '--total', '2'], capture_output=True, text=True)
+print(json.dumps({'rc': done.returncode, 'named': 'p00 gave up waiting to be told when the turns start' in done.stdout}))
+"#,
+    );
+    assert_eq!(found, r#"{"rc": 1, "named": true}"#);
 }

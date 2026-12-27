@@ -33,6 +33,12 @@ describe('the entry name dialog', () => {
     expect(screen.getByLabelText('Display name')).toHaveValue('Aki');
   });
 
+  it('it is open, the field stops at 32 characters', () => {
+    open();
+
+    expect(screen.getByLabelText('Display name')).toHaveAttribute('maxlength', '32');
+  });
+
   it('it is closed, it shows nothing', () => {
     open({ open: false });
 

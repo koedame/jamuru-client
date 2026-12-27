@@ -49,6 +49,7 @@ import argparse
 import array
 import hashlib
 import hmac
+import http.client
 import ipaddress
 import json
 import math
@@ -114,8 +115,8 @@ UDP_PROBE_SECONDS = 25
 UDP_FLOWS = 16
 # The longest the check goes on sending after that, if nothing tells it to stop.
 UDP_KEEP_SECONDS = 3000
-# How long a participant waits for the host to say when the turns start.
-START_WAIT_SECONDS = JOINED_WAIT_SECONDS + 300
+HOST_STEPS_BEFORE_START_SECONDS = UDP_WAIT_SECONDS + UDP_PROBE_SECONDS + JOINED_WAIT_SECONDS + JOIN_SECONDS
+START_WAIT_SECONDS = HOST_STEPS_BEFORE_START_SECONDS + 300
 JOINED_PATTERN = re.compile(r"📥 (\S+) joined the room")
 # The latency room: the code is a secret, so nothing in this repository says where it is.
 LATENCY_ROOM_ENV = "ROOM_CHECK_LATENCY_ROOM"
@@ -296,6 +297,7 @@ def supervise(args):
                 turn = turns[args.index]
                 steps = [(start_at - QUIET_SECONDS, b"/mute\n"), (turn[0], b"/unmute\n"), (turn[1], b"/mute\n")]
             elif now >= started + START_WAIT_SECONDS:
+                Path(args.out + ".gaveup").write_text(f"{now - started}\n")
                 steps, end_at = [], now
         while steps and now >= steps[0][0]:
             try:
@@ -799,6 +801,7 @@ CLOUD_METADATA = "http://169.254.169.254/metadata/instance/compute?api-version=2
 NTP_SERVERS = ("time.cloudflare.com", "pool.ntp.org")
 NTP_ASKS = 4
 NTP_EPOCH = 2208988800
+HTTPS_TIME_HOST = "time.akamai.com"
 
 
 def hashed(text):
@@ -1008,6 +1011,32 @@ def sntp_clock():
     return {"source": "sntp", "samples": len(answers), **best}
 
 
+def https_clock():
+    """The clock against a public time service over HTTPS, for a runner that gets no answer over NTP.
+
+    The hosted macOS runners are such. The answer with the least error of a few asks on one
+    connection, shaped as `sntp_clock`'s; the first ask also opens the connection and is not counted.
+    """
+    answers, failed = [], {}
+    connection = http.client.HTTPSConnection(HTTPS_TIME_HOST, timeout=3)
+    try:
+        for ask in range(NTP_ASKS + 1):
+            sent = wall_time()
+            connection.request("GET", "/?ms")
+            server = float(connection.getresponse().read())
+            got = wall_time()
+            if ask:
+                answers.append({"offset_ms": ((sent + got) / 2 - server) * 1000, "error_ms": (got - sent) / 2 * 1000})
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        failed[type(error).__name__] = 1
+    finally:
+        connection.close()
+    if not answers:
+        return {"source": None, "error_ms": None, "failed": failed}
+    best = min(answers, key=lambda a: a["error_ms"])
+    return {"source": "https", "samples": len(answers), **best}
+
+
 def probe_clock():
     """How far this runner's clock is from true time: chrony's account where there is one, else a measurement.
 
@@ -1015,7 +1044,11 @@ def probe_clock():
     this is what it is corrected by and given its error from. `error_ms` is None when neither
     way found one, and the participants of the runner then have their round trips only.
     """
-    return chrony_clock() or sntp_clock()
+    found = chrony_clock() or sntp_clock()
+    if found["source"] is None:
+        asked = https_clock()
+        return asked if asked["source"] else {**found, "https_failed": asked["failed"]}
+    return found
 
 
 def clock_state(runner_facts):
@@ -1031,6 +1064,17 @@ def clock_state(runner_facts):
     offsets = [clock["offset_ms"] for clock in clocks]
     moved = abs(offsets[1] - offsets[0]) / 2
     return sum(offsets) / 2, max(clock["error_ms"] for clock in clocks) + moved
+
+
+def clocks_gap(own_facts, peer_facts):
+    """(how far the peer's clock is ahead of the owner's, how far that can be wrong) in ms.
+
+    None when the clock of either runner is not known.
+    """
+    own, peer = clock_state(own_facts), clock_state(peer_facts)
+    if own is None or peer is None:
+        return None
+    return peer[0] - own[0], own[1] + peer[1]
 
 
 def one_way_between(link, own_facts, peer_facts, same_runner):
@@ -1054,13 +1098,13 @@ def one_way_between(link, own_facts, peer_facts, same_runner):
         return None
     error = 0.0
     if not same_runner:
-        own, peer = clock_state(own_facts), clock_state(peer_facts)
-        if own is None or peer is None:
+        clocks = clocks_gap(own_facts, peer_facts)
+        if clocks is None:
             # Uncorrected, the gap between two clocks that were never compared can be larger than the delay
-            # itself (some macOS runners are a second off, and cannot ask a time server), so there is no number.
+            # itself (some macOS runners are a second off), so there is no number.
             return None
-        gap = peer[0] - own[0]
-        up, down, error = up - gap, down + gap, own[1] + peer[1]
+        gap, error = clocks
+        up, down = up - gap, down + gap
     difference = up - down
     return {
         "up_ms": up,
@@ -1376,6 +1420,8 @@ def analyze(work, index, room):
     layout = room["layout"]
     result = {"id": index, "runner": runner_of(layout, index)}
     result.update(read_time(str(out) + ".time"))
+    if Path(str(out) + ".gaveup").exists():
+        result["never_told_start"] = True
     report = {}
     try:
         report = json.loads(Path(str(out) + ".json").read_text())
@@ -1521,6 +1567,16 @@ def udp_status(udp, first, second):
     return "open"
 
 
+def raw_udp_tells_environment(systems, first, second):
+    """Whether the app-free UDP check can tell the environment's fault from the app's for these two runners.
+
+    Not for two macOS runners: there it found nothing in most hourly runs (0 of 16 flows), while the app
+    joined and was heard, so what it found says little about the app. Their listeners are judged on
+    what they heard alone: a listener that did not hear is a failure, never "the environment".
+    """
+    return not (systems.get(first) == "macos" and systems.get(second) == "macos")
+
+
 def one_way_by_runner_pair(results):
     """The two ways between every two runners, from the links between their participants.
 
@@ -1562,8 +1618,9 @@ def first_packet_lines(results, min_heard):
     """Per pair of participants on different runners: which end sent its first packet first, and how it ended.
 
     The gap is the first packet of the lower-numbered end minus that of the higher-numbered one, so a
-    negative gap is the lower one first. A pair that was not heard, or that had to send again after
-    a quiet while, is listed; the others are counted.
+    negative gap is the lower one first. The two ends are on two clocks, so it is corrected by what
+    each runner measured of its own and is unknown when one could not. A pair that was not heard, or
+    that had to send again after a quiet while, is listed; the others are counted.
     """
     by_id = {result["id"]: result for result in results}
     rows = []
@@ -1578,17 +1635,20 @@ def first_packet_lines(results, min_heard):
                 continue
             total += 1
             sent_here, sent_there = link.get("first_sent_unix_ms"), back.get("first_sent_unix_ms")
-            gap = sent_here - sent_there if sent_here is not None and sent_there is not None else None
+            clocks = clocks_gap(result.get("runner_facts"), other.get("runner_facts"))
+            gap = None
+            if sent_here is not None and sent_there is not None and clocks is not None:
+                gap = sent_here - sent_there + clocks[0]
             heard_here = result["heard"].get(str(other["id"]), 0.0)
             heard_there = other["heard"].get(str(result["id"]), 0.0)
             tries = (link.get("punch_tries") or 0) + (back.get("punch_tries") or 0)
             if min(heard_here, heard_there) < min_heard or tries:
-                rows.append((result, other, link, back, gap, heard_here, heard_there, tries))
+                rows.append((result, other, link, back, gap, clocks, heard_here, heard_there, tries))
     if not total:
         return []
     out = [f"First packets between participants on different runners: {total} pairs, {len(rows)} listed (not heard, or sent again after a quiet)."]
-    for result, other, link, back, gap, heard_here, heard_there, tries in rows:
-        gap_text = f"{gap:+d} ms" if gap is not None else "unknown"
+    for result, other, link, back, gap, clocks, heard_here, heard_there, tries in rows:
+        gap_text = f"{gap:+.0f} ms (within {clocks[1]:.0f})" if gap is not None else "unknown"
         out.append(
             f"  {name_of(result['id'])} {result.get('os') or '?'} - {name_of(other['id'])} {other.get('os') or '?'}: "
             f"first packet gap {gap_text}, heard {heard_here:.2f} / {heard_there:.2f}, "
@@ -1598,20 +1658,23 @@ def first_packet_lines(results, min_heard):
             f"sent again {link.get('punch_tries')} / {back.get('punch_tries')}, "
             f"connected after {link.get('connected_after_seconds')} / {back.get('connected_after_seconds')} s"
         )
-        out.append(f"    order of events: {link_order(result, link, other, back)}")
+        out.append(f"    order of events: {link_order(result, link, other, back, clocks)}")
     return out
 
 
-def link_order(result, link, other, back):
-    """The events of both ends of a pair put in one order, as milliseconds from the earlier end's check start.
+def link_order(result, link, other, back, clocks):
+    """The events of both ends of a pair, as milliseconds from a check start.
 
     Each end tells when its check began (it had the peer's addresses), when the keep-alive that opens its NAT
     went out, when its first probe went and when it first heard the peer; "told first" marks an end that told
-    the room its address just before its link started. A time that was not measured is left out, and an end
-    whose app does not tell any of them is said to.
+    the room its address just before its link started. With `clocks` (what `clocks_gap` found for the two)
+    both ends are put in one order, from the earlier check start. Without it the two clocks cannot be compared,
+    and each end is told from its own check start. A time that was not measured is left out, and an end whose
+    app does not tell any of them is said to.
     """
-    events = []
-    for who, mine in ((name_of(result["id"]), link), (name_of(other["id"]), back)):
+    ends = []
+    for mine, ahead, who in ((link, 0.0, name_of(result["id"])), (back, clocks[0] if clocks else 0.0, name_of(other["id"]))):
+        events = []
         for label, key in (
             ("check began", "started_unix_ms"),
             ("NAT opened", "opener_unix_ms"),
@@ -1619,14 +1682,21 @@ def link_order(result, link, other, back):
             ("first heard", "first_heard_unix_ms"),
         ):
             if mine.get(key) is not None:
-                events.append((mine[key], f"{who} {label}"))
-        if mine.get("advertised_before_link"):
-            events.append((mine.get("started_unix_ms") or 0, f"{who} told first"))
-    if not any(label.endswith("check began") for _, label in events):
+                events.append((mine[key] - ahead, f"{who} {label}"))
+        if mine.get("advertised_before_link") and mine.get("started_unix_ms"):
+            events.append((mine["started_unix_ms"] - ahead, f"{who} told first"))
+        ends.append(events)
+    begun = [[at for at, label in events if label.endswith("check began")] for events in ends]
+    if not any(begun):
         return "not told by this app version"
-    events.sort(key=lambda event: event[0])
-    zero = min(at for at, label in events if label.endswith("check began"))
-    return ", ".join(f"{label} {at - zero:+d}" for at, label in events if at)
+
+    def told(events, zero):
+        return ", ".join(f"{label} {at - zero:+.0f}" for at, label in sorted(events, key=lambda event: event[0]))
+
+    if clocks:
+        return told(ends[0] + ends[1], min(at for starts in begun for at in starts))
+    apart = "; ".join(told(events, starts[0]) for events, starts in zip(ends, begun) if starts)
+    return f"clocks not compared, each end from its own check start: {apart}"
 
 
 def machines_never_given(jobs_file, layout):
@@ -1692,11 +1762,15 @@ def summary(args):
                 failures.append(f"{name_of(index)} has no result")
                 lines.append(f"{name_of(index)}: no result")
             continue
+        if result.get("never_told_start"):
+            failures.append(f"{name_of(index)} gave up waiting to be told when the turns start, and left before them")
         for speaker, share in result["heard"].items():
             if int(speaker) in absent and int(speaker) not in by_id:
                 continue  # nobody was there to hear: GitHub gave that runner no machine
             other = by_id.get(int(speaker))
             status = udp_status(udp, result["runner"], other["runner"]) if other and other["runner"] != result["runner"] else None
+            if not (other and raw_udp_tells_environment(systems, result["runner"], other["runner"])):
+                status = None
             if status == "impaired" and share < args.min_heard:
                 # UDP flows between these runners were lost with or without the app: the environment, not the app.
                 blocked.append((index, int(speaker), share))
@@ -1756,7 +1830,8 @@ def summary(args):
                 return f"{peer.get('flows_received')}/{peer.get('flows')} / {peer.get('during_flows_received')}/{peer.get('flows')}"
 
             counts = f" (flows that came: {came(peer_a)} and {came(peer_b)})" if status else ""
-            lines.append(f"  runner {a} {systems.get(a)} - runner {b} {systems.get(b)}: {status or 'not checked'}{counts}")
+            unused = "" if raw_udp_tells_environment(systems, a, b) else ", not used for the verdict between two macOS runners"
+            lines.append(f"  runner {a} {systems.get(a)} - runner {b} {systems.get(b)}: {status or 'not checked'}{counts}{unused}")
     ways = one_way_by_runner_pair(results)
     if ways:
         lines.append("")

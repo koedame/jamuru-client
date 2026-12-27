@@ -55,14 +55,3 @@
 .mute-button__label {
   white-space: nowrap;
 }
-
-/* Compact variant for main screen */
-.mute-button--compact {
-  padding: var(--space-xs) var(--space-sm);
-  font-size: var(--font-size-caption);
-}
-
-.mute-button--compact .mute-button__icon svg {
-  width: 16px;
-  height: 16px;
-}
