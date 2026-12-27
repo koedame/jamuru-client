@@ -2,21 +2,12 @@
   "common": {
     "button": {
       "cancel": "キャンセル",
-      "ok": "OK",
-      "back": "戻る",
-      "next": "次へ",
-      "save": "保存",
-      "retry": "再試行",
-      "close": "閉じる",
-      "refresh": "更新"
+      "close": "閉じる"
     },
     "label": {
       "loading": "読み込み中...",
-      "required": "必須",
       "or": "または"
     },
-    "available": "利用可能",
-    "unavailable": "利用不可",
     "none": "なし",
     "default": "デフォルト"
   },
@@ -24,25 +15,7 @@
     "server": {
       "label": "サーバー"
     },
-    "peer": {
-      "name": "表示名"
-    },
-    "connect": {
-      "button": "接続"
-    },
-    "disconnect": {
-      "button": "切断"
-    },
-    "connecting": "サーバーに接続中...",
-    "connected": "サーバーに接続中",
-    "rooms": {
-      "title": "利用可能なルーム",
-      "empty": "まだルームがありません"
-    },
-    "room": {
-      "name": "ルーム名",
-      "placeholder": "マイルーム"
-    }
+    "connecting": "サーバーに接続中..."
   },
   "session": {
     "welcome": {
@@ -77,18 +50,11 @@
       "label": "ルーム"
     },
     "invite": {
-      "code": "招待コード",
-      "url": "招待URL",
-      "copied": "コピーしました",
       "copy": "コピー",
-      "joinByCode": "招待コードで参加",
-      "shareHint": "このコードを共有して他の人を招待できます"
+      "joinByCode": "招待コードで参加"
     },
     "participant": {
-      "count": "{{count}}名参加中",
       "title": "参加者 ({{count}})",
-      "joined": "{{name}}さんが参加しました",
-      "left": "{{name}}さんが退出しました",
       "highestLatency": "遅延がいちばん大きい参加者",
       "departed": "退室済み・音声は継続中",
       "detail": {
@@ -135,19 +101,6 @@
     },
     "checkConnection": {
       "button": "回線と機器を確かめる"
-    }
-  },
-  "audio": {
-    "device": {
-      "input": "入力デバイス",
-      "output": "出力デバイス",
-      "select": "デバイスを選択",
-      "default": "デフォルト"
-    },
-    "test": {
-      "button": "テスト",
-      "recording": "録音中...",
-      "playing": "再生中..."
     }
   },
   "chat": {
@@ -232,19 +185,14 @@
     "self": "自分",
     "master": "マスター",
     "channel": {
-      "you": "自分",
       "mute": "ミュート",
       "unmute": "ミュート解除",
-      "solo": "ソロ",
       "monitor": "モニタリング",
       "monitorHint": "自分の音を遅延なしで聞く",
       "pan": "パン",
       "volume": "音量",
       "panLabel": "{{name}} のパン",
       "volumeLabel": "{{name}} の音量"
-    },
-    "volume": {
-      "master": "マスター音量"
     }
   },
   "mute": {
@@ -448,7 +396,6 @@
       "outputDevice": "出力",
       "deviceSourceConfigured": "設定のデバイス",
       "deviceSourceOsDefault": "OSの既定デバイス",
-      "sampleRateLabel": "サンプルレート",
       "supports48khz": "48kHz対応",
       "minBuffer": "最小バッファ（目安）",
       "estimatedLatency": "推定遅延",
@@ -618,49 +565,8 @@
         "unknown": "確かめられませんでした"
       }
     },
-    "audio": {
-      "title": "オーディオ",
-      "preset": "オーディオプリセット",
-      "presetHint": "ネットワーク環境に合わせてプリセットを選択してください。",
-      "devices": "オーディオデバイス",
-      "buffer": "オーディオバッファ",
-      "bufferHint": "小さい値 = 低遅延だがノイズが出やすい。大きい値 = 安定。",
-      "bufferValue": "{{samples}} samples ({{ms}}ms)"
-    },
-    "preset": {
-      "title": "モード設定",
-      "zeroLatency": {
-        "name": "ゼロレイテンシー",
-        "useCase": "光回線同士"
-      },
-      "ultraLowLatency": {
-        "name": "超低遅延",
-        "useCase": "LAN接続"
-      },
-      "balanced": {
-        "name": "バランス",
-        "useCase": "一般的なインターネット"
-      },
-      "highQuality": {
-        "name": "高音質",
-        "useCase": "録音向け"
-      }
-    },
-    "advanced": {
-      "title": "詳細設定",
-      "sampleRate": "サンプルレート",
-      "frameSize": "フレームサイズ",
-      "codec": "コーデック",
-      "jitterBuffer": "バッファ",
-      "fec": "エラー補正"
-    },
     "display": {
-      "title": "表示",
-      "language": "言語",
-      "theme": "テーマ",
-      "themeDark": "ダーク",
-      "themeLight": "ライト",
-      "themeSystem": "システム"
+      "language": "言語"
     },
     "legal": {
       "title": "規約など",
@@ -694,36 +600,12 @@
     "deviceLatency": "入力: {{input}}ms / 出力: {{output}}ms"
   },
   "preset": {
-    "zeroLatency": {
-      "name": "最速モード",
-      "description": "光回線同士の演奏に最適"
-    },
-    "ultraLowLatency": {
-      "name": "低遅延モード",
-      "description": "安定した回線での演奏に"
-    },
-    "balanced": {
-      "name": "バランスモード",
-      "description": "通常のインターネット接続に最適"
-    },
-    "highQuality": {
-      "name": "高音質モード",
-      "description": "高速回線での録音向け"
-    },
-    "recommended": "推奨",
-    "recommendation": {
-      "message": "接続品質（ジッター{{jitter}}ms）に基づき、{{preset}}への切り替えを推奨します",
-      "current": "現在: {{preset}}",
-      "switch": "切替"
-    }
+    "recommended": "推奨"
   },
   "quality": {
-    "excellent": "非常に良好",
     "good": "良好",
     "fair": "普通",
-    "poor": "悪い",
-    "recommendation": "{{preset}}をお勧めします",
-    "switch": "{{preset}}に切り替え"
+    "poor": "悪い"
   },
   "error": {
     "connection": {
@@ -779,34 +661,10 @@
       "message": "しばらく待ってから再試行してください。"
     },
     "action": {
-      "retry": "再試行",
-      "changeDevice": "デバイスを変更",
-      "openSettings": "設定を開く"
-    }
-  },
-  "warning": {
-    "wifi": {
-      "title": "WiFi接続を検出しました",
-      "message": "有線接続を推奨します。WiFiは遅延が不安定になる可能性があります。"
-    },
-    "speaker": {
-      "title": "スピーカー使用を検出しました",
-      "message": "エコー防止のためヘッドフォンを推奨します。"
-    },
-    "packetLoss": {
-      "title": "パケットロス率が高くなっています",
-      "message": "ネットワーク状態を確認してください。"
-    },
-    "bandwidth": {
-      "title": "帯域不足のため音質を下げました",
-      "message": "ネットワーク状態が回復すると自動的に戻ります。"
+      "retry": "再試行"
     }
   },
   "notification": {
-    "settingsChanged": "設定を変更しました",
-    "connected": "接続しました",
-    "disconnected": "切断しました",
-    "bandwidthRecovered": "帯域が回復しました",
     "delayAdjusted": "通信の揺れに合わせて受信バッファを {{ms}} ms に調整しました",
     "newerRelease": "新しい版 {{version}} が出ています。入れ直してください",
     "deviceProblem": {
@@ -861,73 +719,12 @@
     }
   },
   "diagnostics": {
-    "title": "自己診断",
-    "tabs": {
-      "overview": "概要",
-      "network": "ネットワーク",
-      "audio": "オーディオ",
-      "cpu": "CPU"
-    },
-    "startText": "P2Pオーディオセッションの環境を診断します。",
-    "runAll": "すべての診断を実行",
-    "running": "診断を実行中...",
-    "error": "エラー",
-    "overallScore": "総合スコア",
-    "network": "ネットワーク",
-    "audio": "オーディオ",
-    "cpu": "CPUパフォーマンス",
-    "recommendation": "推奨",
-    "recommendedPreset": "推奨プリセット",
-    "zeroLatencyMode": "ゼロレイテンシーモード",
-    "compatible": "対応可能",
-    "incompatible": "非対応",
-    "detectedProblems": "検出された問題",
-    "noProblems": "問題は検出されませんでした",
-    "rerunAll": "すべて再診断",
-    "rerunNetwork": "ネットワーク再診断",
-    "rerunAudio": "オーディオ再診断",
-    "rerunCpu": "CPU再診断",
     "presets": {
       "zeroLatency": "ゼロレイテンシー",
       "ultraLowLatency": "超低遅延",
       "balanced": "バランス",
       "highQuality": "高音質"
-    },
-    "ipSupport": "IPサポート",
-    "publicIpv4": "パブリックIPv4",
-    "publicIpv6": "パブリックIPv6",
-    "natType": "NATタイプ",
-    "signalingServer": "シグナリングサーバー",
-    "reachable": "到達可能",
-    "unreachable": "到達不能",
-    "latency": "遅延",
-    "connectionQuality": "接続品質",
-    "jitter": "ジッター",
-    "selectedDevices": "選択中のデバイス",
-    "inputDevice": "入力",
-    "outputDevice": "出力",
-    "noDevice": "デバイスなし",
-    "lowLatencySupport": "低遅延サポート",
-    "estimatedMinLatency": "推定最小遅延",
-    "asioDevices": "ASIOデバイス",
-    "inputDevices": "入力デバイス",
-    "outputDevices": "出力デバイス",
-    "deviceName": "名前",
-    "grade": "評価",
-    "systemInfo": "システム情報",
-    "cpuCores": "CPUコア数",
-    "cpuUsage": "CPU使用率",
-    "availableMemory": "空きメモリ",
-    "realtimeCapability": "リアルタイム処理能力",
-    "realtimeCapable": "リアルタイム処理が可能",
-    "realtimeNotCapable": "パフォーマンス問題の可能性あり",
-    "benchmarkResults": "ベンチマーク結果",
-    "bufferSize": "バッファサイズ",
-    "processingTime": "処理時間",
-    "frameDuration": "フレーム時間",
-    "realtimeFactor": "RT係数",
-    "status": "状態",
-    "rtFactorNote": "RT係数 < 0.5 は、リアルタイム処理に50%以上の余裕があることを示します。"
+    }
   },
   "deviceSelector": {
     "input": "入力",
