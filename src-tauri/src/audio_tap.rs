@@ -337,7 +337,7 @@ fn dominant_frequency(signal: &[f32], rate: f32) -> Option<f32> {
                 (0, 0.0f32),
                 |best, next| if next.1 > best.1 { next } else { best },
             );
-    (power > 1e-9).then(|| bin as f32 * rate / n as f32)
+    (power > 1e-9).then_some(bin as f32 * rate / n as f32)
 }
 
 /// In-place radix-2 FFT; `re.len()` is a power of two.
