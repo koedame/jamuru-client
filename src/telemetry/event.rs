@@ -159,8 +159,8 @@ pub enum EndReason {
 /// `0`.
 ///
 /// `route` and the times describe the last link the session brought up. The
-/// peer's address is never sent: a peer who has not turned reporting on has not
-/// agreed to that. The user's own addresses are.
+/// peer's address is never sent: a peer with reporting off has not agreed to
+/// that. The user's own addresses are.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SessionEnd {
     pub duration_s: u64,

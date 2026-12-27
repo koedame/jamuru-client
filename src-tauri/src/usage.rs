@@ -129,8 +129,8 @@ impl UsageState {
     /// included) is a normal exit, so it does not on its own mean the
     /// confirmation screen has asked yet. While reporting is already on,
     /// this is queued at once like a crash and the pending file is cleared;
-    /// `jamuru.log` is not attached, because turning reporting on is consent
-    /// to the aggregated items only and the log can carry other people's
+    /// `jamuru.log` is not attached, because reporting being on covers
+    /// the aggregated items only and the log can carry other people's
     /// identifiers. While it is off, it is kept (in memory and on
     /// disk, so a further restart before the screen asks still finds it)
     /// until the screen asks and answers (`usage_previous_hang`,
