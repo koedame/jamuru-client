@@ -107,6 +107,7 @@ JOIN_SECONDS = int(os.environ.get("JOIN_SECONDS") or 40)
 # How long the host waits for every participant to enter the room. A runner
 # can wait a long time for a machine (macOS ones are capped at 5 at a time).
 JOINED_WAIT_SECONDS = 1200
+ABSENT_ASK_SECONDS = 30
 # How long a runner waits for the others to say where their UDP port is, in the check
 # of whether the runners reach each other directly, and how long they then send to each other.
 UDP_WAIT_SECONDS = 600
@@ -489,19 +490,44 @@ def entered(work):
     return set(JOINED_PATTERN.findall(log.read_text(errors="replace"))) if log.exists() else set()
 
 
-def wait_for_everyone(work, total):
+def participants_given_no_machine(work, layout):
+    """The participants whose runner GitHub has given up finding a machine for, as of now.
+
+    Empty when the list of jobs cannot be read, so that the host then waits as it would have.
+    """
+    repo, run_id = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"]
+    asked = subprocess.run(
+        ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"],
+        capture_output=True, text=True,
+    )
+    if asked.returncode != 0:
+        return set()
+    listed = Path(work) / "jobs.json"
+    listed.write_text(asked.stdout)
+    return machines_never_given(listed, layout)[0]
+
+
+def wait_for_everyone(work, layout):
     """Waits until every other participant has entered the room, then sets when the turns start.
 
     The start time follows the arrival of the last runner, so a runner that
-    waited long for a machine is still in the room when the turns begin. If
-    someone never comes, the turns start anyway after `JOINED_WAIT_SECONDS`;
+    waited long for a machine is still in the room when the turns begin. A runner
+    GitHub has given up finding a machine for is not waited for. If someone else
+    never comes, the turns start anyway after `JOINED_WAIT_SECONDS`;
     the verdict then fails for the missing ones.
     """
-    began = time.time()
-    while len(entered(work)) < total - 1 and time.time() < began + JOINED_WAIT_SECONDS:
+    total = sum(layout)
+    began = asked_at = time.time()
+    absent = set()
+    while len(entered(work)) < total - 1 - len(absent) and time.time() < began + JOINED_WAIT_SECONDS:
+        if time.time() >= asked_at + ABSENT_ASK_SECONDS:
+            absent = participants_given_no_machine(work, layout)
+            asked_at = time.time()
         time.sleep(1)
     seen = len(entered(work)) + 1
     print(f"host: {seen} of {total} participants entered the room after {int(time.time() - began)} s")
+    if absent:
+        print(f"host: {len(absent)} participants were not waited for: GitHub gave their runners no machine")
     start_at = time.time() + JOIN_SECONDS
     target = start_file_of(work)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -546,7 +572,7 @@ def join(args):
             continue
         launch(binary_of(args.binary), work, index, "join-room", server, room["code"], room["total"], room["slot"])
     if args.runner == 0:
-        wait_for_everyone(work, room["total"])
+        wait_for_everyone(work, room["layout"])
 
 
 def measure(args):
