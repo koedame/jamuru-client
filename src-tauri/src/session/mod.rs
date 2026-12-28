@@ -128,7 +128,7 @@ impl Drop for EntryHold {
     }
 }
 
-fn enter<R: Runtime>(app: &AppHandle<R>) -> Result<Entering, String> {
+fn start_entering<R: Runtime>(app: &AppHandle<R>) -> Result<Entering, String> {
     let entrance = app.state::<SessionState>().entrance.clone();
     {
         let mut state = lock(&entrance);
@@ -219,7 +219,7 @@ async fn enter_room<R: Runtime>(
     muted: bool,
     entry: impl std::future::Future<Output = Result<Snapshot, String>>,
 ) -> Result<Snapshot, String> {
-    let _entering = enter(app)?;
+    let _entering = start_entering(app)?;
     let session = app.state::<SessionState>();
     let _turn = session.turn.lock().await;
     if in_room(app) {
@@ -1109,7 +1109,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = connected_to_the_server(&server, &dir).await;
 
-        let entering = enter(app.handle()).unwrap();
+        let entering = start_entering(app.handle()).unwrap();
         assert!(hold_entry(app.handle()).is_none());
         drop(entering);
         assert!(hold_entry(app.handle()).is_some());
