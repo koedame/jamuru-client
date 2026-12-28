@@ -194,14 +194,10 @@
 }
 
 .room-sidebar__participants {
-  flex: 1;
-  /* Room for the label and two rows. Without a floor the list is squeezed to
-     zero height in a window shorter than the sidebar's content. */
-  min-height: 7.5rem;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
-  overflow: hidden;
 }
 
 .room-sidebar__participants-label {
@@ -211,32 +207,12 @@
 
 .room-sidebar__participant-list {
   flex: 1;
-  min-height: 0;
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
-  overflow-y: auto;
-}
-
-/* Same minimal scrollbar as the chat list: the platform's light one stands out
-   on the dark sidebar once an opened breakdown makes the list scroll. */
-.room-sidebar__participant-list::-webkit-scrollbar {
-  width: 4px;
-}
-
-.room-sidebar__participant-list::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.room-sidebar__participant-list::-webkit-scrollbar-thumb {
-  background: var(--color-border);
-}
-
-.room-sidebar__participant-list::-webkit-scrollbar-thumb:hover {
-  background: var(--color-text-tertiary);
 }
 
 .participant {
