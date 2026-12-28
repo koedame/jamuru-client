@@ -490,6 +490,12 @@ impl<R: Runtime> Backend for AppBackend<R> {
         Ok(())
     }
 
+    fn carry(&self, from: Uuid, to: Uuid) {
+        if let Some(mixer) = self.app.try_state::<MixerState>() {
+            mixer.carry(&self.app, &from.to_string(), &to.to_string());
+        }
+    }
+
     fn announce(&self, snapshot: &Snapshot) {
         let app = &self.app;
         if let Err(e) = app.emit(CHANGED_EVENT, snapshot) {

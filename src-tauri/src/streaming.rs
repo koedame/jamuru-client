@@ -208,6 +208,22 @@ impl StreamingState {
             .retain(|peer, _| peers.contains(peer));
     }
 
+    pub fn carry_peer_buffer(&self, from: Uuid, to: Uuid) {
+        let mut buffers = self
+            .shared
+            .peer_buffers
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(buffer) = buffers.remove(&from) {
+            buffers.insert(to, buffer);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shared(&self) -> &Shared {
+        &self.shared
+    }
+
     /// Forgets what was chosen for the receive buffer of everyone but `peers`, and what
     /// anyone asked of it, so one who left leaves nothing behind.
     pub fn keep_peer_buffers(&self, peers: &[Uuid]) {
