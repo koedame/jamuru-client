@@ -286,6 +286,9 @@ pub(super) async fn run(
                         &monitor,
                         recording_feed.as_deref(),
                     );
+                    if stop.load(Ordering::SeqCst) {
+                        return Ok(());
+                    }
                     let opened_ok = opened.is_ok();
                     let ring = capture_or_silence(
                         opened,
