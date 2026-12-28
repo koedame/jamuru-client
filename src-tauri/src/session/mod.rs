@@ -134,7 +134,7 @@ async fn connect_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, 
 
 /// Creates a room and enters it.
 #[tauri::command]
-pub async fn session_create(app: AppHandle) -> Result<Snapshot, String> {
+pub async fn session_create<R: Runtime>(app: AppHandle<R>) -> Result<Snapshot, String> {
     crate::terms::require_accepted(&app)?;
     enter_room(&app, false, driver(&app).create()).await
 }
@@ -143,10 +143,10 @@ pub async fn session_create(app: AppHandle) -> Result<Snapshot, String> {
 /// With `muted`, the microphone is muted from the moment of entering, until the
 /// person unmutes it: a room entered by a link from another app is entered so.
 #[tauri::command]
-pub async fn session_join(
+pub async fn session_join<R: Runtime>(
     code: String,
     muted: Option<bool>,
-    app: AppHandle,
+    app: AppHandle<R>,
 ) -> Result<Snapshot, String> {
     crate::terms::require_accepted(&app)?;
     enter_room(&app, muted.unwrap_or(false), driver(&app).join(code)).await
@@ -191,7 +191,7 @@ async fn leave_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, St
 /// Tries again to get the signaling connection back and rejoin the room, after
 /// every attempt failed.
 #[tauri::command]
-pub async fn session_reconnect(app: AppHandle) -> Result<Snapshot, String> {
+pub async fn session_reconnect<R: Runtime>(app: AppHandle<R>) -> Result<Snapshot, String> {
     crate::terms::require_accepted(&app)?;
     driver(&app).retry_reconnect().await
 }
@@ -857,13 +857,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_terms_are_not_agreed_to_and_a_command_that_connects_is_called_refuses_and_stays_off_the_network(
+    async fn the_terms_are_not_agreed_to_and_a_room_is_created_joined_or_entered_again_refuses_and_stays_off_the_network(
     ) {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
         let app = app_for_terms(&server, &dir, false);
+        let refusal = crate::terms::require_accepted(app.handle()).unwrap_err();
+        let handle = || app.handle().clone();
 
-        assert!(crate::terms::require_accepted(app.handle()).is_err());
+        let created = session_create(handle()).await;
+        let joined = session_join("ABC234XYZ".to_string(), None, handle()).await;
+        let entered_again = session_reconnect(handle()).await;
+
+        for refused in [created, joined, entered_again] {
+            assert_eq!(refused.unwrap_err(), refusal);
+        }
         assert_eq!(server.connections(), 0);
     }
 
