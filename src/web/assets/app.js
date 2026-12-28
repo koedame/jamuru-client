@@ -159,7 +159,7 @@ function stored(key) {
 async function call(path, body) {
   const response = await fetch(`/api/${path}`, {
     method: body === undefined ? "GET" : "POST",
-    headers: { Authorization: `Bearer ${accessCode}` },
+    headers: { "X-Access-Code": accessCode },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });

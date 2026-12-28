@@ -111,7 +111,7 @@ impl TheBox {
             None => self.client.get(url),
         };
         if let Some(code) = code {
-            request = request.bearer_auth(code);
+            request = request.header("x-access-code", code);
         }
         let response = request.send().await.expect("the box answers");
         let status = response.status().as_u16();

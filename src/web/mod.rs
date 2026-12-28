@@ -28,6 +28,7 @@ const SCRIPT: &str = include_str!("assets/app.js");
 const STYLE: &str = include_str!("assets/app.css");
 const TERMS: &str = include_str!("../../docs/terms.md");
 
+const CODE_HEADER: &str = "x-access-code";
 const MAX_BODY_BYTES: usize = 4 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(30);
@@ -188,9 +189,8 @@ async fn handle(app: Arc<App>, from: IpAddr, request: Request<Incoming>) -> Resp
 
     let offered = request
         .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "));
+        .get(CODE_HEADER)
+        .and_then(|value| value.to_str().ok());
     match app.access.admit(from, offered) {
         Admission::Admitted => {}
         Admission::Denied => return refusal(StatusCode::UNAUTHORIZED, "code", None),
