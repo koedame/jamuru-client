@@ -55,16 +55,21 @@ const PING_INTERVAL: Duration = SERVER_PING_EVERY;
 const ROOM_NAME: &str = "My Room";
 
 /// The session, managed by Tauri.
-pub struct SessionState(Arc<RoomSession>);
+pub struct SessionState(
+    Arc<RoomSession>,
+    /// Held while the person enters a room, so that one entry is over before the next starts
+    tokio::sync::Mutex<()>,
+);
 
 impl SessionState {
     pub fn new() -> Self {
-        Self(Arc::new(RoomSession::new(Timing {
+        let session = RoomSession::new(Timing {
             reconnect_base_delay: RECONNECT_BASE_DELAY,
             clock_recheck_interval: CLOCK_RECHECK_INTERVAL,
             poll_interval: POLL_INTERVAL,
             ping_interval: PING_INTERVAL,
-        })))
+        });
+        Self(Arc::new(session), Default::default())
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -131,7 +136,7 @@ async fn connect_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, 
 #[tauri::command]
 pub async fn session_create(app: AppHandle) -> Result<Snapshot, String> {
     crate::terms::require_accepted(&app)?;
-    driver(&app).create().await
+    enter_room(&app, false, driver(&app).create()).await
 }
 
 /// Joins the room `code` names (an invite code, or a room id from a link).
@@ -144,14 +149,27 @@ pub async fn session_join(
     app: AppHandle,
 ) -> Result<Snapshot, String> {
     crate::terms::require_accepted(&app)?;
-    let muted = muted.unwrap_or(false);
-    let streaming = app.state::<streaming::StreamingState>();
-    if muted {
-        streaming.mute_on_entry().await;
+    enter_room(&app, muted.unwrap_or(false), driver(&app).join(code)).await
+}
+
+/// Runs `entry`, a create or a join the person asked for. The mute and the master volume start
+/// over here and nowhere the app starts the audio over by itself. They stay as they were when
+/// the room is not entered, or when the person is in one already.
+async fn enter_room<R: Runtime>(
+    app: &AppHandle<R>,
+    muted: bool,
+    entry: impl std::future::Future<Output = Result<Snapshot, String>>,
+) -> Result<Snapshot, String> {
+    let session = app.state::<SessionState>();
+    let _entering = session.1.lock().await;
+    if in_room(app) {
+        return entry.await;
     }
-    let entered = driver(&app).join(code).await;
-    if muted && entered.is_err() {
-        streaming.forget_mute_at_start();
+    let streaming = app.state::<streaming::StreamingState>();
+    let before = streaming.enter_new_room(muted).await;
+    let entered = entry.await;
+    if entered.is_err() {
+        streaming.set_levels(before).await;
     }
     entered
 }
@@ -167,8 +185,6 @@ pub async fn session_leave(app: AppHandle) -> Result<Snapshot, String> {
 
 async fn leave_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
     crate::terms::require_accepted(app)?;
-    app.state::<streaming::StreamingState>()
-        .forget_mute_at_start();
     driver(app).leave().await
 }
 
@@ -1350,6 +1366,150 @@ mod tests {
             s.phase == Phase::Connected && s.signaling_reconnect == Reconnect::Idle
         })
         .await;
+    }
+
+    /// Waits until the audio session runs
+    async fn until_audio_runs(app: &tauri::App<MockRuntime>) {
+        for _ in 0..1200 {
+            if app.state::<StreamingState>().is_active() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the audio session never started");
+    }
+
+    /// Whether the microphone is muted, and the master volume in percent
+    async fn mute_and_volume(app: &tauri::App<MockRuntime>) -> (bool, u32) {
+        (
+            streaming::streaming_get_mute(app.state()).await.unwrap(),
+            streaming::streaming_get_master_volume(app.state())
+                .await
+                .unwrap(),
+        )
+    }
+
+    async fn mute_and_turn_down(app: &tauri::App<MockRuntime>) {
+        streaming::streaming_set_mute(true, app.state())
+            .await
+            .unwrap();
+        streaming::streaming_set_master_volume(40, app.state())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_audio_is_started_over_for_a_setting_in_a_muted_room_the_microphone_stays_muted() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        mute_and_turn_down(&app).await;
+
+        app.state::<ConfigState>()
+            .modify(|config| config.buffer_size = 256)
+            .unwrap();
+        restart_audio(app.handle()).await;
+
+        assert!(app.state::<StreamingState>().is_active());
+        assert_eq!(
+            app.state::<StreamingState>().frame_size_for_test().await,
+            256
+        );
+        assert_eq!(mute_and_volume(&app).await, (true, 40));
+    }
+
+    #[tokio::test]
+    async fn nobody_is_heard_and_a_muted_room_is_entered_again_the_microphone_stays_muted() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _commands) = in_a_room_of_three(&server, &dir).await;
+        mute_and_turn_down(&app).await;
+        let audio = app.state::<StreamingState>();
+
+        audio.set_link_for_test(Uuid::from_u128(3), "failed", Some((100, 8.0)));
+        audio.set_link_for_test(Uuid::from_u128(OTHER), "failed", Some((100, 8.0)));
+        for _ in 0..1200 {
+            if server.count("JoinRoom") == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(server.count("JoinRoom"), 2);
+        until_audio_runs(&app).await;
+
+        assert_eq!(mute_and_volume(&app).await, (true, 40));
+    }
+
+    #[tokio::test]
+    async fn the_audio_is_started_over_while_leaving_is_asked_the_room_stays_held_until_it_is_cancelled(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        streaming::streaming_set_master_volume(80, app.state())
+            .await
+            .unwrap();
+        streaming::streaming_hold_mute(true, app.state())
+            .await
+            .unwrap();
+
+        restart_audio(app.handle()).await;
+
+        assert!(app.state::<StreamingState>().is_active());
+        assert_eq!(mute_and_volume(&app).await, (true, 0));
+        streaming::streaming_hold_mute(false, app.state())
+            .await
+            .unwrap();
+        assert_eq!(mute_and_volume(&app).await, (false, 80));
+    }
+
+    async fn enter(app: &tauri::App<MockRuntime>, muted: bool, code: &str) -> Result<(), String> {
+        let driver = driver(app.handle());
+        enter_room(app.handle(), muted, driver.join(code.to_string()))
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn another_room_is_entered_after_leaving_the_mute_and_volume_are_not_carried_over() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        mute_and_turn_down(&app).await;
+        leave_on_request(app.handle()).await.unwrap();
+
+        enter(&app, false, "ABC234XYZ").await.unwrap();
+        until_audio_runs(&app).await;
+
+        assert_eq!(mute_and_volume(&app).await, (false, 100));
+    }
+
+    #[tokio::test]
+    async fn a_link_is_followed_while_in_a_room_the_microphone_stays_as_it_was() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        streaming::streaming_set_master_volume(40, app.state())
+            .await
+            .unwrap();
+
+        assert!(enter(&app, true, "ABC234XYZ").await.is_err());
+
+        assert_eq!(mute_and_volume(&app).await, (false, 40));
+    }
+
+    #[tokio::test]
+    async fn the_room_of_a_link_is_refused_the_mute_and_volume_from_before_are_kept() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = connected_to_the_server(&server, &dir).await;
+        streaming::streaming_set_master_volume(40, app.state())
+            .await
+            .unwrap();
+
+        assert!(enter(&app, true, "NOPE22").await.is_err());
+
+        assert_eq!(mute_and_volume(&app).await, (false, 40));
     }
 
     /// The audio goes between the apps, not through the server: a server that is gone, or a path

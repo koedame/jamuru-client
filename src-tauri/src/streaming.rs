@@ -581,18 +581,34 @@ pub enum SessionSetting {
 }
 
 impl StreamingState {
-    /// Mutes the microphone for a room entered by an invite link from another
-    /// app, and for the session that starts in it: the person pressed nothing
-    /// in this app, so nothing of theirs is sent until they unmute.
-    pub(crate) async fn mute_on_entry(&self) {
-        self.shared.muted_at_start.store(true, Ordering::SeqCst);
-        self.set_mute(true).await;
+    /// The mute and the master volume last as long as the room does. A room
+    /// the person enters starts at unity gain, with the microphone muted when
+    /// `muted`: one entered by an invite link from another app is, since the
+    /// person pressed nothing in this app. Returns what they were, to be put
+    /// back with `set_levels` if the room is not entered.
+    pub(crate) async fn enter_new_room(&self, muted: bool) -> (bool, u32) {
+        let before = self.levels();
+        self.set_levels((muted, 100)).await;
+        before
     }
 
-    /// The next session starts unmuted again: the room it was muted for was
-    /// not entered, or has been left.
-    pub(crate) fn forget_mute_at_start(&self) {
-        self.shared.muted_at_start.store(false, Ordering::SeqCst);
+    /// Sets the mute and the master volume.
+    pub(crate) async fn set_levels(&self, (muted, master_volume): (bool, u32)) {
+        self.set_mute(muted).await;
+        self.set_master_volume(master_volume).await;
+    }
+
+    /// The mute and the master volume as the person has them, which while a
+    /// hold stands is what lifting it brings back.
+    fn levels(&self) -> (bool, u32) {
+        let held = self.mute_hold.lock().unwrap_or_else(|e| e.into_inner());
+        match held.as_ref() {
+            Some(hold) => (hold.microphone_muted, hold.master_volume),
+            None => (
+                self.shared.is_muted.load(Ordering::SeqCst),
+                self.shared.master_volume.load(Ordering::SeqCst),
+            ),
+        }
     }
 
     /// The latest reading of every link that is up, for the usage totals:
@@ -1555,11 +1571,8 @@ pub async fn streaming_set_mute(
     muted: bool,
     state: tauri::State<'_, StreamingState>,
 ) -> Result<(), String> {
-    // Can set mute state even when not streaming. A session that starts later
-    // starts with it: the person's choice before anyone is linked stands.
-    if !state.shared.is_active.load(Ordering::SeqCst) {
-        state.shared.muted_at_start.store(muted, Ordering::SeqCst);
-    }
+    // Can set mute state even when not streaming: a session that starts later
+    // in the room starts with it.
     state.set_mute(muted).await;
     Ok(())
 }
@@ -1932,7 +1945,7 @@ mod tests {
     async fn a_room_is_entered_by_a_link_mutes_the_microphone_and_the_session_that_starts_in_it() {
         let state = StreamingState::new();
 
-        state.mute_on_entry().await;
+        state.enter_new_room(true).await;
         assert!(state.shared.is_muted.load(Ordering::SeqCst));
         state.shared.start_over();
 
@@ -1944,7 +1957,7 @@ mod tests {
         let app = tauri::test::mock_app();
         app.manage(StreamingState::new());
         let state = app.state::<StreamingState>();
-        state.mute_on_entry().await;
+        state.enter_new_room(true).await;
 
         streaming_set_mute(false, app.state()).await.unwrap();
         state.shared.start_over();
@@ -1952,34 +1965,20 @@ mod tests {
         assert!(!state.shared.is_muted.load(Ordering::SeqCst));
     }
 
-    /// The room that was muted for was not entered, or has been left: the next
-    /// one, entered by typing a code, is not muted for it.
     #[tokio::test]
-    async fn the_room_muted_for_is_not_entered_the_next_session_starts_unmuted() {
-        let state = StreamingState::new();
-        state.mute_on_entry().await;
-
-        state.forget_mute_at_start();
-        state.shared.start_over();
-
-        assert!(!state.shared.is_muted.load(Ordering::SeqCst));
-    }
-
-    /// A session that is running keeps the mute the person gave it: choosing
-    /// while it runs is not a choice for the next one.
-    #[tokio::test]
-    async fn the_person_mutes_while_a_session_runs_the_next_session_starts_unmuted() {
+    async fn the_session_is_started_over_in_a_room_the_mute_and_volume_of_the_person_stay() {
         let app = tauri::test::mock_app();
         app.manage(StreamingState::new());
         let state = app.state::<StreamingState>();
         state.shared.is_active.store(true, Ordering::SeqCst);
-
         streaming_set_mute(true, app.state()).await.unwrap();
-        assert!(state.shared.is_muted.load(Ordering::SeqCst));
+        streaming_set_master_volume(40, app.state()).await.unwrap();
+
         state.shared.is_active.store(false, Ordering::SeqCst);
         state.shared.start_over();
 
-        assert!(!state.shared.is_muted.load(Ordering::SeqCst));
+        assert!(state.shared.is_muted.load(Ordering::SeqCst));
+        assert_eq!(state.shared.master_volume.load(Ordering::SeqCst), 40);
     }
 
     #[tokio::test]
