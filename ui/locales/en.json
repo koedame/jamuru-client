@@ -728,6 +728,12 @@
     "switch": "Switch to {{preset}}"
   },
   "error": {
+    "update": {
+      "installing": {
+        "title": "Updating",
+        "message": "A new version is being installed. You can't enter a room until it finishes."
+      }
+    },
     "connection": {
       "clockSkew": {
         "title": "This Computer's Clock Is Off",

@@ -321,7 +321,7 @@ async fn update_first(app: &AppHandle) -> bool {
         return true;
     }
     let version = update.version.clone();
-    match super::install(update, bytes, turn, super::Asked::ByItself).await {
+    match super::install(update, bytes, turn, None, super::Asked::ByItself).await {
         Ok(()) => {
             tracing::info!("Installed {}; restarting into it", version);
             report(app, Progress::Restarting);

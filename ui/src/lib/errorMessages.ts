@@ -22,6 +22,7 @@ export type ErrorCategory =
   | "room.password"
   | "room.notFound"
   | "invite.invalidLink"
+  | "update.installing"
   | "generic";
 
 /**
@@ -59,6 +60,8 @@ const ERROR_PATTERNS: Array<[RegExp, ErrorCategory]> = [
   [/connection\s*(reset|lost)/i, "connection.lost"],
   [/network\s*(is\s*)?(unreachable|down)/i, "connection.lost"],
   [/disconnected/i, "connection.lost"],
+
+  [/update is being installed/i, "update.installing"],
 
   // Room errors
   [/room\s*(is\s*)?full/i, "room.full"],
