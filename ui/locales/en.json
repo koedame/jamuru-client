@@ -203,7 +203,7 @@
       "sessionEnded": "Recording ended because you left the room",
       "sizeLimit": "Recording ended because the file reached its size limit",
       "writeFailed": "Recording ended because the disk could not be written",
-      "dropped": "Writing fell behind, so part of the sound is missing"
+      "dropped": "Part of the sound is missing (writing fell behind, or a device was switched)"
     }
   },
   "alignment": {

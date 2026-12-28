@@ -357,7 +357,7 @@ export interface RecordingEnded {
   /** The microphone's file, if it was recorded on its own */
   self_file_name: string | null;
   seconds: number;
-  /** Stereo frames missing from the file because the disk writer fell behind */
+  /** Stereo frames missing from the file: the writer fell behind, or a device was switched */
   dropped_frames: number;
   /** The same for the microphone's own file; 0 when it was not recorded */
   self_dropped_frames: number;
