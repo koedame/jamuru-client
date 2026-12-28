@@ -1029,4 +1029,19 @@ mod tests {
         packet.extend_from_slice(&[0; 1400]);
         assert!(packed_sample_count(&packet).is_err());
     }
+
+    #[test]
+    fn a_packet_whose_bytes_could_hold_the_samples_it_claims_is_refused_past_the_most_a_packet_holds(
+    ) {
+        let claiming = |per_channel: u16| {
+            let mut packet = vec![FORMAT_PACKED | (7 << CHANNELS_SHIFT)];
+            packet.extend_from_slice(&per_channel.to_be_bytes());
+            packet.extend_from_slice(&[0; 1400]);
+            packed_sample_count(&packet)
+        };
+        let most = MAX_PACKET_SAMPLES / 8;
+
+        assert_eq!(claiming(most as u16).unwrap(), MAX_PACKET_SAMPLES);
+        assert!(claiming(most as u16 + 1).is_err());
+    }
 }
