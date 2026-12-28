@@ -17,7 +17,7 @@
 use std::io;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "windows")]
 use super::AsioDuplex;
@@ -25,6 +25,10 @@ use super::{
     AudioConfig, AudioDeviceId, AudioEngine, AudioError, Heartbeat, StallGuard, Verdict, XrunStorm,
     MAX_REOPENS, STALL_AFTER,
 };
+
+/// How long after an open of a device that was running has failed it is tried
+/// again
+const REOPEN_AFTER: Duration = Duration::from_secs(2);
 
 /// What an open leaves behind: the engine, back from the thread that used it,
 /// and how the open went
@@ -50,6 +54,12 @@ pub struct DeviceSlot<T> {
     /// An open has just finished: the next [`watch`](Self::watch) starts the
     /// wait over from its own clock
     just_opened: bool,
+    /// The device of the last stream that opened; `None` before the first
+    ran: Option<Option<AudioDeviceId>>,
+    /// The device that was running could not be opened again
+    lost: bool,
+    /// When [`retry_due`](Self::retry_due) first saw the last failure
+    failed_at: Option<Instant>,
 }
 
 impl<T: Send + 'static> DeviceSlot<T> {
@@ -62,6 +72,9 @@ impl<T: Send + 'static> DeviceSlot<T> {
     ) -> Self {
         Self {
             what,
+            ran: Some(device.clone()),
+            lost: false,
+            failed_at: None,
             heartbeat: engine.heartbeat(),
             engine: Some(engine),
             config,
@@ -78,6 +91,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
     /// running, so nothing is watched until a switch opens a stream.
     pub fn without_stream(mut self) -> Self {
         self.streaming = false;
+        self.ran = None;
         self
     }
 
@@ -119,6 +133,17 @@ impl<T: Send + 'static> DeviceSlot<T> {
         true
     }
 
+    /// Whether it is time to try again to open a device that was running and
+    /// then could not be opened again, as one unplugged for a moment. The
+    /// caller opens [`device`](Self::device) with [`switch`](Self::switch); it
+    /// is the same device, so nothing the person did not choose is opened.
+    pub fn retry_due(&mut self, now: Instant) -> bool {
+        if !self.lost || self.opening.is_some() {
+            return false;
+        }
+        now.duration_since(*self.failed_at.get_or_insert(now)) >= REOPEN_AFTER
+    }
+
     /// The device last asked for; `None` is the system default
     pub fn device(&self) -> Option<&AudioDeviceId> {
         self.device.as_ref()
@@ -136,6 +161,8 @@ impl<T: Send + 'static> DeviceSlot<T> {
         self.engine = None;
         self.device = device;
         self.streaming = false;
+        self.ran = None;
+        self.lost = false;
     }
 
     /// Starts opening `device`: `open` runs on a thread of its own, on the
@@ -146,6 +173,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
         open: impl FnOnce(&mut AudioEngine) -> Result<T, AudioError> + Send + 'static,
     ) {
         self.device = device;
+        self.lost = false;
         let engine = match self.engine.take() {
             Some(engine) => engine,
             None if self.opening.is_some() => {
@@ -190,6 +218,14 @@ impl<T: Send + 'static> DeviceSlot<T> {
                 self.opening = None;
                 self.streaming = result.is_ok();
                 self.just_opened = true;
+                match &result {
+                    Ok(_) => self.ran = Some(self.device.clone()),
+                    // A driver that does not answer keeps the thread that
+                    // asked it, so it is not asked again and again
+                    Err(AudioError::DeviceUnresponsive(_)) => {}
+                    Err(_) => self.lost = self.ran.as_ref() == Some(&self.device),
+                }
+                self.failed_at = None;
                 Some(result)
             }
             Err(mpsc::TryRecvError::Empty) => None,
@@ -550,6 +586,53 @@ mod tests {
         for second in 2..=10u64 {
             assert_eq!(slot.watch(after(t0, second * 1000)), Verdict::Flowing);
         }
+    }
+
+    fn not_there(slot: &mut DeviceSlot<&'static str>, device: Option<AudioDeviceId>) {
+        slot.switch(device, |_| {
+            Err(AudioError::DeviceNotFound("unplugged".into()))
+        });
+        assert!(wait_for(slot).is_err());
+    }
+
+    #[test]
+    fn when_a_running_device_cannot_be_opened_again_it_is_tried_until_it_opens() {
+        let (mut slot, _heartbeat) = watched();
+        let t0 = Instant::now();
+        not_there(&mut slot, None);
+
+        assert!(!slot.retry_due(t0), "not at once");
+        assert!(!slot.retry_due(after(t0, 1000)));
+        assert!(slot.retry_due(after(t0, 2000)));
+        not_there(&mut slot, None);
+        assert!(!slot.retry_due(after(t0, 2100)));
+        assert!(slot.retry_due(after(t0, 4100)));
+        slot.switch(None, |_| Ok("back"));
+        assert!(!slot.retry_due(after(t0, 9000)), "an open is out");
+        assert_eq!(wait_for(&mut slot).unwrap(), "back");
+        assert!(!slot.retry_due(after(t0, 20_000)));
+    }
+
+    #[test]
+    fn when_the_device_that_cannot_be_opened_is_not_the_one_that_ran_it_is_not_tried_again() {
+        let (mut slot, _heartbeat) = watched();
+        let t0 = Instant::now();
+
+        not_there(&mut slot, Some(AudioDeviceId("another".into())));
+
+        assert!(!slot.retry_due(t0));
+        assert!(!slot.retry_due(after(t0, 10_000)));
+    }
+
+    #[test]
+    fn when_the_device_did_not_open_at_the_start_it_is_not_tried_again() {
+        let mut slot = slot().without_stream();
+        let t0 = Instant::now();
+
+        not_there(&mut slot, None);
+
+        assert!(!slot.retry_due(t0));
+        assert!(!slot.retry_due(after(t0, 10_000)));
     }
 
     #[test]

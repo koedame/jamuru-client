@@ -909,6 +909,18 @@ pub(super) async fn run(
                     clear_device_problem(device_problems, DeviceSide::Output);
                 }
             }
+            // A device that went away for a moment is opened again once it can be
+            if capture.retry_due(now) {
+                tracing::debug!("Trying the input again");
+                let device = capture.device().cloned();
+                let job = capture_job(device.clone(), wanted_channels, input_channels);
+                capture.switch(device, job);
+            }
+            if playback.retry_due(now) {
+                tracing::debug!("Trying the output again");
+                let device = playback.device().cloned();
+                playback.switch(device.clone(), playout_job(device, output_channels));
+            }
             if playback.stop_playback_in_xrun_storm(now, crate::perf::output_xruns_total()) {
                 tracing::error!("The output kept dropping out; it is stopped");
                 note_trouble(
