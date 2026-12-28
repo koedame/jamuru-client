@@ -48,7 +48,7 @@
 
 /* Mask covers the unlit top portion of the bar. It is always as tall as the
    bar and scaled from the top, so a level change moves a compositor layer
-   instead of re-running layout (the level changes every 100 ms per channel). */
+   instead of re-running layout. */
 .stereo-meter__mask {
   position: absolute;
   inset: 0;

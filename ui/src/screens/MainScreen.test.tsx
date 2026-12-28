@@ -276,6 +276,25 @@ describe('MainScreen の接続の表示', () => {
     expect(await screen.findByTestId('connection-panel-loading')).toBeInTheDocument();
   });
 
+  it('ルームにいるとき、音声の状態を 1 秒に 4 回取得すること', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      current = inRoom();
+      statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+      render(<MainScreen />);
+      await waitFor(() => expect(callsTo('streaming_status').length).toBeGreaterThan(0));
+      const before = callsTo('streaming_status').length;
+
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+
+      const polls = callsTo('streaming_status').length - before;
+      expect(polls).toBeGreaterThanOrEqual(7);
+      expect(polls).toBeLessThanOrEqual(9);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('サーバーに繋がっているとき、ルームを作るボタンで session_create を呼ぶこと', async () => {
     render(<MainScreen />);
 
