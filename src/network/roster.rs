@@ -12,7 +12,9 @@ use std::net::SocketAddr;
 use uuid::Uuid;
 
 use super::encryption::LinkClaim;
-use super::{CandidateOrigins, ConnectionState, PeerInfo, MAX_PEERS_PER_ROOM};
+use super::{
+    audio_mismatch, AudioVersions, CandidateOrigins, ConnectionState, PeerInfo, MAX_PEERS_PER_ROOM,
+};
 
 /// How the audio link to one participant is doing, as far as deciding what to
 /// do about it goes
@@ -481,6 +483,9 @@ impl Roster {
             if self.links.iter().any(|link| link.peer == peer.id) {
                 continue;
             }
+            if audio_mismatch(AudioVersions::OURS, peer.audio).is_some() {
+                continue;
+            }
             let candidates = peer.get_sorted_candidates();
             if candidates.is_empty() {
                 continue;
@@ -593,6 +598,7 @@ mod tests {
             joined_at: 0,
             features: vec![],
             link_key: key(id),
+            audio: None,
         }
     }
 
@@ -1731,5 +1737,29 @@ mod tests {
             vec![Audio::Advertise, Audio::Open, start(66, "192.0.2.2:5000")]
         );
         assert_eq!(roster.departed(), vec![(id(2), "Ben".to_string())]);
+    }
+
+    #[test]
+    fn someone_whose_audio_versions_do_not_meet_ours_stays_listed_without_an_audio_link() {
+        let mut roster = Roster::default();
+        let older = PeerInfo {
+            audio: Some(AudioVersions {
+                version: 2,
+                min_version: 2,
+            }),
+            ..peer(2, Some("192.0.2.2:5000"))
+        };
+        let same = PeerInfo {
+            audio: Some(AudioVersions::OURS),
+            ..peer(3, Some("192.0.2.3:6000"))
+        };
+
+        let audio = roster.entered(me(), vec![older, same]);
+
+        assert_eq!(
+            audio,
+            [Audio::Advertise, Audio::Open, start(3, "192.0.2.3:6000")]
+        );
+        assert_eq!(roster.peers().len(), 2);
     }
 }
