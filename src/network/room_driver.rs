@@ -151,6 +151,8 @@ pub trait Backend: Send + Sync + 'static {
     /// participant (their fader, the record of their audio)
     fn relink(&self, from: Uuid, to: Uuid) -> impl Future<Output = Result<(), String>> + Send;
 
+    fn carry(&self, _from: Uuid, _to: Uuid) {}
+
     /// The session changed to `snapshot`, which differs from what was last announced
     fn announce(&self, snapshot: &Snapshot);
 }
@@ -240,6 +242,23 @@ impl<B: Backend> Driver<B> {
             self.backend().announce(&snapshot);
         }
         value
+    }
+
+    fn change_audio(&self, change: impl FnOnce(&mut State) -> Vec<Audio>) -> Vec<Audio> {
+        let (audio, announce) = {
+            let mut state = self.lock();
+            let audio = change(&mut state);
+            (audio, state.announcement())
+        };
+        for step in &audio {
+            if let Audio::Relink { from, to } = step {
+                self.backend().carry(*from, *to);
+            }
+        }
+        if let Some(snapshot) = announce {
+            self.backend().announce(&snapshot);
+        }
+        audio
     }
 
     // =========================================================================
@@ -587,8 +606,9 @@ impl<B: Backend> Driver<B> {
                         self.backend().entered_as(entered.peer_id);
                         let (running, healths) = self.backend().audio_state();
                         let healths = if running { healths } else { Vec::new() };
-                        let audio = self
-                            .change(|session| session.entered_again(conn, entered, name, &healths));
+                        let audio = self.change_audio(|session| {
+                            session.entered_again(conn, entered, name, &healths)
+                        });
                         self.spawn_pump(conn);
                         self.run_audio(conn, audio).await;
                     }
@@ -677,7 +697,7 @@ impl<B: Backend> Driver<B> {
         // has opened them by now.
         let (running, healths) = self.backend().audio_state();
         let claims = self.backend().link_claims();
-        let audio = self.change(|session| {
+        let audio = self.change_audio(|session| {
             let mut audio = session.following_the_links(conn, running, healths);
             audio.extend(session.links_claimed(conn, claims));
             audio
@@ -717,12 +737,12 @@ impl<B: Backend> Driver<B> {
                 }
                 Polled::Room(RoomEvent::PeerUpdated(peer)) => {
                     let _flow = self.session.flow.lock().await;
-                    let audio = self.change(|session| session.peer_updated(conn, peer));
+                    let audio = self.change_audio(|session| session.peer_updated(conn, peer));
                     self.run_audio(conn, audio).await;
                 }
                 Polled::Room(RoomEvent::PeerLeft(peer_id)) => {
                     let _flow = self.session.flow.lock().await;
-                    let audio = self.change(|session| session.peer_left(conn, peer_id));
+                    let audio = self.change_audio(|session| session.peer_left(conn, peer_id));
                     self.run_audio(conn, audio).await;
                 }
                 Polled::Room(RoomEvent::ConnectionLost(reason)) => {
@@ -993,7 +1013,15 @@ mod tests {
             Ok(())
         }
 
-        fn announce(&self, _snapshot: &Snapshot) {}
+        fn carry(&self, from: Uuid, to: Uuid) {
+            self.ask(format!("carry {from} {to}"));
+        }
+
+        fn announce(&self, snapshot: &Snapshot) {
+            for participant in snapshot.room.iter().flat_map(|room| &room.participants) {
+                self.ask(format!("announce {}", participant.id));
+            }
+        }
     }
 
     fn driver_over(backend: FakeBackend) -> Driver<FakeBackend> {
@@ -1221,6 +1249,33 @@ mod tests {
             s.phase == Phase::Connected && s.connection_id == Some(2)
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn the_connection_is_lost_and_ben_comes_back_under_a_new_id_carries_him_over_before_the_new_id_is_announced(
+    ) {
+        let driver = room_with_ben_heard(at(2, "Ben", "192.0.2.2:5000")).await;
+        *driver.backend().peers.lock().unwrap() = vec![at(3, "Ben", "192.0.2.2:5000")];
+        *driver.backend().claims.lock().unwrap() = vec![(
+            id(2),
+            LinkClaim::made_by(&LinkIdentity::from_seed(3), id(3)),
+        )];
+        let reads = || {
+            driver
+                .backend()
+                .claim_reads
+                .load(std::sync::atomic::Ordering::SeqCst)
+        };
+        let asked_at = reads();
+        until(&driver, |_| reads() >= asked_at + 2).await;
+
+        lose_the_connection_and_get_it_back(&driver).await;
+
+        let asked = driver.backend().asked.lock().unwrap().clone();
+        let position = |what: String| asked.iter().position(|asked| *asked == what);
+        let carried = position(format!("carry {} {}", id(2), id(3))).expect("Ben is carried over");
+        let announced = position(format!("announce {}", id(3))).expect("his new id is announced");
+        assert!(carried < announced, "{asked:?}");
     }
 
     #[tokio::test]

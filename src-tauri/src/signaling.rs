@@ -383,6 +383,7 @@ pub async fn signaling_list_rooms(
 /// nothing.
 async fn client_info_of<R: Runtime>(app: &AppHandle<R>, usage: &UsageState) -> Option<ClientInfo> {
     let config = app.try_state::<ConfigState>()?.get().ok()?;
+    let config = crate::with_usage_reporting_only_after_the_terms(config);
     Some(usage.client_info(&config).await)
 }
 

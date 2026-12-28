@@ -12,7 +12,7 @@
 //! [`Backend`] it steers here: the signaling connection, the audio engine, and
 //! the events the screen hears.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jamjam::network::dropout::SERVER_PING_EVERY;
@@ -55,11 +55,12 @@ const PING_INTERVAL: Duration = SERVER_PING_EVERY;
 const ROOM_NAME: &str = "My Room";
 
 /// The session, managed by Tauri.
-pub struct SessionState(
-    Arc<RoomSession>,
+pub struct SessionState {
+    session: Arc<RoomSession>,
     /// Held while the person enters a room, so that one entry is over before the next starts
-    tokio::sync::Mutex<()>,
-);
+    turn: tokio::sync::Mutex<()>,
+    entrance: Arc<Mutex<Entrance>>,
+}
 
 impl SessionState {
     pub fn new() -> Self {
@@ -69,11 +70,15 @@ impl SessionState {
             poll_interval: POLL_INTERVAL,
             ping_interval: PING_INTERVAL,
         });
-        Self(Arc::new(session), Default::default())
+        Self {
+            session: Arc::new(session),
+            turn: Default::default(),
+            entrance: Arc::default(),
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        self.0.snapshot()
+        self.session.snapshot()
     }
 }
 
@@ -95,10 +100,64 @@ pub fn in_room<R: Runtime>(app: &AppHandle<R>) -> bool {
         .is_some_and(|state| is_in_room(&state.snapshot()))
 }
 
+pub const UPDATING: &str = "An update is being installed";
+
+#[derive(Default)]
+struct Entrance {
+    entering: usize,
+    held: bool,
+}
+
+fn lock(entrance: &Mutex<Entrance>) -> MutexGuard<'_, Entrance> {
+    entrance.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Entering(Arc<Mutex<Entrance>>);
+
+impl Drop for Entering {
+    fn drop(&mut self) {
+        lock(&self.0).entering -= 1;
+    }
+}
+
+pub(crate) struct EntryHold(Arc<Mutex<Entrance>>);
+
+impl Drop for EntryHold {
+    fn drop(&mut self) {
+        lock(&self.0).held = false;
+    }
+}
+
+fn enter<R: Runtime>(app: &AppHandle<R>) -> Result<Entering, String> {
+    let entrance = app.state::<SessionState>().entrance.clone();
+    {
+        let mut state = lock(&entrance);
+        if state.held {
+            return Err(UPDATING.to_string());
+        }
+        state.entering += 1;
+    }
+    Ok(Entering(entrance))
+}
+
+pub(crate) fn hold_entry<R: Runtime>(app: &AppHandle<R>) -> Option<EntryHold> {
+    let entrance = app
+        .try_state::<SessionState>()
+        .map_or_else(Arc::default, |state| state.entrance.clone());
+    {
+        let mut state = lock(&entrance);
+        if state.held || state.entering > 0 || in_room(app) {
+            return None;
+        }
+        state.held = true;
+    }
+    Some(EntryHold(entrance))
+}
+
 /// The steps of the session, run against the app.
 fn driver<R: Runtime>(app: &AppHandle<R>) -> Driver<AppBackend<R>> {
     Driver::new(
-        app.state::<SessionState>().0.clone(),
+        app.state::<SessionState>().session.clone(),
         Arc::new(AppBackend { app: app.clone() }),
     )
 }
@@ -160,8 +219,9 @@ async fn enter_room<R: Runtime>(
     muted: bool,
     entry: impl std::future::Future<Output = Result<Snapshot, String>>,
 ) -> Result<Snapshot, String> {
+    let _entering = enter(app)?;
     let session = app.state::<SessionState>();
-    let _entering = session.1.lock().await;
+    let _turn = session.turn.lock().await;
     if in_room(app) {
         return entry.await;
     }
@@ -447,6 +507,12 @@ impl<R: Runtime> Backend for AppBackend<R> {
         // Heard with the faders where they stand for the participant, as the room knows them now
         mixer::set_on_audio(app, &to.to_string()).await;
         Ok(())
+    }
+
+    fn carry(&self, from: Uuid, to: Uuid) {
+        if let Some(mixer) = self.app.try_state::<MixerState>() {
+            mixer.carry(&self.app, &from.to_string(), &to.to_string());
+        }
     }
 
     fn announce(&self, snapshot: &Snapshot) {
@@ -1017,6 +1083,42 @@ mod tests {
 
         driver(app.handle()).leave().await.unwrap();
         assert!(!crate::updater::in_session_now(app.handle()));
+    }
+
+    #[tokio::test]
+    async fn when_an_update_holds_the_rooms_joining_and_creating_are_refused_with_the_reason() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = connected_to_the_server(&server, &dir).await;
+        let hold = hold_entry(app.handle()).unwrap();
+
+        let joined = session_join("ABC234XYZ".to_string(), None, app.handle().clone()).await;
+        let created = session_create(app.handle().clone()).await;
+
+        assert_eq!(joined.unwrap_err(), UPDATING);
+        assert_eq!(created.unwrap_err(), UPDATING);
+        assert!(server.entering_messages().is_empty());
+        drop(hold);
+        let joined = session_join("ABC234XYZ".to_string(), None, app.handle().clone()).await;
+        assert_eq!(joined.unwrap().phase, Phase::Connected);
+    }
+
+    #[tokio::test]
+    async fn when_the_app_is_in_a_room_or_entering_one_an_update_cannot_hold_the_rooms() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = connected_to_the_server(&server, &dir).await;
+
+        let entering = enter(app.handle()).unwrap();
+        assert!(hold_entry(app.handle()).is_none());
+        drop(entering);
+        assert!(hold_entry(app.handle()).is_some());
+
+        driver(app.handle())
+            .join("ABC234XYZ".to_string())
+            .await
+            .unwrap();
+        assert!(hold_entry(app.handle()).is_none());
     }
 
     #[tokio::test]

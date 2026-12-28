@@ -1676,6 +1676,79 @@ async fn a_one_off_hang_does_not_disable_reporting_that_was_already_on() {
     assert!(dir.path().join("install_id").exists());
 }
 
+#[derive(Default)]
+struct HeldTransport {
+    started: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+impl Transport for HeldTransport {
+    fn send(&self, _body: Vec<u8>) -> Delivery<'_> {
+        Box::pin(async {
+            self.started.notify_one();
+            self.release.notified().await;
+            true
+        })
+    }
+}
+
+fn send_one_off_in_background(reporter: &UsageReporter) -> tokio::task::JoinHandle<()> {
+    let reporter = reporter.clone();
+    tokio::spawn(async move {
+        reporter
+            .send_one_off_hang(
+                Hang {
+                    stage: HangStage::AppExit,
+                    stalled_ms: Some(5000),
+                },
+                "0123456789abcdef0123456789abcdef",
+                "0.1.1",
+            )
+            .await;
+    })
+}
+
+#[tokio::test]
+async fn while_a_one_off_hang_is_being_sent_reporting_stays_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let transport = Arc::new(HeldTransport::default());
+    let reporter = UsageReporter::new(
+        Some(dir.path().to_path_buf()),
+        "test",
+        transport.clone(),
+        false,
+    );
+
+    let sending = send_one_off_in_background(&reporter);
+    transport.started.notified().await;
+
+    assert!(!reporter.is_enabled());
+    assert!(!dir.path().join("install_id").exists());
+    transport.release.notify_one();
+    sending.await.unwrap();
+}
+
+#[tokio::test]
+async fn when_reporting_is_turned_on_while_a_one_off_hang_is_being_sent_it_stays_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let transport = Arc::new(HeldTransport::default());
+    let reporter = UsageReporter::new(
+        Some(dir.path().to_path_buf()),
+        "test",
+        transport.clone(),
+        false,
+    );
+
+    let sending = send_one_off_in_background(&reporter);
+    transport.started.notified().await;
+    reporter.set_enabled(true);
+    transport.release.notify_one();
+    sending.await.unwrap();
+
+    assert!(reporter.is_enabled());
+    assert!(dir.path().join("install_id").exists());
+}
+
 // -- transport ----------------------------------------------------------
 
 struct Captured {

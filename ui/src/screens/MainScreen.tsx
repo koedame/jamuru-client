@@ -37,6 +37,7 @@ import { LeaveDialog } from "../components/LeaveDialog";
 import { EntryNameDialog } from "../components/EntryNameDialog";
 import { SettingsHelpMirror, useHelpPresence, useSettingsHelp } from "../components/SettingsHelp";
 import {
+  getErrorCategory,
   formatCategoryForDisplay,
   formatErrorForDisplay,
   type ErrorCategory,
@@ -368,18 +369,23 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   }, []);
 
   // The failure of any of these is the session's `error` phase, which is drawn,
-  // and the failed call is in the log; there is nothing more for the screen to do.
+  // and the failed call is in the log. An update refuses before the session is
+  // touched, so that reason is shown from here.
+  const showIfRefused = useCallback((e: unknown) => {
+    if (getErrorCategory(String(e)) === "update.installing") setLinkError("update.installing");
+  }, []);
   const enterRoom = useCallback((entry: Entry) => {
     if (entry.kind === "create") {
-      sessionCreate().catch(() => undefined);
+      sessionCreate().catch(showIfRefused);
       return;
     }
     if (entry.muted) setIsLocalMuted(true);
-    sessionJoin(entry.code, entry.muted ? { muted: true } : {}).catch(async () => {
+    sessionJoin(entry.code, entry.muted ? { muted: true } : {}).catch(async (e) => {
+      showIfRefused(e);
       // Not entered: the microphone is as it was before.
       if (entry.muted) setIsLocalMuted((await streamingStatus()).is_muted);
     }).catch((e) => console.error("Failed to read the mute:", e));
-  }, []);
+  }, [showIfRefused]);
 
   // Every way into a room - create, a code, the test room, a link - asks which
   // name to use first, unless the person turned that off. When

@@ -203,7 +203,7 @@
       "sessionEnded": "Recording ended because you left the room",
       "sizeLimit": "Recording ended because the file reached its size limit",
       "writeFailed": "Recording ended because the disk could not be written",
-      "dropped": "Writing fell behind, so part of the sound is missing"
+      "dropped": "Part of the sound is missing (writing fell behind, or a device was switched)"
     }
   },
   "alignment": {
@@ -728,6 +728,12 @@
     "switch": "Switch to {{preset}}"
   },
   "error": {
+    "update": {
+      "installing": {
+        "title": "Updating",
+        "message": "A new version is being installed. You can't enter a room until it finishes."
+      }
+    },
     "connection": {
       "clockSkew": {
         "title": "This Computer's Clock Is Off",

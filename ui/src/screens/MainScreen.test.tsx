@@ -301,6 +301,21 @@ describe('MainScreen の接続の表示', () => {
     await waitFor(() => expect(callsTo('session_join').map((c) => c.args)).toEqual([{ code: 'ABC234XYZ' }]));
   });
 
+  it('更新を入れているために参加が断られたとき、その理由を出すこと', async () => {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === 'session_join' ? Promise.reject('An update is being installed') : answer(command, args)
+    );
+    render(<MainScreen />);
+
+    fireEvent.change(await screen.findByTestId('connection-panel-invite-code'), {
+      target: { value: 'ABC234XYZ' },
+    });
+    fireEvent.click(screen.getByTestId('connection-panel-join'));
+
+    expect(await screen.findByText(/A new version is being installed/)).toBeTruthy();
+  });
+
   it('サーバーがテストルームを示しているとき、そのコードへのショートカットを出すこと', async () => {
     current = snapshot({ test_room_invite_code: 'HJK567MNP' });
 

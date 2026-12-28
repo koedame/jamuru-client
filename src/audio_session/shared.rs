@@ -299,6 +299,10 @@ impl Shared {
         }
         let mut gains = self.peer_gains.write().unwrap_or_else(|e| e.into_inner());
         gains.remove(&from);
+        if let Some(chosen) = gains.get(&to) {
+            gain.set_volume(chosen.volume());
+            gain.set_pan(chosen.pan());
+        }
         gains.insert(to, gain);
         let mut buffers = self.peer_buffers.write().unwrap_or_else(|e| e.into_inner());
         if let Some(buffer) = buffers.remove(&from) {
