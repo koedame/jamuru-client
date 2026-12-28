@@ -65,6 +65,10 @@ export const UpdateAvailable: Story = {
   decorators: [withSession(inRoom(["Aki"]), { update_notice_get: "0.10.0" })],
 };
 
+export const SettingsReset: Story = {
+  decorators: [withSession(snapshot(), { config_get_set_aside_file: "config.toml.bak" })],
+};
+
 export const ReconnectingToServer: Story = {
   decorators: [withSession(inRoom(["Aki"], { signaling_reconnect: "reconnecting" }))],
 };

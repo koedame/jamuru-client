@@ -1070,6 +1070,14 @@ export async function updateNoticeGet(): Promise<string | null> {
   return (await invoke<string | null | undefined>("update_notice_get")) ?? null;
 }
 
+/**
+ * The name the settings file was kept under at startup because some or all of it
+ * could not be read, or `null` when all of it was.
+ */
+export async function configSetAsideFileGet(): Promise<string | null> {
+  return (await invoke<string | null | undefined>("config_get_set_aside_file")) ?? null;
+}
+
 /** What this build can do about a newer release: nothing (a development or self-built build), tell the person (a package that cannot replace itself), or install it */
 export type UpdateSupport = "none" | "notice" | "install";
 

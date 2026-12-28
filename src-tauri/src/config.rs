@@ -32,6 +32,8 @@ pub struct StartupConfig {
     /// Set when the saved file could not be used and could not be set aside:
     /// it is still on disk, so nothing may be saved over it. Says why.
     pub save_blocked: Option<String>,
+    /// The name the saved file is kept under, when it could not be used in full.
+    pub set_aside_as: Option<String>,
 }
 
 /// [`saved_or_default`], also telling whether saving must be refused.
@@ -44,6 +46,10 @@ fn startup_from(loaded: Result<jamjam::config::LoadedConfig, String>) -> Startup
         Ok(loaded) => StartupConfig {
             config: loaded.config,
             save_blocked: None,
+            set_aside_as: loaded.set_aside.and_then(|set_aside| {
+                let name = set_aside.to.file_name()?;
+                Some(name.to_string_lossy().into_owned())
+            }),
         },
         Err(e) => {
             tracing::warn!(
@@ -53,6 +59,7 @@ fn startup_from(loaded: Result<jamjam::config::LoadedConfig, String>) -> Startup
             StartupConfig {
                 config: AppConfig::after_damaged_file(),
                 save_blocked: Some(e),
+                set_aside_as: None,
             }
         }
     }
@@ -76,6 +83,8 @@ pub struct ConfigState {
     /// Why every save is refused (the saved file is damaged and could not be
     /// set aside, so a save would write over it).
     save_blocked: Option<String>,
+    /// See [`StartupConfig::set_aside_as`].
+    set_aside_as: Option<String>,
 }
 
 impl ConfigState {
@@ -85,6 +94,7 @@ impl ConfigState {
     pub fn new(startup: StartupConfig) -> Self {
         let mut state = Self::with(config_path(), startup.config);
         state.save_blocked = startup.save_blocked;
+        state.set_aside_as = startup.set_aside_as;
         state
     }
 
@@ -101,6 +111,7 @@ impl ConfigState {
             config: Mutex::new(config),
             on_saved: Mutex::new(None),
             save_blocked: None,
+            set_aside_as: None,
         }
     }
 
@@ -194,6 +205,13 @@ impl Default for ConfigState {
 #[tauri::command]
 pub fn config_load(state: tauri::State<'_, ConfigState>) -> Result<AppConfig, String> {
     state.get().map(AppConfig::with_usage_reporting_resolved)
+}
+
+/// The name the settings file was kept under at startup because some or all of
+/// it could not be read, or `None` when all of it was.
+#[tauri::command]
+pub fn config_get_set_aside_file(state: tauri::State<'_, ConfigState>) -> Option<String> {
+    state.set_aside_as.clone()
 }
 
 /// Turn usage reporting on or off
@@ -424,6 +442,20 @@ mod tests {
             startup.save_blocked.as_deref(),
             Some("no room for a backup")
         );
+    }
+
+    #[test]
+    fn when_the_settings_file_was_set_aside_at_startup_the_screen_is_told_its_new_name() {
+        let startup = startup_from(Ok(jamjam::config::LoadedConfig {
+            config: AppConfig::default(),
+            set_aside: Some(jamjam::config::SetAside {
+                from: PathBuf::from("dir/config.toml"),
+                to: PathBuf::from("dir/config.toml.bak"),
+                unusable: jamjam::config::Unusable::Settings(vec!["preset".into()]),
+            }),
+        }));
+
+        assert_eq!(startup.set_aside_as.as_deref(), Some("config.toml.bak"));
     }
 
     #[test]
