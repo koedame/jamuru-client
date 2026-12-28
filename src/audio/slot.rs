@@ -13,6 +13,8 @@
 //! [`watch`](DeviceSlot::watch), and the session thread opens it again with
 //! the same [`switch`](DeviceSlot::switch) it uses for a new device.
 
+#[cfg(any(target_os = "windows", test))]
+use std::io;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
@@ -204,6 +206,57 @@ impl<T: Send + 'static> DeviceSlot<T> {
     }
 }
 
+/// One open running on a thread of its own, whose result can still be given up
+/// on. Once it is, what the open returns is dropped on that thread, so a
+/// session it has started is closed there.
+///
+/// The part of [`AsioSwitch`] that needs no ASIO driver, so it is built for the
+/// tests on every system.
+#[cfg(any(target_os = "windows", test))]
+struct PendingOpen<R> {
+    opening: Option<mpsc::Receiver<R>>,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl<R: Send + 'static> PendingOpen<R> {
+    fn idle() -> Self {
+        Self { opening: None }
+    }
+
+    fn is_running(&self) -> bool {
+        self.opening.is_some()
+    }
+
+    /// Runs `open` on a thread named `name`, giving up on the one before
+    fn start(&mut self, name: &str, open: impl FnOnce() -> R + Send + 'static) -> io::Result<()> {
+        self.abandon();
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new()
+            .name(name.to_string())
+            .spawn(move || {
+                let _ = tx.send(open());
+            })?;
+        self.opening = Some(rx);
+        Ok(())
+    }
+
+    fn abandon(&mut self) {
+        self.opening = None;
+    }
+
+    /// What the open returned, once it has; `Err` when its thread ended
+    /// without returning anything
+    fn poll(&mut self) -> Option<Result<R, mpsc::RecvError>> {
+        let result = match self.opening.as_ref()?.try_recv() {
+            Ok(result) => Ok(result),
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err(mpsc::RecvError),
+        };
+        self.opening = None;
+        Some(result)
+    }
+}
+
 /// A switch to a new ASIO session in progress (Windows only).
 ///
 /// ASIO opens capture and playback together, as a single session
@@ -219,13 +272,15 @@ impl<T: Send + 'static> DeviceSlot<T> {
 /// way `DeviceSlot` hands back its engine).
 #[cfg(target_os = "windows")]
 pub struct AsioSwitch<T> {
-    opening: Option<mpsc::Receiver<Result<(AsioDuplex, T), AudioError>>>,
+    pending: PendingOpen<Result<(AsioDuplex, T), AudioError>>,
 }
 
 #[cfg(target_os = "windows")]
 impl<T: Send + 'static> AsioSwitch<T> {
     pub fn idle() -> Self {
-        Self { opening: None }
+        Self {
+            pending: PendingOpen::idle(),
+        }
     }
 
     /// Starts closing `previous` (when given) and opening a new session with
@@ -236,43 +291,34 @@ impl<T: Send + 'static> AsioSwitch<T> {
         previous: Option<AsioDuplex>,
         open: impl FnOnce() -> Result<(AsioDuplex, T), AudioError> + Send + 'static,
     ) {
-        if self.opening.is_some() {
-            // The open it was mid this stopped: it keeps running until its
-            // driver call returns, then hands its result to nobody (the
-            // receiver below is dropped here), the same as `DeviceSlot`.
+        if self.pending.is_running() {
             tracing::warn!("Switching the ASIO driver again before the last switch finished");
         }
-        let (tx, rx) = mpsc::channel();
-        let spawned = thread::Builder::new()
-            .name("audio-switch-asio".to_string())
-            .spawn(move || {
-                if let Some(previous) = previous {
-                    previous.stop();
-                }
-                let _ = tx.send(open());
-            });
-        match spawned {
-            Ok(_) => self.opening = Some(rx),
-            Err(e) => tracing::error!("Could not start the ASIO switch: {}", e),
+        let started = self.pending.start("audio-switch-asio", move || {
+            if let Some(previous) = previous {
+                previous.stop();
+            }
+            open()
+        });
+        if let Err(e) = started {
+            tracing::error!("Could not start the ASIO switch: {}", e);
         }
+    }
+
+    /// Gives up on the switch in progress, if there is one: for when ASIO is
+    /// left before the driver has finished opening. The session it opens is
+    /// closed instead of being reported.
+    pub fn cancel(&mut self) {
+        self.pending.abandon();
     }
 
     /// How the switch that was started went, once it has finished.
     pub fn poll(&mut self) -> Option<Result<(AsioDuplex, T), AudioError>> {
-        let opening = self.opening.as_ref()?;
-        match opening.try_recv() {
-            Ok(result) => {
-                self.opening = None;
-                Some(result)
-            }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.opening = None;
-                Some(Err(AudioError::StreamError(
-                    "the ASIO switch stopped".to_string(),
-                )))
-            }
-        }
+        Some(self.pending.poll()?.unwrap_or_else(|_| {
+            Err(AudioError::StreamError(
+                "the ASIO switch stopped".to_string(),
+            ))
+        }))
     }
 }
 
@@ -542,5 +588,36 @@ mod tests {
 
         assert_eq!(wait_for(&mut slot).unwrap(), "current");
         assert_eq!(heartbeat.count(), 1);
+    }
+
+    /// A session that says when it is closed
+    struct FakeSession(mpsc::Sender<()>);
+
+    impl Drop for FakeSession {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    #[test]
+    fn when_an_open_is_given_up_on_the_session_it_opens_is_closed_and_never_reported() {
+        let mut pending = PendingOpen::idle();
+        let (finish, finished) = mpsc::channel::<()>();
+        let (closed, was_closed) = mpsc::channel();
+        pending
+            .start("test-open", move || {
+                let _ = finished.recv();
+                FakeSession(closed)
+            })
+            .unwrap();
+        assert!(pending.is_running());
+
+        pending.abandon();
+        finish.send(()).unwrap();
+
+        was_closed
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the session was closed");
+        assert!(pending.poll().is_none());
     }
 }

@@ -731,6 +731,9 @@ pub(super) async fn run(
                 // Leaving ASIO: it governed both directions, so both need a
                 // normal open now, even if only one side's command fired
                 // this turn.
+                // A driver that is still opening would otherwise start after
+                // the other devices, sending its microphone.
+                asio_switch.cancel();
                 if let Some(previous) = asio_session.take() {
                     let _ = thread::Builder::new()
                         .name("audio-switch-asio".to_string())
