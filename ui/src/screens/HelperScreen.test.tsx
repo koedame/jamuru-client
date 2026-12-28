@@ -34,11 +34,6 @@ vi.mock('@tauri-apps/api/event', () => ({
   emit: vi.fn(),
   emitTo: vi.fn(),
 }));
-vi.mock('@tauri-apps/plugin-deep-link', () => ({
-  getCurrent: vi.fn(() => Promise.resolve(null)),
-  onOpenUrl: vi.fn(() => Promise.resolve(() => {})),
-}));
-
 function inRoom(): SessionSnapshot {
   return {
     revision: 1,

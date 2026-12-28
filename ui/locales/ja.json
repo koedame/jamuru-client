@@ -808,6 +808,7 @@
     "disconnected": "切断しました",
     "bandwidthRecovered": "帯域が回復しました",
     "settingsReset": "読めなかった設定は初期値に戻しました。元の設定ファイルは {{file}} として残しています",
+    "inviteLinkInRoom": "ルームにいるため、招待リンクを開きませんでした。退室してから、もう一度リンクを開いてください",
     "delayAdjusted": "通信の揺れに合わせて受信バッファを {{ms}} ms に調整しました",
     "newerRelease": "新しい版 {{version}} が出ています。入れ直してください",
     "deviceProblem": {
