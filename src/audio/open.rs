@@ -72,7 +72,7 @@ pub struct DeviceProblem {
 pub fn note_device_problem(
     problems: &RwLock<Vec<DeviceProblem>>,
     side: DeviceSide,
-    device: Option<&AudioDeviceId>,
+    name: Option<String>,
     sample_rate: u32,
     error: &AudioError,
 ) {
@@ -81,24 +81,20 @@ pub fn note_device_problem(
         AudioError::UnsupportedConfig(_) => DeviceTrouble::UnsupportedFormat,
         _ => DeviceTrouble::Failed,
     };
-    note_trouble(problems, side, device, sample_rate, trouble);
+    note_trouble(problems, side, name, sample_rate, trouble);
 }
 
-/// Records `trouble` with the `side` device, replacing what was recorded for
-/// that side
-pub fn note_trouble(
-    problems: &RwLock<Vec<DeviceProblem>>,
-    side: DeviceSide,
-    device: Option<&AudioDeviceId>,
-    sample_rate: u32,
-    trouble: DeviceTrouble,
-) {
+/// The name of the `side` device `device` (`None`: the system default), when
+/// the system's list has one for it. Listing asks the driver, which can take
+/// as long as [`LIST_TIMEOUT`](super::LIST_TIMEOUT), so a running session only
+/// does this off its own thread (`audio::slot`).
+pub fn device_name(side: DeviceSide, device: Option<&AudioDeviceId>) -> Option<String> {
     let listed = match side {
         DeviceSide::Input => input_devices(),
         DeviceSide::Output => output_devices(),
     }
     .unwrap_or_default();
-    let name = device
+    device
         .and_then(|id| listed.iter().find(|d| d.id == *id))
         .or_else(|| {
             listed
@@ -106,7 +102,18 @@ pub fn note_trouble(
                 .find(|d| d.is_default)
                 .filter(|_| device.is_none())
         })
-        .map(|d| d.name.clone());
+        .map(|d| d.name.clone())
+}
+
+/// Records `trouble` with the `side` device, called `name`, replacing what was
+/// recorded for that side
+pub fn note_trouble(
+    problems: &RwLock<Vec<DeviceProblem>>,
+    side: DeviceSide,
+    name: Option<String>,
+    sample_rate: u32,
+    trouble: DeviceTrouble,
+) {
     if let Ok(mut problems) = problems.write() {
         problems.retain(|p| p.side != side);
         problems.push(DeviceProblem {
@@ -531,7 +538,8 @@ pub fn capture_or_silence(
         Ok(ring) => ring,
         Err(e) => {
             tracing::warn!("The session goes on without input: {}", e);
-            note_device_problem(device_problems, DeviceSide::Input, device, sample_rate, &e);
+            let name = device_name(DeviceSide::Input, device);
+            note_device_problem(device_problems, DeviceSide::Input, name, sample_rate, &e);
             CaptureRing::silent(wanted_channels as usize)
         }
     }

@@ -13,11 +13,11 @@ use super::stand_in::StandIns;
 use super::{send, Command, Params, SessionError};
 use crate::audio::mic_access::SystemMic;
 use crate::audio::{
-    capture_or_silence, clear_device_problem, microphone_allows_input, note_device_problem,
-    note_trouble, opened_ways, playout_source, start_capture_ring, start_playout, AudioConfig,
-    AudioDeviceId, AudioEngine, CaptureRing, DeviceSide, DeviceSlot, DeviceTrouble, FlightKind,
-    LocalMonitor, PeerMix, RecordingFeed, SwitchedLimiter, Verdict, ADAPT_INTERVAL,
-    MIC_ANSWER_WAIT, WIRE_CHANNELS,
+    capture_or_silence, clear_device_problem, device_name, microphone_allows_input,
+    note_device_problem, note_trouble, opened_ways, playout_source, start_capture_ring,
+    start_playout, AudioConfig, AudioDeviceId, AudioEngine, CaptureRing, DeviceSide, DeviceSlot,
+    DeviceTrouble, FlightKind, LocalMonitor, PeerMix, RecordingFeed, SwitchedLimiter, Verdict,
+    ADAPT_INTERVAL, MIC_ANSWER_WAIT, WIRE_CHANNELS,
 };
 #[cfg(target_os = "windows")]
 use crate::audio::{open_asio, shared_asio_driver, AsioDuplex, AsioSwitch};
@@ -240,14 +240,14 @@ pub(super) async fn run(
                 note_device_problem(
                     device_problems,
                     DeviceSide::Input,
-                    input_id.as_ref(),
+                    device_name(DeviceSide::Input, input_id.as_ref()),
                     sample_rate,
                     &e,
                 );
                 note_device_problem(
                     device_problems,
                     DeviceSide::Output,
-                    output_id.as_ref(),
+                    device_name(DeviceSide::Output, output_id.as_ref()),
                     sample_rate,
                     &e,
                 );
@@ -349,7 +349,7 @@ pub(super) async fn run(
                         note_device_problem(
                             device_problems,
                             DeviceSide::Output,
-                            output_id.as_ref(),
+                            device_name(DeviceSide::Output, output_id.as_ref()),
                             sample_rate,
                             &e,
                         );
@@ -376,6 +376,13 @@ pub(super) async fn run(
     );
     if output_file.is_some() {
         playback = playback.without_stream();
+    }
+    // No link yet, so listing here holds up no audio
+    if capture_opened {
+        capture.set_name(device_name(DeviceSide::Input, input_id.as_ref()));
+    }
+    if output_file.is_none() {
+        playback.set_name(device_name(DeviceSide::Output, output_id.as_ref()));
     }
 
     // What the thread that opens the input device runs, for a new device, new
@@ -795,7 +802,7 @@ pub(super) async fn run(
                     note_device_problem(
                         device_problems,
                         DeviceSide::Input,
-                        capture.device(),
+                        capture.name(),
                         sample_rate,
                         &e,
                     );
@@ -810,7 +817,7 @@ pub(super) async fn run(
                     note_device_problem(
                         device_problems,
                         DeviceSide::Output,
-                        playback.device(),
+                        playback.name(),
                         sample_rate,
                         &e,
                     );
@@ -837,14 +844,14 @@ pub(super) async fn run(
                     note_device_problem(
                         device_problems,
                         DeviceSide::Input,
-                        capture.device(),
+                        asio_driver_in_use.clone(),
                         sample_rate,
                         &e,
                     );
                     note_device_problem(
                         device_problems,
                         DeviceSide::Output,
-                        playback.device(),
+                        asio_driver_in_use.clone(),
                         sample_rate,
                         &e,
                     );
@@ -876,7 +883,7 @@ pub(super) async fn run(
                     note_trouble(
                         device_problems,
                         DeviceSide::Input,
-                        capture.device(),
+                        capture.name(),
                         sample_rate,
                         DeviceTrouble::Stalled,
                     );
@@ -899,7 +906,7 @@ pub(super) async fn run(
                     note_trouble(
                         device_problems,
                         DeviceSide::Output,
-                        playback.device(),
+                        playback.name(),
                         sample_rate,
                         DeviceTrouble::Stalled,
                     );
@@ -926,7 +933,7 @@ pub(super) async fn run(
                 note_trouble(
                     device_problems,
                     DeviceSide::Output,
-                    playback.device(),
+                    playback.name(),
                     sample_rate,
                     DeviceTrouble::Xruns,
                 );

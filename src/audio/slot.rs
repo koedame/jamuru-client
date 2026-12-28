@@ -15,15 +15,15 @@
 
 #[cfg(any(target_os = "windows", test))]
 use std::io;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "windows")]
 use super::AsioDuplex;
 use super::{
-    AudioConfig, AudioDeviceId, AudioEngine, AudioError, Heartbeat, StallGuard, Verdict, XrunStorm,
-    MAX_REOPENS, STALL_AFTER,
+    device_name, AudioConfig, AudioDeviceId, AudioEngine, AudioError, DeviceSide, Heartbeat,
+    StallGuard, Verdict, XrunStorm, MAX_REOPENS, STALL_AFTER,
 };
 
 /// How long after an open of a device that was running has failed it is tried
@@ -31,8 +31,11 @@ use super::{
 const REOPEN_AFTER: Duration = Duration::from_secs(2);
 
 /// What an open leaves behind: the engine, back from the thread that used it,
-/// and how the open went
-type Opened<T> = (AudioEngine, Result<T, AudioError>);
+/// the device's name, and how the open went
+type Opened<T> = (AudioEngine, Option<String>, Result<T, AudioError>);
+
+/// Looks up the name a device is listed under
+type Namer = Arc<dyn Fn(Option<&AudioDeviceId>) -> Option<String> + Send + Sync>;
 
 pub struct DeviceSlot<T> {
     /// "input" or "output", for the log
@@ -60,6 +63,9 @@ pub struct DeviceSlot<T> {
     lost: bool,
     /// When [`retry_due`](Self::retry_due) first saw the last failure
     failed_at: Option<Instant>,
+    /// What the device is listed under, for telling the person about it
+    name: Option<String>,
+    namer: Namer,
 }
 
 impl<T: Send + 'static> DeviceSlot<T> {
@@ -75,6 +81,14 @@ impl<T: Send + 'static> DeviceSlot<T> {
             ran: Some(device.clone()),
             lost: false,
             failed_at: None,
+            name: None,
+            namer: Arc::new(move |device| {
+                let side = match what {
+                    "input" => DeviceSide::Input,
+                    _ => DeviceSide::Output,
+                };
+                device_name(side, device)
+            }),
             heartbeat: engine.heartbeat(),
             engine: Some(engine),
             config,
@@ -85,6 +99,16 @@ impl<T: Send + 'static> DeviceSlot<T> {
             streaming: true,
             just_opened: false,
         }
+    }
+
+    /// The name of the device that is open, or was asked for
+    pub fn name(&self) -> Option<String> {
+        self.name.clone()
+    }
+
+    /// Sets the name of the device the slot was made around
+    pub fn set_name(&mut self, name: Option<String>) {
+        self.name = name;
     }
 
     /// For a slot whose engine has just failed to open its device: nothing is
@@ -163,6 +187,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
         self.streaming = false;
         self.ran = None;
         self.lost = false;
+        self.name = None;
     }
 
     /// Starts opening `device`: `open` runs on a thread of its own, on the
@@ -172,6 +197,11 @@ impl<T: Send + 'static> DeviceSlot<T> {
         device: Option<AudioDeviceId>,
         open: impl FnOnce(&mut AudioEngine) -> Result<T, AudioError> + Send + 'static,
     ) {
+        // The name is kept while the same device is asked for again: one
+        // that has been unplugged is no longer listed under it
+        if self.device != device {
+            self.name = None;
+        }
         self.device = device;
         self.lost = false;
         let engine = match self.engine.take() {
@@ -191,14 +221,17 @@ impl<T: Send + 'static> DeviceSlot<T> {
         };
         self.opening = None;
         let (tx, rx) = mpsc::channel();
+        let (namer, device) = (self.namer.clone(), self.device.clone());
         let spawned = thread::Builder::new()
             .name(format!("audio-switch-{}", self.what))
             .spawn(move || {
                 let mut engine = engine;
+                // Here, not on the session thread: listing asks the driver too
+                let name = namer(device.as_ref());
                 let result = open(&mut engine);
                 // When the open was given up on, the receiver is gone and
                 // the engine is closed here instead.
-                let _ = tx.send((engine, result));
+                let _ = tx.send((engine, name, result));
             });
         match spawned {
             Ok(_) => self.opening = Some(rx),
@@ -213,7 +246,8 @@ impl<T: Send + 'static> DeviceSlot<T> {
     pub fn poll(&mut self) -> Option<Result<T, AudioError>> {
         let opening = self.opening.as_ref()?;
         match opening.try_recv() {
-            Ok((engine, result)) => {
+            Ok((engine, name, result)) => {
+                self.name = name.or(self.name.take());
                 self.engine = Some(engine);
                 self.opening = None;
                 self.streaming = result.is_ok();
@@ -588,6 +622,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn when_the_same_device_is_no_longer_listed_it_keeps_the_name_it_had() {
+        let mut slot = slot();
+        slot.set_name(Some("Interface".to_string()));
+        slot.namer = Arc::new(|_| None);
+
+        not_there(&mut slot, None);
+
+        assert_eq!(slot.name(), Some("Interface".to_string()));
+    }
+
     fn not_there(slot: &mut DeviceSlot<&'static str>, device: Option<AudioDeviceId>) {
         slot.switch(device, |_| {
             Err(AudioError::DeviceNotFound("unplugged".into()))
@@ -633,6 +678,25 @@ mod tests {
 
         assert!(!slot.retry_due(t0));
         assert!(!slot.retry_due(after(t0, 10_000)));
+    }
+
+    #[test]
+    fn when_listing_the_devices_does_not_answer_a_failed_open_does_not_hold_up_the_caller() {
+        let mut slot = slot();
+        slot.namer = Arc::new(|_| {
+            thread::sleep(Duration::from_secs(3));
+            Some("Interface".to_string())
+        });
+        let started = Instant::now();
+
+        slot.switch(Some(AudioDeviceId("gone".into())), |_| {
+            Err(AudioError::DeviceNotFound("gone".into()))
+        });
+        assert!(slot.poll().is_none());
+
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(wait_for(&mut slot).is_err());
+        assert_eq!(slot.name(), Some("Interface".to_string()));
     }
 
     #[test]
