@@ -251,8 +251,8 @@ enum PresetAction {
     },
 }
 
-fn setup_logging(verbose: bool) {
-    let level = if verbose { Level::DEBUG } else { Level::INFO };
+fn setup_logging(verbose: bool, quiet: Level) {
+    let level = if verbose { Level::DEBUG } else { quiet };
 
     let subscriber = FmtSubscriber::builder()
         .with_max_level(level)
@@ -1256,7 +1256,7 @@ async fn open_room(
 async fn close_room(backend: &CliBackend, driver: &Driver<CliBackend>) -> Option<Vec<LinkSummary>> {
     let session = backend.audio().take();
     let reports = match session {
-        Some(session) => Some(session.finish().await),
+        Some(session) => Some(session.finish(backend.at_a_terminal).await),
         None => None,
     };
     driver.end().await;
@@ -1293,7 +1293,7 @@ struct CliBackend {
     chat: tokio::sync::mpsc::UnboundedSender<ChatLine>,
     /// None in a session without audio, and once it was finished
     audio: Mutex<Option<AudioSession>>,
-    prompting: bool,
+    at_a_terminal: bool,
 }
 
 impl CliBackend {
@@ -1302,7 +1302,7 @@ impl CliBackend {
         peer_name: String,
         room_name: String,
         chat: tokio::sync::mpsc::UnboundedSender<ChatLine>,
-        prompting: bool,
+        at_a_terminal: bool,
     ) -> Self {
         Self {
             server,
@@ -1315,12 +1315,39 @@ impl CliBackend {
             names: Mutex::new(HashMap::new()),
             chat,
             audio: Mutex::new(None),
-            prompting,
+            at_a_terminal,
+        }
+    }
+
+    fn print_room(&self, entered: &Entered) {
+        if entered.created {
+            println!("\nRoom created: {}", entered.room_id);
+        } else {
+            println!("\nJoined room: {}", entered.room_id);
+        }
+        println!("Invite code:  {}", entered.invite_code);
+        if entered.created {
+            println!(
+                "Others join with:\n  jamuru join-room --server {} --room {}",
+                self.server, entered.invite_code
+            );
+        }
+        println!("Your peer ID: {}", entered.peer_id);
+        if !entered.created {
+            println!("\nPeers in room ({}):", entered.peers.len());
+            for peer in &entered.peers {
+                println!(
+                    "  - {} (id: {}, addr: {:?})",
+                    Untrusted(&peer.name),
+                    peer.id,
+                    peer.get_sorted_candidates().first()
+                );
+            }
         }
     }
 
     fn prompt(&self) {
-        if self.prompting {
+        if self.at_a_terminal {
             print_prompt();
         }
     }
@@ -1403,29 +1430,8 @@ impl CliBackend {
                 .iter()
                 .map(|peer| (peer.id, peer.name.clone())),
         );
-        if entered.created {
-            println!("\nRoom created: {}", entered.room_id);
-        } else {
-            println!("\nJoined room: {}", entered.room_id);
-        }
-        println!("Invite code:  {}", entered.invite_code);
-        if entered.created {
-            println!(
-                "Others join with:\n  jamuru join-room --server {} --room {}",
-                self.server, entered.invite_code
-            );
-        }
-        println!("Your peer ID: {}", entered.peer_id);
-        if !entered.created {
-            println!("\nPeers in room ({}):", entered.peers.len());
-            for peer in &entered.peers {
-                println!(
-                    "  - {} (id: {}, addr: {:?})",
-                    Untrusted(&peer.name),
-                    peer.id,
-                    peer.get_sorted_candidates().first()
-                );
-            }
+        if self.at_a_terminal {
+            self.print_room(&entered);
         }
         Ok(entered)
     }
@@ -1547,15 +1553,19 @@ impl Backend for CliBackend {
         match event {
             RoomEvent::PeerJoined(peer) => {
                 self.names().insert(peer.id, peer.name.clone());
-                println!("\n📥 {} joined the room", Untrusted(&peer.name));
-                self.prompt();
+                if self.at_a_terminal {
+                    println!("\n📥 {} joined the room", Untrusted(&peer.name));
+                    self.prompt();
+                }
             }
             RoomEvent::PeerUpdated(peer) => {
                 self.names().insert(peer.id, peer.name.clone());
             }
             RoomEvent::PeerLeft(peer_id) => {
-                println!("\n📤 Peer {} left the room", peer_id);
-                self.prompt();
+                if self.at_a_terminal {
+                    println!("\n📤 Peer {} left the room", peer_id);
+                    self.prompt();
+                }
             }
             RoomEvent::ConnectionLost(_) => {}
         }
@@ -1645,11 +1655,13 @@ impl Backend for CliBackend {
         let Some(session) = audio.as_mut() else {
             return Ok(());
         };
-        println!(
-            "\nConnecting to {} ({} address candidate(s))...",
-            Untrusted(&name),
-            candidates.len()
-        );
+        if self.at_a_terminal {
+            println!(
+                "\nConnecting to {} ({} address candidate(s))...",
+                Untrusted(&name),
+                candidates.len()
+            );
+        }
         session
             .link(
                 peer,
@@ -2006,8 +2018,7 @@ impl AudioSession {
         }
     }
 
-    /// Stops the audio, closes every link and prints what each looked like.
-    async fn finish(self) -> Vec<LinkSummary> {
+    async fn finish(self, print: bool) -> Vec<LinkSummary> {
         let Self {
             controls,
             thread,
@@ -2024,8 +2035,10 @@ impl AudioSession {
             port_mapping.close().await;
         }
         let reports = summaries(&names, controls.shared.ended_reports(), os_periods_us);
-        for report in &reports {
-            print_link_stats(report, &settings);
+        if print {
+            for report in &reports {
+                print_link_stats(report, &settings);
+            }
         }
         reports
     }
@@ -2130,7 +2143,11 @@ fn main() -> Result<()> {
 async fn run() -> Result<()> {
     let cli = Cli::parse();
 
-    setup_logging(cli.verbose);
+    let quiet = match cli.command {
+        Commands::Serve { .. } => Level::WARN,
+        _ => Level::INFO,
+    };
+    setup_logging(cli.verbose, quiet);
 
     match cli.command {
         Commands::Devices { action } => match action {

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -11,6 +11,48 @@ const ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH: usize = 8;
 const CODE_FILE: &str = "web_code";
 const WAIT_AFTER_A_WRONG_CODE: Duration = Duration::from_secs(1);
+const MAX_CONNECTIONS: usize = 64;
+const MAX_CONNECTIONS_FROM_ONE_ADDRESS: usize = 8;
+
+#[derive(Default)]
+pub struct Connections {
+    open: Mutex<HashMap<IpAddr, usize>>,
+}
+
+pub struct Connection {
+    among: Arc<Connections>,
+    from: IpAddr,
+}
+
+impl Connections {
+    pub fn open(self: &Arc<Self>, from: IpAddr) -> Option<Connection> {
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        if open.values().sum::<usize>() >= MAX_CONNECTIONS {
+            return None;
+        }
+        let from_there = open.entry(from).or_default();
+        if *from_there >= MAX_CONNECTIONS_FROM_ONE_ADDRESS {
+            return None;
+        }
+        *from_there += 1;
+        Some(Connection {
+            among: self.clone(),
+            from,
+        })
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let mut open = self.among.open.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(from_there) = open.get_mut(&self.from) {
+            *from_there -= 1;
+            if *from_there == 0 {
+                open.remove(&self.from);
+            }
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Admission {
@@ -113,6 +155,33 @@ mod tests {
 
     fn phone() -> IpAddr {
         IpAddr::from([192, 168, 1, 20])
+    }
+
+    #[test]
+    fn 一台が接続を使い切ろうとしてもほかの端末は接続できること() {
+        let connections = Arc::new(Connections::default());
+        let greedy = IpAddr::from([192, 168, 1, 99]);
+
+        let held: Vec<_> = (0..MAX_CONNECTIONS)
+            .filter_map(|_| connections.open(greedy))
+            .collect();
+
+        assert_eq!(held.len(), MAX_CONNECTIONS_FROM_ONE_ADDRESS);
+        assert!(connections.open(phone()).is_some());
+    }
+
+    #[test]
+    fn 接続が全部埋まっているときは断り終わった分はまた受けること() {
+        let connections = Arc::new(Connections::default());
+        let mut held: Vec<_> = (0..MAX_CONNECTIONS)
+            .filter_map(|n| connections.open(IpAddr::from([10, 0, 0, n as u8])))
+            .collect();
+
+        let refused = connections.open(phone()).is_none();
+        held.pop();
+
+        assert!(refused);
+        assert!(connections.open(phone()).is_some());
     }
 
     #[test]

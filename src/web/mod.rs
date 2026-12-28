@@ -18,9 +18,8 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
 
-use self::access::{Access, Admission};
+use self::access::{Access, Admission, Connections};
 pub use self::station::StandIns;
 use self::station::{Refused, Station};
 
@@ -30,8 +29,8 @@ const STYLE: &str = include_str!("assets/app.css");
 const TERMS: &str = include_str!("../../docs/terms.md");
 
 const MAX_BODY_BYTES: usize = 4 * 1024;
-const MAX_CONNECTIONS: usize = 64;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECTION_LIFETIME: Duration = Duration::from_secs(30);
 const ACCEPT_RETRY: Duration = Duration::from_millis(200);
 
 struct App {
@@ -53,7 +52,7 @@ pub async fn serve(server: String, listen: SocketAddr, stand_ins: StandIns) -> R
         access,
     });
     let watch = tokio::spawn(station.clone().watch_for_being_alone());
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let connections = Arc::new(Connections::default());
     let stop = stop_signal()?;
     tokio::pin!(stop);
 
@@ -69,7 +68,7 @@ pub async fn serve(server: String, listen: SocketAddr, stand_ins: StandIns) -> R
                         continue;
                     }
                 };
-                let Ok(slot) = slots.clone().try_acquire_owned() else {
+                let Some(connection) = connections.open(peer.ip()) else {
                     continue;
                 };
                 let app = app.clone();
@@ -81,12 +80,14 @@ pub async fn serve(server: String, listen: SocketAddr, stand_ins: StandIns) -> R
                     let served = http1::Builder::new()
                         .timer(TokioTimer::new())
                         .header_read_timeout(READ_TIMEOUT)
-                        .serve_connection(TokioIo::new(stream), service)
-                        .await;
-                    if let Err(e) = served {
-                        tracing::debug!("Connection ended: {e}");
+                        .keep_alive(false)
+                        .serve_connection(TokioIo::new(stream), service);
+                    match tokio::time::timeout(CONNECTION_LIFETIME, served).await {
+                        Ok(Err(e)) => tracing::debug!("Connection ended: {e}"),
+                        Err(_) => tracing::debug!("Closed a connection that stayed open"),
+                        Ok(Ok(())) => {}
                     }
-                    drop(slot);
+                    drop(connection);
                 });
             }
         }

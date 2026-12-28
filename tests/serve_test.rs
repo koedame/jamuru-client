@@ -317,3 +317,51 @@ async fn 止められたときはルームから退室してから終わるこ�
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+#[tokio::test]
+async fn 応答を返した接続は開いたままにしないこと() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let server = FakeSignaling::start();
+    let jamuru = TheBox::start(&server);
+    let address = jamuru.base.trim_start_matches("http://").to_string();
+
+    let mut stream = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("the box listens");
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: box\r\n\r\n")
+        .await
+        .expect("asking for the page");
+    let mut answer = Vec::new();
+    let closed =
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut answer)).await;
+
+    assert!(closed.is_ok(), "the connection stayed open");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ほかの参加者の名前と通信先を端末に残さないこと() {
+    let _alone = one_audio_session_at_a_time().await;
+    let server = FakeSignaling::start();
+    let jamuru = TheBox::start(&server);
+    let peer = jamuru.create_and_be_joined(&server).await;
+
+    drop(peer);
+    jamuru.done("leave", json!({})).await;
+    Command::new("kill")
+        .args(["-TERM", &jamuru.process.child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    let mut printed = Vec::new();
+    while let Ok(line) = jamuru.process.lines.recv_timeout(WAIT) {
+        printed.push(line);
+    }
+
+    assert!(
+        !printed
+            .iter()
+            .any(|line| line.contains("phone friend") || line.contains("127.0.0.1:")),
+        "{printed:#?}"
+    );
+}
