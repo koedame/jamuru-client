@@ -39,6 +39,7 @@ See [docs/getting-started/installation.md](./docs/getting-started/installation.m
 
 - [Installation](./docs/getting-started/installation.md)
 - [Quick start](./docs/getting-started/quick-start.md)
+- [Using a device without a screen](./docs/getting-started/headless.md)
 - [Troubleshooting](./docs/getting-started/troubleshooting.md)
 - [Privacy](./docs/getting-started/privacy.md)
 - [Terms of use](./docs/terms.md)

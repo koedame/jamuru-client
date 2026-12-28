@@ -149,6 +149,10 @@ NanoPi R3S のような 64bit ARM（aarch64 / arm64）の Linux 向けには、x
 
 コマンドラインの `jamuru` は、音を ALSA で扱うので、`libasound2` が入っている必要があります（Debian・Ubuntu 系は `sudo apt install libasound2`）。glibc 2.35 以降（Ubuntu 22.04・Debian 12 相当以降）が要ります。署名はなく、自動更新もしません。新しい版が出たら、同じ手順で入れ直してください。
 
+#### 画面のない機器で使う
+
+画面もキーボードも無い機器では、`jamuru serve` を動かして、同じ LAN のスマホのブラウザから操作できます。手順は [画面のない機器で使う](headless.md) にあります。
+
 ## 次のステップ
 
 インストールが完了したら、[クイックスタート](quick-start.md)に進んでください。

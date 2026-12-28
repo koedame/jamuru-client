@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1C1C1E">
+<title>jamuru</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>jamuru</h1>
+  <p data-text="subtitle"></p>
+</header>
+<main>
+  <p id="banner" class="banner" role="alert" hidden></p>
+
+  <form id="view-code" class="card" hidden>
+    <h2 data-text="codeTitle"></h2>
+    <p data-text="codeHelp"></p>
+    <label>
+      <span data-text="codeLabel"></span>
+      <input id="access-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" required>
+    </label>
+    <button class="primary" data-text="codeOpen"></button>
+  </form>
+
+  <form id="view-terms" class="card" hidden>
+    <h2 data-text="termsTitle"></h2>
+    <p data-text="ipNotice"></p>
+    <p data-text="japaneseOnly"></p>
+    <div id="terms-text" class="terms" tabindex="0"></div>
+    <label class="check"><input id="agree" type="checkbox"><span data-text="agree"></span></label>
+    <label class="check"><input id="adult" type="checkbox"><span data-text="adult"></span></label>
+    <button id="accept" class="primary" data-text="start" disabled></button>
+    <p class="quiet" data-text="decline"></p>
+  </form>
+
+  <div id="view-lobby" hidden>
+    <p id="left-alone" class="banner" data-text="leftAlone" hidden></p>
+    <form id="enter" class="card">
+      <h2 data-text="enterTitle"></h2>
+      <label>
+        <span data-text="nameLabel"></span>
+        <input id="name" maxlength="32" autocomplete="nickname" required>
+      </label>
+      <label>
+        <span data-text="inviteLabel"></span>
+        <input id="invite" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234XYZ">
+      </label>
+      <button id="join" class="primary" data-text="join"></button>
+      <button id="create" type="button" data-text="create"></button>
+    </form>
+    <section class="card">
+      <h2 data-text="soundTitle"></h2>
+      <label><span data-text="inputDevice"></span><select id="input-device"></select></label>
+      <label><span data-text="outputDevice"></span><select id="output-device"></select></label>
+      <label><span data-text="preset"></span><select id="preset"></select></label>
+    </section>
+  </div>
+
+  <div id="view-room" hidden>
+    <p id="alone" class="banner" hidden></p>
+    <p id="server-lost" class="banner" hidden></p>
+    <button id="reconnect" type="button" data-text="reconnect" hidden></button>
+    <section class="card">
+      <h2 data-text="inviteLabel"></h2>
+      <p id="room-code" class="code"></p>
+      <p class="quiet" data-text="keepsSending"></p>
+    </section>
+    <section class="card">
+      <h2 data-text="participants"></h2>
+      <p id="nobody" class="quiet" data-text="nobody" hidden></p>
+      <ul id="participant-list"></ul>
+    </section>
+    <section class="card">
+      <h2 data-text="myself"></h2>
+      <p id="device-problem" class="banner" hidden></p>
+      <p id="muted-note" class="muted-note" data-text="mutedNote" hidden></p>
+      <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-label="inputLevel"><div id="level"></div></div>
+      <label><span data-text="inputVolume"></span><output id="input-volume-value"></output><input id="input-volume" type="range" min="0" max="200" step="5"></label>
+      <label><span data-text="outputVolume"></span><output id="output-volume-value"></output><input id="output-volume" type="range" min="0" max="200" step="5"></label>
+      <label class="check"><input id="monitor" type="checkbox"><span data-text="monitor"></span></label>
+    </section>
+    <div class="actions">
+      <button id="mute" type="button" aria-pressed="false"></button>
+      <button id="leave" type="button" class="danger" data-text="leave"></button>
+    </div>
+  </div>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
