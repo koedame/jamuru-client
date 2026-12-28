@@ -167,6 +167,8 @@ function roomOfThree(): SessionSnapshot {
 let savedConfig: { peer_name: string; ask_name_on_entry: boolean } | undefined;
 /** The newer release the backend says it found, for `update_notice_get`. */
 let newerRelease: string | null;
+/** What the backend says the settings file was kept as, for `config_get_set_aside_file`. */
+let setAsideFile: string | null;
 /** Commands the screen sent to the backend, in order, with their arguments. */
 let calls: Array<{ cmd: string; args: Record<string, unknown> | undefined }>;
 
@@ -201,6 +203,7 @@ beforeEach(() => {
   statusLinks = null;
   statusAudioQuality = null;
   newerRelease = null;
+  setAsideFile = null;
   savedConfig = undefined;
   current = snapshot();
   mixerNow = faders();
@@ -223,6 +226,8 @@ beforeEach(() => {
         return newerRelease;
       case 'config_load':
         return savedConfig;
+      case 'config_get_set_aside_file':
+        return setAsideFile;
       case 'streaming_status': {
         const peers =
           statusLinks ??
@@ -798,6 +803,32 @@ describe('MainScreen の新しい版の知らせ', () => {
     await waitFor(() => expect(callsTo('session_get').length).toBeGreaterThan(0));
     expect(callsTo('update_notice_get')).toHaveLength(0);
     expect(screen.queryByText(/is out/)).not.toBeInTheDocument();
+  });
+});
+
+describe('MainScreen の設定を初期値に戻した知らせ', () => {
+  it('設定ファイルを読み切れず別名で残したとき、その名前を添えて知らせること', async () => {
+    setAsideFile = 'config.toml.bak';
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('settings-reset-notice')).toHaveTextContent('kept as config.toml.bak');
+  });
+
+  it('設定ファイルをすべて読めたとき、知らせは出さないこと', async () => {
+    render(<MainScreen />);
+
+    await waitFor(() => expect(callsTo('config_get_set_aside_file')).toHaveLength(1));
+    expect(screen.queryByTestId('settings-reset-notice')).not.toBeInTheDocument();
+  });
+
+  it('手伝っている画面のとき、尋ねないこと', async () => {
+    setAsideFile = 'config.toml.bak';
+
+    render(<MainScreen helper={{ name: 'Aki' }} />);
+
+    await waitFor(() => expect(callsTo('session_get').length).toBeGreaterThan(0));
+    expect(callsTo('config_get_set_aside_file')).toHaveLength(0);
   });
 });
 

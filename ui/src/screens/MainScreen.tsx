@@ -76,6 +76,7 @@ import {
   MIXER_CHANGED,
   UPDATE_AVAILABLE,
   updateNoticeGet,
+  configSetAsideFileGet,
   type MixerPeerStrip,
   type MixerSnapshot,
   configGetSampleRate,
@@ -246,6 +247,14 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
       cancelled = true;
       unlisten?.();
     };
+  }, [helping]);
+
+  const [setAsideFile, setSetAsideFile] = useState<string | null>(null);
+  useEffect(() => {
+    if (helping) return;
+    configSetAsideFileGet()
+      .then(setSetAsideFile)
+      .catch((e) => console.error("Failed to read whether the settings were reset:", e));
   }, [helping]);
 
   const phase = session?.phase ?? "connecting_server";
@@ -1302,6 +1311,11 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
       {newerVersion && (
         <p className="main-update-notice" role="status" data-testid="update-notice">
           {t("notification.newerRelease", { version: newerVersion })}
+        </p>
+      )}
+      {setAsideFile && (
+        <p className="main-update-notice" role="status" data-testid="settings-reset-notice">
+          {t("notification.settingsReset", { file: setAsideFile })}
         </p>
       )}
       {showConnectionPanel ? (

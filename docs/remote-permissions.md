@@ -104,6 +104,7 @@
 | `streaming_set_peer_buffer` | 相手ごとの受信バッファを決める・プリセットに戻す |
 | `app_environment` | アプリの版・ビルドの種類・OS・メモリ・音声ホストを読む |
 | `config_load` | 設定ファイルの全体を読む |
+| `config_get_set_aside_file` | 起動時に読めず、別名で残した設定ファイルの名前を読む |
 | `config_set_usage_reporting` | 利用状況の送信をオン・オフする |
 | `config_get_server_url` | 接続先のサーバーを読む |
 | `config_set_server_url` | 接続先のサーバーを変える |

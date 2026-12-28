@@ -222,6 +222,8 @@ app_commands! {
 
     // The whole config includes the server address and the rooms visited.
     [Access::NO_HELP] "設定ファイルの全体を読む" crate::config::config_load;
+    // About the person's own file on their own machine.
+    [Access::NO_HELP] "起動時に読めず、別名で残した設定ファイルの名前を読む" crate::config::config_get_set_aside_file;
     // Consent to send usage data is the person's own.
     [Access::NO_HELP] "利用状況の送信をオン・オフする" crate::config::config_set_usage_reporting;
     // Where the app connects is outside what a helper is trusted with.

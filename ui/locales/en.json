@@ -809,6 +809,7 @@
     "connected": "Connected",
     "disconnected": "Disconnected",
     "bandwidthRecovered": "Bandwidth recovered",
+    "settingsReset": "Settings that could not be read are back to their defaults. Your previous settings file is kept as {{file}}",
     "delayAdjusted": "Network buffer adjusted to {{ms}} ms",
     "newerRelease": "A new version, {{version}}, is out. Please reinstall to update",
     "deviceProblem": {
