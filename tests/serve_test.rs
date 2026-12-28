@@ -339,20 +339,16 @@ async fn 応答を返した接続は開いたままにしないこと() {
     assert!(closed.is_ok(), "the connection stayed open");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn ほかの参加者の名前と通信先を端末に残さないこと() {
     let _alone = one_audio_session_at_a_time().await;
     let server = FakeSignaling::start();
-    let jamuru = TheBox::start(&server);
+    let mut jamuru = TheBox::start(&server);
     let peer = jamuru.create_and_be_joined(&server).await;
 
     drop(peer);
     jamuru.done("leave", json!({})).await;
-    Command::new("kill")
-        .args(["-TERM", &jamuru.process.child.id().to_string()])
-        .status()
-        .expect("kill runs");
+    jamuru.process.child.kill().expect("the box can be stopped");
     let mut printed = Vec::new();
     while let Ok(line) = jamuru.process.lines.recv_timeout(WAIT) {
         printed.push(line);
