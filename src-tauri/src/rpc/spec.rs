@@ -140,6 +140,8 @@ app_commands! {
     [Access::NO_HELP, network] "サーバーへの接続を最初からやり直す" crate::session::session_connect;
     [Access::NO_HELP, network] "ルームを作って入る" crate::session::session_create;
     [Access::NO_HELP, network] "ルームに参加する" crate::session::session_join;
+    // A link is taken by whoever asks first, so only the person's own screen may.
+    [Access::SCREEN_ONLY] "届いた招待リンクを受け取る（受け取ると無くなる）" crate::links::invite_link_take;
     [Access::NO_HELP, network] "ルームから退室する" crate::session::session_leave;
     [Access::NO_HELP, network] "切れたシグナリングを繋ぎ直して、ルームに入り直す" crate::session::session_reconnect;
 

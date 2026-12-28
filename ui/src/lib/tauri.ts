@@ -306,6 +306,14 @@ export const SESSION_CHANGED = "session:changed";
 /** Event carrying something about helping with settings that the screen shows */
 export const SESSION_SETTINGS_HELP = "session:settings-help";
 
+/** Event saying that an invite link is waiting to be taken */
+export const INVITE_LINK_ARRIVED = "invite-link:arrived";
+
+/** Takes the invite link that is waiting, as the OS handed it over: the next call does not return it. Empty when there is none */
+export async function inviteLinkTake(): Promise<string[]> {
+  return invoke("invite_link_take");
+}
+
 /** The session as it is */
 export async function sessionGet(): Promise<SessionSnapshot> {
   return invoke("session_get");

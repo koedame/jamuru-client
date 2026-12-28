@@ -25,8 +25,6 @@ import type {
 const invoke = vi.hoisted(() => vi.fn());
 /** What the screen listens for, by event name. */
 const listeners = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => void>());
-/** The handler the deep-link plugin was given, for a link that arrives while running. */
-const openUrl = vi.hoisted(() => ({ handler: null as null | ((urls: string[]) => void) }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 /** How many times the chat panel has been drawn. */
@@ -50,13 +48,6 @@ vi.mock('@tauri-apps/api/event', () => ({
   }),
   emit: vi.fn(),
   emitTo: vi.fn(),
-}));
-vi.mock('@tauri-apps/plugin-deep-link', () => ({
-  getCurrent: vi.fn(() => Promise.resolve(null)),
-  onOpenUrl: vi.fn((handler: (urls: string[]) => void) => {
-    openUrl.handler = handler;
-    return Promise.resolve(() => {});
-  }),
 }));
 
 function snapshot(changes: Partial<SessionSnapshot> = {}): SessionSnapshot {
@@ -167,6 +158,8 @@ function roomOfThree(): SessionSnapshot {
 let savedConfig: { peer_name: string; ask_name_on_entry: boolean } | undefined;
 /** The newer release the backend says it found, for `update_notice_get`. */
 let newerRelease: string | null;
+/** The invite link the backend holds until the screen takes it, for `invite_link_take`. */
+let waitingLink: string[];
 /** Commands the screen sent to the backend, in order, with their arguments. */
 let calls: Array<{ cmd: string; args: Record<string, unknown> | undefined }>;
 
@@ -181,6 +174,12 @@ function faders(changes: Partial<MixerSnapshot> = {}): MixerSnapshot {
 
 function callsTo(cmd: string) {
   return calls.filter((c) => c.cmd === cmd);
+}
+
+/** The OS hands a link to the backend, which holds it and says so. */
+function openLink(url: string) {
+  waitingLink = [url];
+  act(() => listeners.get('invite-link:arrived')?.({ payload: null }));
 }
 
 /** The backend announces a new state of the session. */
@@ -204,7 +203,7 @@ beforeEach(() => {
   savedConfig = undefined;
   current = snapshot();
   mixerNow = faders();
-  openUrl.handler = null;
+  waitingLink = [];
   listeners.clear();
   invoke.mockReset();
   invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
@@ -212,6 +211,8 @@ beforeEach(() => {
     switch (cmd) {
       case 'session_get':
         return current;
+      case 'invite_link_take':
+        return waitingLink.splice(0);
       case 'mixer_get':
       case 'mixer_set_local_volume':
       case 'mixer_set_local_pan':
@@ -1049,13 +1050,13 @@ describe('MainScreen の招待リンク', () => {
   async function withConnection() {
     render(<MainScreen />);
     await screen.findByTestId('connection-panel-create-room');
-    await waitFor(() => expect(openUrl.handler).not.toBeNull());
+    await waitFor(() => expect(listeners.has('invite-link:arrived')).toBe(true));
   }
 
   it('招待リンクが届いたとき、そのコードをミュートで入る指定を付けて session_join を呼ぶこと', async () => {
     await withConnection();
 
-    act(() => openUrl.handler!(['jamuru://join/abc234xyz']));
+    openLink('jamuru://join/abc234xyz');
 
     await waitFor(() =>
       expect(callsTo('session_join').map((c) => c.args)).toEqual([
@@ -1067,7 +1068,7 @@ describe('MainScreen の招待リンク', () => {
   it('コードが壊れた招待リンクが届いたとき、エラーを出して参加しないこと', async () => {
     await withConnection();
 
-    act(() => openUrl.handler!(['jamuru://join/nope']));
+    openLink('jamuru://join/nope');
 
     expect(await screen.findByTestId('connection-panel-error')).toHaveTextContent(
       `${i18n.t('error.invite.invalidLink.title')}: ${i18n.t('error.invite.invalidLink.message')}`
@@ -1075,30 +1076,127 @@ describe('MainScreen の招待リンク', () => {
     expect(callsTo('session_join')).toHaveLength(0);
   });
 
-  it('サーバーへの接続が失敗したあとに壊れた招待リンクが届いたとき、招待リンクの見出しの下に接続の失敗の文を出さないこと', async () => {
+  it('失敗したあとに壊れた招待リンクが届いたとき、招待リンクのエラーに前の失敗の文を混ぜないこと', async () => {
     await withConnection();
-    const deliver = openUrl.handler!;
-    announce(
-      snapshot({ revision: 2, phase: 'error', connection_id: null, error: 'Connect failed: HTTP error: 530' })
-    );
-    expect(await screen.findByTestId('connection-panel-server-error-detail')).toHaveTextContent('530');
+    announce(snapshot({ revision: 2, phase: 'error', error: 'Connect failed: HTTP error: 530' }));
+    const failure = (await screen.findByTestId('connection-panel-error')).textContent!;
 
-    act(() => deliver(['jamuru://join/nope']));
+    openLink('jamuru://join/nope');
 
-    expect(screen.getByTestId('connection-panel-server-error')).toHaveTextContent(
-      i18n.t('error.invite.invalidLink.title')
+    await waitFor(() =>
+      expect(screen.getByTestId('connection-panel-error')).toHaveTextContent(
+        i18n.t('error.invite.invalidLink.title')
+      )
     );
-    expect(screen.queryByTestId('connection-panel-server-error-detail')).toBeNull();
+    expect(screen.getByTestId('connection-panel-error')).not.toHaveTextContent(failure);
   });
 
-  it('サーバーに繋がっていないとき、リンクの受け取りを登録しないこと', async () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const joins = () => callsTo('session_join').map((c) => c.args);
+  const ownMute = async () => {
+    const strips = await screen.findAllByTestId('channel-strip');
+    return within(strips[0]).getByTestId('channel-mute');
+  };
+
+  it('サーバーに繋がっていないとき、リンクを受け取らずに待たせること', async () => {
     current = snapshot({ phase: 'connecting_server', connection_id: null });
+    waitingLink = ['jamuru://join/abc234xyz'];
 
     render(<MainScreen />);
     await screen.findByTestId('connection-panel-loading');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
 
-    expect(openUrl.handler).toBeNull();
+    expect(callsTo('invite_link_take')).toHaveLength(0);
+    expect(joins()).toHaveLength(0);
+  });
+
+  it('繋がる前にリンクが届いたとき、繋がったあとに 1 回だけ入ること', async () => {
+    current = snapshot({ phase: 'connecting_server', connection_id: null });
+    waitingLink = ['jamuru://join/abc234xyz'];
+    render(<MainScreen />);
+    await screen.findByTestId('connection-panel-loading');
+    await waitFor(() => expect(listeners.has('session:changed')).toBe(true));
+
+    announce(snapshot({ revision: 2 }));
+
+    await waitFor(() => expect(joins()).toEqual([{ code: 'ABC234XYZ', muted: true }]));
+    await settle();
+    expect(joins()).toHaveLength(1);
+  });
+
+  it('リンクで入ったあとに接続が切れて戻ったとき、入室の呼び出しが 1 回のままなこと', async () => {
+    waitingLink = ['jamuru://join/abc234xyz'];
+    render(<MainScreen />);
+    await waitFor(() => expect(joins()).toHaveLength(1));
+
+    announce(snapshot({ revision: 2, phase: 'connecting_server', connection_id: null }));
+    announce(snapshot({ revision: 3, connection_id: 2 }));
+    await settle();
+
+    expect(joins()).toHaveLength(1);
+  });
+
+  it('ルームの中で接続が切れて戻ったとき、ミュートの表示が変わらず、入室も呼ばれないこと', async () => {
+    waitingLink = ['jamuru://join/abc234xyz'];
+    render(<MainScreen />);
+    await waitFor(() => expect(joins()).toHaveLength(1));
+    announce(inRoom({ revision: 2 }));
+    fireEvent.click(await ownMute());
+    await waitFor(() => expect(callsTo('streaming_set_mute').map((c) => c.args)).toEqual([{ muted: false }]));
+
+    announce(inRoom({ revision: 3, connection_id: null, signaling_reconnect: 'reconnecting' }));
+    announce(inRoom({ revision: 4, connection_id: 2 }));
+    await settle();
+
+    expect(await ownMute()).toHaveAttribute('aria-pressed', 'false');
+    expect(joins()).toHaveLength(1);
+  });
+
+  it('ルームの中で招待リンクが届いたとき、開かなかった知らせを出し、退室しても入室しないこと', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+    await waitFor(() => expect(listeners.has('invite-link:arrived')).toBe(true));
+
+    openLink('jamuru://join/abc234xyz');
+
+    expect(await screen.findByText(i18n.t('notification.inviteLinkInRoom'))).toBeInTheDocument();
+    announce(snapshot({ revision: 2 }));
+    await settle();
+    expect(joins()).toHaveLength(0);
+  });
+
+  it('リンクからの入室に失敗したとき、ミュートの表示が元に戻ること', async () => {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'session_join') {
+        calls.push({ cmd, args });
+        throw new Error('room not found');
+      }
+      // The backend has put the mute back to what it was
+      if (cmd === 'streaming_status') return { ...((await answer(cmd, args)) as object), is_muted: false };
+      return answer(cmd, args);
+    });
+    waitingLink = ['jamuru://join/abc234xyz'];
+    render(<MainScreen />);
+    await waitFor(() => expect(joins()).toHaveLength(1));
+    await settle();
+
+    announce(inRoom({ revision: 2 }));
+
+    expect(await ownMute()).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('リンクの受け取りに失敗したとき、画面はそのまま使えること', async () => {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'invite_link_take') throw new Error('no runtime');
+      return answer(cmd, args);
+    });
+
+    render(<MainScreen />);
+
+    fireEvent.click(await screen.findByTestId('connection-panel-create-room'));
+    await waitFor(() => expect(callsTo('session_create')).toHaveLength(1));
   });
 });
 
@@ -1199,9 +1297,9 @@ describe('MainScreen の入室前の名前の確認', () => {
     savedConfig = { peer_name: 'Aki', ask_name_on_entry: true };
     render(<MainScreen />);
     await screen.findByTestId('connection-panel-create-room');
-    await waitFor(() => expect(openUrl.handler).not.toBeNull());
+    await waitFor(() => expect(listeners.has('invite-link:arrived')).toBe(true));
 
-    act(() => openUrl.handler!(['jamuru://join/abc234xyz']));
+    openLink('jamuru://join/abc234xyz');
     await screen.findByRole('dialog', { name: 'Enter your name' });
     expect(callsTo('session_join')).toHaveLength(0);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Join' }));

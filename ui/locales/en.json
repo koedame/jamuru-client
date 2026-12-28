@@ -809,6 +809,7 @@
     "connected": "Connected",
     "disconnected": "Disconnected",
     "bandwidthRecovered": "Bandwidth recovered",
+    "inviteLinkInRoom": "The invite link wasn't opened because you're in a room. Leave the room, then open the link again",
     "delayAdjusted": "Network buffer adjusted to {{ms}} ms",
     "newerRelease": "A new version, {{version}}, is out. Please reinstall to update",
     "deviceProblem": {

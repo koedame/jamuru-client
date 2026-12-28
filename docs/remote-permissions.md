@@ -74,6 +74,7 @@
 | `session_connect` | サーバーへの接続を最初からやり直す |
 | `session_create` | ルームを作って入る |
 | `session_join` | ルームに参加する |
+| `invite_link_take` | 届いた招待リンクを受け取る（受け取ると無くなる） |
 | `session_leave` | ルームから退室する |
 | `session_reconnect` | 切れたシグナリングを繋ぎ直して、ルームに入り直す |
 | `signaling_send_chat` | チャットを送る |
