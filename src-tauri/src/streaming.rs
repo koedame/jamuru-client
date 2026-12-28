@@ -79,7 +79,8 @@ pub struct StreamingState {
 
 /// What the person had before a question silenced their room.
 struct MuteHold {
-    /// Whether the microphone was muted
+    /// Whether the microphone was muted. A change made while the hold stands
+    /// lands here and takes effect when the hold is lifted.
     microphone_muted: bool,
     /// The master volume, in percent. A change made while the hold stands
     /// lands here and is heard when the hold is lifted.
@@ -121,15 +122,20 @@ impl StreamingState {
         }
     }
 
-    /// Mutes the microphone, with the session running or not.
+    /// Mutes the microphone, with the session running or not. While a hold
+    /// stands the microphone stays muted and the new setting takes effect when
+    /// the hold is lifted.
     async fn set_mute(&self, muted: bool) {
-        self.shared.is_muted.store(muted, Ordering::SeqCst);
-        if self.shared.is_active.load(Ordering::SeqCst) {
-            let tx = self.cmd_tx.lock().await;
-            if let Some(ref sender) = *tx {
-                let _ = sender.send(StreamingCommand::SetMute(muted));
+        {
+            let mut held = self.mute_hold.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(hold) = held.as_mut() {
+                hold.microphone_muted = muted;
+                return;
             }
+            // Stored with the hold locked, so that no hold begins in between
+            self.shared.is_muted.store(muted, Ordering::SeqCst);
         }
+        self.send_mute().await;
     }
 
     /// Sets the master volume, in percent of unity gain, with the session
@@ -142,15 +148,29 @@ impl StreamingState {
                 hold.master_volume = percent;
                 return;
             }
+            self.shared.master_volume.store(percent, Ordering::SeqCst);
         }
-        self.apply_master_volume(percent).await;
+        self.send_master_volume().await;
     }
 
-    async fn apply_master_volume(&self, percent: u32) {
-        self.shared.master_volume.store(percent, Ordering::SeqCst);
+    /// Tells the running session the mute as it is when the message is sent, so
+    /// that a change overtaken by a later one does not undo it.
+    async fn send_mute(&self) {
         if self.shared.is_active.load(Ordering::SeqCst) {
             let tx = self.cmd_tx.lock().await;
             if let Some(ref sender) = *tx {
+                let muted = self.shared.is_muted.load(Ordering::SeqCst);
+                let _ = sender.send(StreamingCommand::SetMute(muted));
+            }
+        }
+    }
+
+    /// Tells the running session the master volume, like `send_mute`.
+    async fn send_master_volume(&self) {
+        if self.shared.is_active.load(Ordering::SeqCst) {
+            let tx = self.cmd_tx.lock().await;
+            if let Some(ref sender) = *tx {
+                let percent = self.shared.master_volume.load(Ordering::SeqCst);
                 let _ = sender.send(StreamingCommand::SetMasterVolume(percent as f32 / 100.0));
             }
         }
@@ -164,7 +184,7 @@ impl StreamingState {
     /// Lifting the hold puts both back as they were before. Holding twice, or
     /// lifting what is not held, does nothing.
     pub async fn hold_mute(&self, hold: bool) {
-        let (muted, master_volume) = {
+        {
             let mut held = self.mute_hold.lock().unwrap_or_else(|e| e.into_inner());
             if hold {
                 if held.is_some() {
@@ -174,16 +194,22 @@ impl StreamingState {
                     microphone_muted: self.shared.is_muted.load(Ordering::SeqCst),
                     master_volume: self.shared.master_volume.load(Ordering::SeqCst),
                 });
-                (true, 0)
+                self.shared.is_muted.store(true, Ordering::SeqCst);
+                self.shared.master_volume.store(0, Ordering::SeqCst);
             } else {
-                match held.take() {
-                    Some(before) => (before.microphone_muted, before.master_volume),
-                    None => return,
-                }
+                let Some(before) = held.take() else {
+                    return;
+                };
+                self.shared
+                    .is_muted
+                    .store(before.microphone_muted, Ordering::SeqCst);
+                self.shared
+                    .master_volume
+                    .store(before.master_volume, Ordering::SeqCst);
             }
-        };
-        self.set_mute(muted).await;
-        self.apply_master_volume(master_volume).await;
+        }
+        self.send_mute().await;
+        self.send_master_volume().await;
     }
 
     /// Sets the volume `peer` is played at, in percent of unity gain (0-200).
@@ -1936,6 +1962,22 @@ mod tests {
 
         assert_eq!(status.connection_state.as_deref(), Some("connected"));
         assert_eq!(status.network.unwrap().rtt_ms, Some(8.0));
+    }
+
+    #[tokio::test]
+    async fn the_microphone_is_unmuted_while_the_room_is_held_it_opens_only_when_the_hold_is_lifted(
+    ) {
+        let app = tauri::test::mock_app();
+        app.manage(StreamingState::new());
+        let state = app.state::<StreamingState>();
+        streaming_set_mute(true, app.state()).await.unwrap();
+        state.hold_mute(true).await;
+
+        streaming_set_mute(false, app.state()).await.unwrap();
+
+        assert!(state.shared.is_muted.load(Ordering::SeqCst));
+        state.hold_mute(false).await;
+        assert!(!state.shared.is_muted.load(Ordering::SeqCst));
     }
 
     /// A room entered by a link from another app is entered muted, and the
