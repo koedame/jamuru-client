@@ -13,11 +13,11 @@ use super::stand_in::StandIns;
 use super::{send, Command, Params, SessionError};
 use crate::audio::mic_access::SystemMic;
 use crate::audio::{
-    capture_or_silence, clear_device_problem, microphone_allows_input, note_device_problem,
-    note_trouble, opened_ways, playout_source, start_capture_ring, start_playout, AudioConfig,
-    AudioDeviceId, AudioEngine, CaptureRing, DeviceSide, DeviceSlot, DeviceTrouble, FlightKind,
-    LocalMonitor, PeerMix, RecordingFeed, SwitchedLimiter, Verdict, ADAPT_INTERVAL,
-    MIC_ANSWER_WAIT, WIRE_CHANNELS,
+    capture_or_silence, clear_device_problem, device_name, microphone_allows_input,
+    note_device_problem, note_trouble, opened_ways, playout_source, start_capture_ring,
+    start_playout, AudioConfig, AudioDeviceId, AudioEngine, CaptureRing, DeviceSide, DeviceSlot,
+    DeviceTrouble, FlightKind, LocalMonitor, PeerMix, RecordingFeed, SwitchedLimiter, Verdict,
+    ADAPT_INTERVAL, MIC_ANSWER_WAIT, WIRE_CHANNELS,
 };
 #[cfg(target_os = "windows")]
 use crate::audio::{open_asio, shared_asio_driver, AsioDuplex, AsioSwitch};
@@ -45,6 +45,7 @@ pub(super) async fn run(
     params: Params,
     cmd_rx: std_mpsc::Receiver<Command>,
     shared: &Shared,
+    stop: &Arc<AtomicBool>,
     ready: &std_mpsc::Sender<Result<(), SessionError>>,
 ) -> Result<(), SessionError> {
     let Params {
@@ -207,43 +208,46 @@ pub(super) async fn run(
     // to watch
     let (capture_ring, capture_opened) = match &asio_driver {
         #[cfg(target_os = "windows")]
-        Some(driver_name) => match open_asio(
-            driver_name,
-            input_id.as_ref(),
-            output_id.as_ref(),
-            sample_rate,
-            buffer_size,
-            stereo_frame_size,
-            wanted_channels,
-            input_channels,
-            output_channels,
-            input_level_for_capture.clone(),
-            monitor.clone(),
-            mix.clone(),
-            master_volume.clone(),
-            output_level.clone(),
-            output_limiter.fresh(),
-            recording_feed.as_deref(),
-        ) {
-            Ok((session, ring)) => {
+        Some(driver_name) => match stop_or(stop, || {
+            open_asio(
+                driver_name,
+                input_id.as_ref(),
+                output_id.as_ref(),
+                sample_rate,
+                buffer_size,
+                stereo_frame_size,
+                wanted_channels,
+                input_channels,
+                output_channels,
+                input_level_for_capture.clone(),
+                monitor.clone(),
+                mix.clone(),
+                master_volume.clone(),
+                output_level.clone(),
+                output_limiter.fresh(),
+                recording_feed.as_deref(),
+            )
+        }) {
+            None => return Ok(()),
+            Some(Ok((session, ring))) => {
                 tracing::info!("ASIO session started on {}", driver_name);
                 clear_device_problem(device_problems, DeviceSide::Input);
                 clear_device_problem(device_problems, DeviceSide::Output);
                 asio_session = Some(session);
                 (ring, true)
             }
-            Err(e) => {
+            Some(Err(e)) => {
                 note_device_problem(
                     device_problems,
                     DeviceSide::Input,
-                    input_id.as_ref(),
+                    device_name(DeviceSide::Input, input_id.as_ref()),
                     sample_rate,
                     &e,
                 );
                 note_device_problem(
                     device_problems,
                     DeviceSide::Output,
-                    output_id.as_ref(),
+                    device_name(DeviceSide::Output, output_id.as_ref()),
                     sample_rate,
                     &e,
                 );
@@ -263,11 +267,15 @@ pub(super) async fn run(
                     device_problems,
                     sample_rate,
                     MIC_ANSWER_WAIT,
+                    stop,
                 ) =>
                 {
                     (CaptureRing::silent(wanted_channels as usize), false)
                 }
                 None => {
+                    if stop.load(Ordering::SeqCst) {
+                        return Ok(());
+                    }
                     let opened = start_capture_ring(
                         &mut capture_engine,
                         input_id.as_ref(),
@@ -289,6 +297,12 @@ pub(super) async fn run(
                     (ring, opened_ok)
                 }
             };
+
+            // Told to stop while the input was being waited for: nothing more is opened, and
+            // nothing is told to the screen, which may be a newer session's by now
+            if stop.load(Ordering::SeqCst) {
+                return Ok(());
+            }
 
             // Start audio playback (stereo). The callback takes frames from
             // the play-out buffer itself and applies the mixer gains, so a
@@ -329,10 +343,13 @@ pub(super) async fn run(
                             )
                         },
                     ) {
+                        if stop.load(Ordering::SeqCst) {
+                            return Ok(());
+                        }
                         note_device_problem(
                             device_problems,
                             DeviceSide::Output,
-                            output_id.as_ref(),
+                            device_name(DeviceSide::Output, output_id.as_ref()),
                             sample_rate,
                             &e,
                         );
@@ -359,6 +376,13 @@ pub(super) async fn run(
     );
     if output_file.is_some() {
         playback = playback.without_stream();
+    }
+    // No link yet, so listing here holds up no audio
+    if capture_opened {
+        capture.set_name(device_name(DeviceSide::Input, input_id.as_ref()));
+    }
+    if output_file.is_none() {
+        playback.set_name(device_name(DeviceSide::Output, output_id.as_ref()));
     }
 
     // What the thread that opens the input device runs, for a new device, new
@@ -508,6 +532,11 @@ pub(super) async fn run(
             }
         }
         last_turn = turn_started;
+
+        // Told to stop, or a newer session has begun: what is still queued is for no one
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
 
         // Set by a command that has capture, or playback, start over: a new
         // device, or a new channel count on the current one. Deferred to
@@ -731,6 +760,9 @@ pub(super) async fn run(
                 // Leaving ASIO: it governed both directions, so both need a
                 // normal open now, even if only one side's command fired
                 // this turn.
+                // A driver that is still opening would otherwise start after
+                // the other devices, sending its microphone.
+                asio_switch.cancel();
                 if let Some(previous) = asio_session.take() {
                     let _ = thread::Builder::new()
                         .name("audio-switch-asio".to_string())
@@ -770,7 +802,7 @@ pub(super) async fn run(
                     note_device_problem(
                         device_problems,
                         DeviceSide::Input,
-                        capture.device(),
+                        capture.name(),
                         sample_rate,
                         &e,
                     );
@@ -785,7 +817,7 @@ pub(super) async fn run(
                     note_device_problem(
                         device_problems,
                         DeviceSide::Output,
-                        playback.device(),
+                        playback.name(),
                         sample_rate,
                         &e,
                     );
@@ -812,14 +844,14 @@ pub(super) async fn run(
                     note_device_problem(
                         device_problems,
                         DeviceSide::Input,
-                        capture.device(),
+                        asio_driver_in_use.clone(),
                         sample_rate,
                         &e,
                     );
                     note_device_problem(
                         device_problems,
                         DeviceSide::Output,
-                        playback.device(),
+                        asio_driver_in_use.clone(),
                         sample_rate,
                         &e,
                     );
@@ -851,7 +883,7 @@ pub(super) async fn run(
                     note_trouble(
                         device_problems,
                         DeviceSide::Input,
-                        capture.device(),
+                        capture.name(),
                         sample_rate,
                         DeviceTrouble::Stalled,
                     );
@@ -874,7 +906,7 @@ pub(super) async fn run(
                     note_trouble(
                         device_problems,
                         DeviceSide::Output,
-                        playback.device(),
+                        playback.name(),
                         sample_rate,
                         DeviceTrouble::Stalled,
                     );
@@ -884,12 +916,24 @@ pub(super) async fn run(
                     clear_device_problem(device_problems, DeviceSide::Output);
                 }
             }
+            // A device that went away for a moment is opened again once it can be
+            if capture.retry_due(now) {
+                tracing::debug!("Trying the input again");
+                let device = capture.device().cloned();
+                let job = capture_job(device.clone(), wanted_channels, input_channels);
+                capture.switch(device, job);
+            }
+            if playback.retry_due(now) {
+                tracing::debug!("Trying the output again");
+                let device = playback.device().cloned();
+                playback.switch(device.clone(), playout_job(device, output_channels));
+            }
             if playback.stop_playback_in_xrun_storm(now, crate::perf::output_xruns_total()) {
                 tracing::error!("The output kept dropping out; it is stopped");
                 note_trouble(
                     device_problems,
                     DeviceSide::Output,
-                    playback.device(),
+                    playback.name(),
                     sample_rate,
                     DeviceTrouble::Xruns,
                 );
@@ -1081,8 +1125,10 @@ pub(super) async fn run(
     for link in links {
         let peer = link.peer;
         let report = link.close().await;
-        if let Ok(mut ended) = ended.write() {
-            ended.push((peer, report));
+        if shared.is_current_session(stop) {
+            if let Ok(mut ended) = ended.write() {
+                ended.push((peer, report));
+            }
         }
     }
 
@@ -1097,4 +1143,15 @@ pub(super) async fn run(
     tracing::info!("Streaming stopped.");
 
     Ok(())
+}
+
+/// Runs `open`, unless the session has been told to stop; `None` when it was, before or
+/// during the open, whose result is then dropped
+#[cfg(target_os = "windows")]
+fn stop_or<T>(stop: &AtomicBool, open: impl FnOnce() -> T) -> Option<T> {
+    if stop.load(Ordering::SeqCst) {
+        return None;
+    }
+    let opened = open();
+    (!stop.load(Ordering::SeqCst)).then_some(opened)
 }

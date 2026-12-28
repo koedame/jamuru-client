@@ -65,10 +65,13 @@ pub enum Kind {
     /// The buffer held more than its target for a whole stretch of reads, and
     /// the extra was discarded in one skip. Value: frames discarded.
     Trimmed = 12,
+    /// A frame from a peer at another sample rate gave the converter too
+    /// little to make anything of, so nothing was stored for it. Value: none.
+    Unconverted = 13,
 }
 
 impl Kind {
-    const ALL: [Kind; 12] = [
+    const ALL: [Kind; 13] = [
         Kind::Starved,
         Kind::Concealed,
         Kind::Primed,
@@ -81,6 +84,7 @@ impl Kind {
         Kind::ReadGap,
         Kind::ReadBurst,
         Kind::Trimmed,
+        Kind::Unconverted,
     ];
 
     fn from_bits(bits: u64) -> Option<Kind> {
@@ -101,6 +105,7 @@ impl Kind {
             Kind::ReadGap => "read_gap",
             Kind::ReadBurst => "read_burst",
             Kind::Trimmed => "trimmed",
+            Kind::Unconverted => "unconverted",
         }
     }
 }
