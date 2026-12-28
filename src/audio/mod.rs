@@ -68,6 +68,7 @@ pub use device::{
     AudioDevice, AudioDeviceId, ChooseDeviceError,
 };
 pub(crate) use device::{is_bluetooth, stable_device_id};
+pub(crate) use driver::give_up_opens_when;
 pub use driver::{bounded, LIST_TIMEOUT, OPEN_TIMEOUT};
 pub use engine::{
     AudioConfig, AudioEngine, AudioEvent, BitDepth, CaptureConfig, PlaybackConfig,

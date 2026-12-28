@@ -45,6 +45,7 @@ pub(super) async fn run(
     params: Params,
     cmd_rx: std_mpsc::Receiver<Command>,
     shared: &Shared,
+    stop: &Arc<AtomicBool>,
     ready: &std_mpsc::Sender<Result<(), SessionError>>,
 ) -> Result<(), SessionError> {
     let Params {
@@ -207,32 +208,35 @@ pub(super) async fn run(
     // to watch
     let (capture_ring, capture_opened) = match &asio_driver {
         #[cfg(target_os = "windows")]
-        Some(driver_name) => match open_asio(
-            driver_name,
-            input_id.as_ref(),
-            output_id.as_ref(),
-            sample_rate,
-            buffer_size,
-            stereo_frame_size,
-            wanted_channels,
-            input_channels,
-            output_channels,
-            input_level_for_capture.clone(),
-            monitor.clone(),
-            mix.clone(),
-            master_volume.clone(),
-            output_level.clone(),
-            output_limiter.fresh(),
-            recording_feed.as_deref(),
-        ) {
-            Ok((session, ring)) => {
+        Some(driver_name) => match stop_or(stop, || {
+            open_asio(
+                driver_name,
+                input_id.as_ref(),
+                output_id.as_ref(),
+                sample_rate,
+                buffer_size,
+                stereo_frame_size,
+                wanted_channels,
+                input_channels,
+                output_channels,
+                input_level_for_capture.clone(),
+                monitor.clone(),
+                mix.clone(),
+                master_volume.clone(),
+                output_level.clone(),
+                output_limiter.fresh(),
+                recording_feed.as_deref(),
+            )
+        }) {
+            None => return Ok(()),
+            Some(Ok((session, ring))) => {
                 tracing::info!("ASIO session started on {}", driver_name);
                 clear_device_problem(device_problems, DeviceSide::Input);
                 clear_device_problem(device_problems, DeviceSide::Output);
                 asio_session = Some(session);
                 (ring, true)
             }
-            Err(e) => {
+            Some(Err(e)) => {
                 note_device_problem(
                     device_problems,
                     DeviceSide::Input,
@@ -263,11 +267,15 @@ pub(super) async fn run(
                     device_problems,
                     sample_rate,
                     MIC_ANSWER_WAIT,
+                    stop,
                 ) =>
                 {
                     (CaptureRing::silent(wanted_channels as usize), false)
                 }
                 None => {
+                    if stop.load(Ordering::SeqCst) {
+                        return Ok(());
+                    }
                     let opened = start_capture_ring(
                         &mut capture_engine,
                         input_id.as_ref(),
@@ -289,6 +297,12 @@ pub(super) async fn run(
                     (ring, opened_ok)
                 }
             };
+
+            // Told to stop while the input was being waited for: nothing more is opened, and
+            // nothing is told to the screen, which may be a newer session's by now
+            if stop.load(Ordering::SeqCst) {
+                return Ok(());
+            }
 
             // Start audio playback (stereo). The callback takes frames from
             // the play-out buffer itself and applies the mixer gains, so a
@@ -329,6 +343,9 @@ pub(super) async fn run(
                             )
                         },
                     ) {
+                        if stop.load(Ordering::SeqCst) {
+                            return Ok(());
+                        }
                         note_device_problem(
                             device_problems,
                             DeviceSide::Output,
@@ -508,6 +525,11 @@ pub(super) async fn run(
             }
         }
         last_turn = turn_started;
+
+        // Told to stop, or a newer session has begun: what is still queued is for no one
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
 
         // Set by a command that has capture, or playback, start over: a new
         // device, or a new channel count on the current one. Deferred to
@@ -1084,8 +1106,10 @@ pub(super) async fn run(
     for link in links {
         let peer = link.peer;
         let report = link.close().await;
-        if let Ok(mut ended) = ended.write() {
-            ended.push((peer, report));
+        if shared.is_current_session(stop) {
+            if let Ok(mut ended) = ended.write() {
+                ended.push((peer, report));
+            }
         }
     }
 
@@ -1100,4 +1124,15 @@ pub(super) async fn run(
     tracing::info!("Streaming stopped.");
 
     Ok(())
+}
+
+/// Runs `open`, unless the session has been told to stop; `None` when it was, before or
+/// during the open, whose result is then dropped
+#[cfg(target_os = "windows")]
+fn stop_or<T>(stop: &AtomicBool, open: impl FnOnce() -> T) -> Option<T> {
+    if stop.load(Ordering::SeqCst) {
+        return None;
+    }
+    let opened = open();
+    (!stop.load(Ordering::SeqCst)).then_some(opened)
 }

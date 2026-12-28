@@ -1254,6 +1254,10 @@ pub async fn streaming_stop(state: tauri::State<'_, StreamingState>) -> Result<(
 
     tracing::info!("Streaming stop requested");
 
+    // Heard even by a session that is still waiting for a device, or for the
+    // answer about the microphone, and is not reading its commands yet
+    state.shared.stop_session();
+
     // Send stop command
     {
         let tx = state.cmd_tx.lock().await;
@@ -1269,8 +1273,8 @@ pub async fn streaming_stop(state: tauri::State<'_, StreamingState>) -> Result<(
     }
 
     // The audio thread clears `is_active` as the last thing it does. Waiting
-    // for that, not for a fixed time, is what keeps the end of this session
-    // from clearing the flag of the one that starts right after it.
+    // for that lets its devices close before the next session opens them. One
+    // that takes longer leaves what the next session publishes alone.
     let deadline = std::time::Instant::now() + STOP_WAIT_LIMIT;
     while state.shared.is_active.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
         tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
