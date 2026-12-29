@@ -70,6 +70,8 @@ function snapshot(changes: Partial<SessionSnapshot> = {}): SessionSnapshot {
     room: null,
     signaling_reconnect: 'idle',
     signaling_reconnect_error: null,
+    signaling_reconnect_error_code: null,
+    error_code: null,
     streaming_peer_ids: [],
     streaming_peer_id: null,
     ...changes,
@@ -1613,5 +1615,188 @@ describe('MainScreen のチャット欄の描き直し', () => {
     messages = [message('m1'), message('m2')];
 
     expect(await screen.findByText('hello m2', {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+});
+
+describe('MainScreen のバージョン違いと拒否の理由', () => {
+  it('音声のバージョンが違う相手がいるとき、その参加者の行にだけ理由が出ること', async () => {
+    current = inRoom();
+    current.room!.participants = [
+      { id: 'b', name: 'Aki', features: [], audio_mismatch: 'they_must_update' },
+      { id: 'c', name: 'Bo', features: [], audio_mismatch: null },
+    ];
+
+    render(<MainScreen />);
+
+    const reason = await screen.findByTestId('participant-audio-mismatch');
+    expect(reason).toHaveTextContent(
+      i18n.t('session.participant.audioMismatch.theyMustUpdate')
+    );
+    expect(reason.closest('[data-testid="participant"]')).toHaveTextContent('Aki');
+    expect(
+      screen.queryByText(i18n.t('session.audioMismatch.youMustUpdate'))
+    ).not.toBeInTheDocument();
+  });
+
+  it('自分のバージョンが古くて音声をやり取りできない相手がいるとき、行の理由に加えて更新を促す通知が出ること', async () => {
+    current = inRoom();
+    current.room!.participants = [
+      { id: 'b', name: 'Aki', features: [], audio_mismatch: 'you_must_update' },
+    ];
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('participant-audio-mismatch')).toHaveTextContent(
+      i18n.t('session.participant.audioMismatch.youMustUpdate')
+    );
+    expect(screen.getByText(i18n.t('session.audioMismatch.youMustUpdate'))).toBeInTheDocument();
+  });
+
+  it('入室が update_required で断られたとき、サーバーの文面でなく更新が必要だという文言を出すこと', async () => {
+    current = snapshot({
+      phase: 'error',
+      error: 'Signaling server refused',
+      error_code: 'update_required',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(new RegExp(i18n.t('error.update.required.message')))
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Signaling server refused/)).not.toBeInTheDocument();
+  });
+
+  it('知らないコードで断られたとき、汎用の文言にサーバーの文面を添えて出すこと', async () => {
+    current = snapshot({
+      phase: 'error',
+      error: 'Something the server says',
+      error_code: 'unknown',
+    });
+
+    render(<MainScreen />);
+
+    const shown = await screen.findByText(/Something the server says/);
+    expect(shown).toHaveTextContent(i18n.t('error.generic.title'));
+  });
+
+  it('在室中に update_required で入り直せないとき、音声が止まっていないことと更新の手順を出すこと', async () => {
+    statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Update required',
+      signaling_reconnect_error_code: 'update_required',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(i18n.t('session.signalingReconnect.updateRequired'))
+    ).toBeInTheDocument();
+    expect(i18n.t('session.signalingReconnect.updateRequired')).toMatch(/Audio is still running/);
+  });
+
+  it('在室中にルームが無くなって入り直せないとき、ルームを作り直すよう出すこと', async () => {
+    statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Room not found',
+      signaling_reconnect_error_code: 'room_not_found',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(i18n.t('session.signalingReconnect.roomGone'))
+    ).toBeInTheDocument();
+  });
+
+  it('在室中に満室で入り直せないとき、理由をサーバーの文面でなく画面の言葉で出すこと', async () => {
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Room is full (server words)',
+      signaling_reconnect_error_code: 'room_full',
+    });
+    statusLinks = [];
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(
+        i18n.t('session.signalingReconnect.failed', { reason: i18n.t('error.room.full.title') })
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('在室中に入り直せず音声のつながりも無いとき、音声が止まっていないとは言わないこと', async () => {
+    statusLinks = [];
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Update required',
+      signaling_reconnect_error_code: 'update_required',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(i18n.t('session.signalingReconnect.updateRequiredNoAudio'))
+    ).toBeInTheDocument();
+    expect(
+      i18n.t('session.signalingReconnect.updateRequiredNoAudio')
+    ).not.toMatch(/Audio is still running/);
+  });
+
+  it('音声のバージョンが違う相手がいるとき、その相手のミキサーのチャンネルは出さないこと', async () => {
+    current = inRoom();
+    current.room!.participants = [
+      { id: 'b', name: 'Aki', features: [], audio_mismatch: 'they_must_update' },
+      { id: 'c', name: 'Bo', features: [], audio_mismatch: null },
+    ];
+
+    render(<MainScreen />);
+
+    await screen.findByTestId('participant-audio-mismatch');
+    const ids = screen
+      .getAllByTestId('channel-strip')
+      .map((strip) => strip.getAttribute('data-channel-id'));
+    expect(ids).toEqual(['local', 'c']);
+  });
+
+  it.each(['room_not_found', 'update_required', 'invalid_message'] as const)(
+    'もう一度試しても通らない理由 (%s) で入り直せないとき、再接続のボタンを出さないこと',
+    async (code) => {
+      current = inRoom({
+        connection_id: null,
+        signaling_reconnect: 'failed',
+        signaling_reconnect_error: 'refused',
+        signaling_reconnect_error_code: code,
+      });
+
+      render(<MainScreen />);
+
+      await screen.findByTestId('participant');
+      expect(
+        screen.queryByRole('button', { name: i18n.t('session.reconnect.retry') })
+      ).not.toBeInTheDocument();
+    }
+  );
+
+  it('時間をおけば通る理由で入り直せないとき、再接続のボタンを出すこと', async () => {
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Server is busy',
+      signaling_reconnect_error_code: 'server_busy',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByRole('button', { name: i18n.t('session.reconnect.retry') })
+    ).toBeInTheDocument();
   });
 });

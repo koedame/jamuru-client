@@ -83,7 +83,9 @@ export function answers(session: SessionSnapshot, extra: Answers = {}): Answers 
     local: { volume: 80, pan: 0 },
     peers: Object.fromEntries(peers.map((p, i) => [p.id, { volume: 75 - i * 5, pan: i % 2 ? 30 : -30, muted: false }])),
   };
-  const links = peers.map((p, i) => link(p.id, 8 + i * 6, 9 + i * 6, 40 + i * 15));
+  const links = peers.flatMap((p, i) =>
+    p.audio_mismatch ? [] : [link(p.id, 8 + i * 6, 9 + i * 6, 40 + i * 15)]
+  );
   return {
     session_get: session,
     mixer_get: mixer,
@@ -94,6 +96,16 @@ export function answers(session: SessionSnapshot, extra: Answers = {}): Answers 
     update_notice_get: null,
     signaling_get_chat_messages: [],
     recording_status: idleRecording,
+    alignment_status: {
+      on: false,
+      reference: "self",
+      reference_peer: null,
+      extra_ms: 0,
+      own_manual_ms: 0,
+      own_delay_ms: null,
+      latest_ms: null,
+      voices: [],
+    },
     streaming_status:
       links.length > 0
         ? {

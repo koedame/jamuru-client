@@ -22,7 +22,20 @@ export interface Participant {
    * a fader, for as long as they are heard. Absent from an app that predates it.
    */
   departed?: boolean;
+  audio_mismatch?: AudioMismatch | null;
 }
+
+export type AudioMismatch = "they_must_update" | "you_must_update";
+
+export type RefusalCode =
+  | "room_not_found"
+  | "invalid_password"
+  | "room_full"
+  | "server_busy"
+  | "rate_limited"
+  | "update_required"
+  | "invalid_message"
+  | "unknown";
 
 /**
  * Reaction on a chat message
@@ -290,10 +303,12 @@ export interface SessionSnapshot {
   joining_code: string | null;
   /** Why `phase` is "error" */
   error: string | null;
+  error_code?: RefusalCode | null;
   room: SessionRoom | null;
   /** Getting the signaling connection back after it dropped in a room */
   signaling_reconnect: "idle" | "reconnecting" | "failed";
   signaling_reconnect_error: string | null;
+  signaling_reconnect_error_code?: RefusalCode | null;
   /** The participants there is an audio link to, in the order the links were opened */
   streaming_peer_ids: string[];
   /** The first of `streaming_peer_ids`: in a room of two, the participant the audio goes to */

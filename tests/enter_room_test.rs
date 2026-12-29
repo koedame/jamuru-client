@@ -75,5 +75,5 @@ async fn when_the_room_does_not_exist_the_servers_refusal_comes_back_as_it_was_s
         .await
         .expect_err("there is no such room");
 
-    assert!(matches!(&refused, EnterError::Refused(why) if why == "no such room"));
+    assert!(matches!(&refused, EnterError::Refused(refusal) if refusal.message == "no such room"));
 }

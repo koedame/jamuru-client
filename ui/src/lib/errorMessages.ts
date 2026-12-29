@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import type { RefusalCode } from "./tauri";
 
 /**
  * Error message conversion utility
@@ -22,6 +23,10 @@ export type ErrorCategory =
   | "room.password"
   | "room.notFound"
   | "invite.invalidLink"
+  | "update.required"
+  | "server.invalidMessage"
+  | "server.busy"
+  | "server.rateLimited"
   | "generic";
 
 /**
@@ -61,10 +66,7 @@ const ERROR_PATTERNS: Array<[RegExp, ErrorCategory]> = [
   [/disconnected/i, "connection.lost"],
 
   // Room errors
-  [/room\s*(is\s*)?full/i, "room.full"],
-  [/room\s*not\s*found/i, "room.notFound"],
   [/invalid\s*(invite\s*)?code/i, "room.notFound"],
-  [/(invalid|incorrect|wrong)\s*password/i, "room.password"],
 
   // Audio errors
   [/(audio|microphone|speaker)\s*device\s*not\s*found/i, "audio.device"],
@@ -176,4 +178,28 @@ export function formatCategoryForDisplay(
     title: t(`error.${category}.title`),
     message: t(`error.${category}.message`),
   };
+}
+
+const REFUSAL_CATEGORIES: Record<Exclude<RefusalCode, "unknown">, ErrorCategory> = {
+  room_not_found: "room.notFound",
+  invalid_password: "room.password",
+  room_full: "room.full",
+  server_busy: "server.busy",
+  rate_limited: "server.rateLimited",
+  update_required: "update.required",
+  invalid_message: "server.invalidMessage",
+};
+
+export function formatRefusalForDisplay(
+  code: RefusalCode,
+  serverMessage: string,
+  t: TFunction
+): { title: string; message: string } {
+  if (code === "unknown") {
+    return {
+      title: t("error.generic.title"),
+      message: t("error.generic.serverReply", { reply: serverMessage }),
+    };
+  }
+  return formatCategoryForDisplay(REFUSAL_CATEGORIES[code], t);
 }
