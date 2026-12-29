@@ -146,6 +146,12 @@ describe("the first-use explanation", () => {
 });
 
 describe("keyboard use of the dialog", () => {
+  it("the dialog is opened, focus is on the close button", () => {
+    open();
+
+    expect(screen.getByTestId("peer-link-dialog-close")).toHaveFocus();
+  });
+
   it("Tab is pressed on the last control, focus goes to the first and not out of the dialog", () => {
     open();
     const dialog = screen.getByTestId("peer-link-dialog");

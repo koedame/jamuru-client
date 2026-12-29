@@ -651,6 +651,23 @@ describe('MainScreen の参加者ごとの接続の表示', () => {
     expect(within(dialog).getByTestId('detail-you-jitter')).toHaveTextContent('8.0ms');
   });
 
+  it('内訳を開いている間に値が変わったとき、ダイアログの表示も変わること', async () => {
+    current = inRoom();
+    const at = (capture: number) =>
+      withBuffers(link('b', 'connected', { up: 4, down: 6 }), {
+        capture, playback: 0.6, jitter: 3, peerCapture: 7,
+      });
+    statusLinks = [at(1.5)];
+    render(<MainScreen />);
+    await waitFor(() => expect(row('Aki')).toHaveTextContent('↑4ms↓6ms'));
+    fireEvent.click(within(row('Aki')).getByTestId('participant-toggle'));
+    expect(screen.getByTestId('detail-you-input')).toHaveTextContent('1.5ms');
+
+    statusLinks = [at(2.5)];
+
+    await waitFor(() => expect(screen.getByTestId('detail-you-input')).toHaveTextContent('2.5ms'));
+  });
+
   it('内訳を開いたとき、参加者の行の中には内訳を出さないこと', async () => {
     current = inRoom();
     statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
