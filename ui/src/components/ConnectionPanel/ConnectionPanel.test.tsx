@@ -57,7 +57,7 @@ describe('ConnectionPanel errors', () => {
         errorKind="server"
         errorMessage="Connection Refused"
         rawErrorMessage="Connect failed: HTTP error: 530"
-        serverUrl="wss://signal.example.test"
+        serverUrl="signaling.example.com"
       />,
     );
 
@@ -65,7 +65,7 @@ describe('ConnectionPanel errors', () => {
       'Connect failed: HTTP error: 530',
     );
     expect(screen.getByTestId('connection-panel-server-error-url')).toHaveTextContent(
-      'wss://signal.example.test',
+      'signaling.example.com',
     );
     expect(screen.getByTestId('connection-panel-invite-code')).not.toHaveAttribute('aria-invalid');
   });
