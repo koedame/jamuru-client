@@ -105,6 +105,7 @@ export function StereoFader({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={volume}
+        aria-valuetext={`${volume}%`}
       />
 
       {/* Recessed track with green glow fill and 0 dB reference line */}

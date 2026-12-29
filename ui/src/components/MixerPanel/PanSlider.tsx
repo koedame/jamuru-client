@@ -22,11 +22,18 @@ export interface PanSliderProps {
   label?: string;
 }
 
+const PAN_KEY_STEP = 5;
+
+function panSide(pan: number): "left" | "center" | "right" {
+  if (Math.abs(pan) <= 2) return "center";
+  return pan < 0 ? "left" : "right";
+}
+
 /** Format pan value for display (C = center, L/R with magnitude). */
 function formatPan(pan: number): string {
-  if (Math.abs(pan) <= 2) return "C";
-  if (pan < 0) return `L${Math.abs(pan)}`;
-  return `R${pan}`;
+  const side = panSide(pan);
+  if (side === "center") return "C";
+  return `${side === "left" ? "L" : "R"}${Math.abs(pan)}`;
 }
 
 export function PanSlider({
@@ -45,12 +52,37 @@ export function PanSlider({
     [onChange]
   );
 
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (disabled) return;
+
+      let newValue = value;
+      switch (e.key) {
+        case "ArrowLeft":
+          newValue = Math.max(-100, value - PAN_KEY_STEP);
+          e.preventDefault();
+          break;
+        case "ArrowRight":
+          newValue = Math.min(100, value + PAN_KEY_STEP);
+          e.preventDefault();
+          break;
+      }
+      if (newValue !== value) {
+        onChange?.(newValue);
+      }
+    },
+    [disabled, value, onChange]
+  );
+
   // Double-click to reset to center
   const handleDoubleClick = useCallback(() => {
     if (!disabled) {
       onChange?.(0);
     }
   }, [disabled, onChange]);
+
+  const side = panSide(value);
+  const valueText = t(`mixer.channel.panValue.${side}`, { percent: Math.abs(value) });
 
   // Thumb position: 0% (full left) .. 50% (center) .. 100% (full right)
   const thumbPosition = ((value + 100) / 200) * 100;
@@ -70,6 +102,7 @@ export function PanSlider({
         max="100"
         value={value}
         onChange={handleChange}
+        onKeyDown={handleKeyDown}
         disabled={disabled}
         className="pan-slider__input"
         data-testid="channel-pan"
@@ -77,6 +110,7 @@ export function PanSlider({
         aria-valuemin={-100}
         aria-valuemax={100}
         aria-valuenow={value}
+        aria-valuetext={valueText}
       />
       <div className="pan-slider__track">
         <div className="pan-slider__center" />

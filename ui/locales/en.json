@@ -243,6 +243,11 @@
       "pan": "Pan",
       "volume": "Volume",
       "panLabel": "{{name}} pan",
+      "panValue": {
+        "left": "Left {{percent}}%",
+        "center": "Center",
+        "right": "Right {{percent}}%"
+      },
       "volumeLabel": "{{name}} volume"
     },
     "volume": {

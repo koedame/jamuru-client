@@ -1371,6 +1371,40 @@ describe('MainScreen のミキサー', () => {
     );
   });
 
+  it.each([
+    ['ArrowLeft', 10, 5],
+    ['ArrowRight', 10, 15],
+    ['ArrowLeft', -98, -100],
+    ['ArrowRight', 98, 100],
+  ])('相手のパンで %s を押したとき、%i から %i にすること', async (key, from, to) => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 80, pan: from, muted: false } } });
+    render(<MainScreen />);
+    const pan = await screen.findByLabelText(i18n.t('mixer.channel.panLabel', { name: 'Aki' }));
+    await waitFor(() => expect(pan).toHaveValue(String(from)));
+
+    fireEvent.keyDown(pan, { key });
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_pan').map((c) => c.args)).toEqual([{ peerId: 'b', pan: to }])
+    );
+  });
+
+  it.each([
+    [-50, 'Left 50%'],
+    [0, 'Center'],
+    [30, 'Right 30%'],
+  ])('相手のパンが %i、音量が 40 のとき、読み上げる値が「%s」と「音量の百分率」になること', async (pan, text) => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 40, pan, muted: false } } });
+
+    render(<MainScreen />);
+
+    const slider = await screen.findByLabelText(i18n.t('mixer.channel.panLabel', { name: 'Aki' }));
+    await waitFor(() => expect(slider).toHaveAttribute('aria-valuetext', text));
+    expect(await peerFader()).toHaveAttribute('aria-valuetext', '40%');
+  });
+
   it('モニタリングのボタンは自分のストリップだけにあり、押すと streaming_set_monitoring を呼んで押された状態になること', async () => {
     current = inRoom();
     render(<MainScreen />);

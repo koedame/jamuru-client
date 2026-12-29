@@ -241,6 +241,11 @@
       "pan": "パン",
       "volume": "音量",
       "panLabel": "{{name}} のパン",
+      "panValue": {
+        "left": "左 {{percent}}%",
+        "center": "中央",
+        "right": "右 {{percent}}%"
+      },
       "volumeLabel": "{{name}} の音量"
     },
     "volume": {
