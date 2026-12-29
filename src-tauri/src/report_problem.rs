@@ -1,5 +1,5 @@
 //! "Report a problem": the user's own action, from the Diagnostics tab, to
-//! send the current `jamuru.log` (masked, tail-capped) and a comment to a
+//! send the `jamuru.log` it was shown (masked, tail-capped) and a comment to a
 //! receiver kept apart from usage reporting.
 //! Pressing send is the only consent asked; there is no setting that gates
 //! this, and it does not touch `usage_reporting`.
@@ -107,9 +107,7 @@ fn capped_comment(comment: &str) -> String {
 }
 
 /// Reads `jamuru.log`, masked the same way `log_frontend` masks a webview
-/// line and capped to [`MAX_LOG_BYTES`]. The preview command
-/// and the send command both call this, so what is shown is exactly what is
-/// sent.
+/// line and capped to [`MAX_LOG_BYTES`].
 ///
 /// Generic over the runtime so `usage.rs`'s automatic hang report
 /// can call it too, with the `AppHandle` startup builds directly rather
@@ -124,51 +122,69 @@ fn read_log<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     Ok(tail(&redact_secrets(&raw), MAX_LOG_BYTES))
 }
 
-/// The text `report_problem_send` will submit for `jamuru.log`, so the
-/// screen can show it before the user decides to send.
+/// The current `jamuru.log` (masked, capped), so the screen can show it
+/// before the user decides to send. The screen hands the same text back to
+/// `report_problem_send`: the log keeps growing while it is on the screen.
 #[tauri::command]
 pub fn report_problem_preview(app: AppHandle) -> Result<String, String> {
     read_log(&app)
 }
 
-/// Sends `jamuru.log` (masked, capped) and `comment` (capped) to the problem
-/// report intake. Shared by the manual "Report a problem" command below,
-/// the confirmed hang report (`usage.rs`) and the automatic one
-/// sent while reporting is already on (`usage.rs`), so all three go
-/// through the one send path and there is only one place that builds the
-/// body. Refuses until the user has agreed to the terms, like every command
-/// that reaches the network.
-pub async fn send_log_report<R: Runtime>(app: &AppHandle<R>, comment: &str) -> Result<(), String> {
+/// The request body. `log` goes out as given, so a log shown on the screen
+/// is not cut or changed on its way.
+fn report_json(app_version: &str, comment: &str, log: &str) -> Result<Vec<u8>, String> {
+    let body = ReportBody {
+        ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        app_version,
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        comment: &capped_comment(comment),
+        log,
+    };
+    serde_json::to_vec(&body).map_err(|e| format!("送る内容を作れません: {}", e))
+}
+
+/// Sends `log` and `comment` (capped) to the problem report intake. Every
+/// report goes through here. Refuses until the user has agreed to the terms,
+/// like every command that reaches the network.
+async fn send_report<R: Runtime>(
+    app: &AppHandle<R>,
+    comment: &str,
+    log: &str,
+) -> Result<(), String> {
     crate::terms::require_accepted(app)?;
-    let log = read_log(app)?;
     let Some(transport) = HttpReportTransport::for_build() else {
         return Err("送信先が分かりません".to_string());
     };
     let app_version = app.package_info().version.to_string();
-    let comment = capped_comment(comment);
-    let body = ReportBody {
-        ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        app_version: &app_version,
-        os: std::env::consts::OS,
-        arch: std::env::consts::ARCH,
-        comment: &comment,
-        log: &log,
-    };
-    let json = serde_json::to_vec(&body).map_err(|e| format!("送る内容を作れません: {}", e))?;
-    if transport.send(json).await {
+    if transport
+        .send(report_json(&app_version, comment, log)?)
+        .await
+    {
         Ok(())
     } else {
         Err("送信できませんでした。しばらくしてからもう一度試してください".to_string())
     }
 }
 
-/// Sends the current `jamuru.log` (masked, capped) and `comment` (capped) to
-/// the problem report intake. This is the only consent asked for this
-/// report: there is no setting to turn on first, and it does not read or
-/// change `usage_reporting`.
+/// Sends the current `jamuru.log` with a hang report (`usage.rs`), where no
+/// log was shown on the screen beforehand.
+pub async fn send_log_report<R: Runtime>(app: &AppHandle<R>, comment: &str) -> Result<(), String> {
+    crate::terms::require_accepted(app)?;
+    send_report(app, comment, &read_log(app)?).await
+}
+
+/// Sends `log`, the text `report_problem_preview` returned and the screen
+/// showed, and `comment` (capped) to the problem report intake. This is the
+/// only consent asked for this report: there is no setting to turn on first,
+/// and it does not read or change `usage_reporting`.
 #[tauri::command]
-pub async fn report_problem_send(app: AppHandle, comment: String) -> Result<(), String> {
-    send_log_report(&app, &comment).await
+pub async fn report_problem_send(
+    app: AppHandle,
+    comment: String,
+    log: String,
+) -> Result<(), String> {
+    send_report(&app, &comment, &log).await
 }
 
 #[cfg(test)]
@@ -248,17 +264,9 @@ mod tests {
             accept: true,
         };
         let long_comment = "x".repeat(MAX_COMMENT_CHARS + 50);
-        let body = ReportBody {
-            ts: "2026-09-27T00:00:00Z".to_string(),
-            app_version: "0.1.0",
-            os: "linux",
-            arch: "x86_64",
-            comment: &capped_comment(&long_comment),
-            log: "line one\nline two",
-        };
-        let json = serde_json::to_vec(&body).unwrap();
 
-        assert!(transport.send(json.clone()).await);
+        let json = report_json("0.1.0", &long_comment, "line one\nline two").unwrap();
+        assert!(transport.send(json).await);
 
         let sent = transport.sent.lock().unwrap();
         let value: serde_json::Value = serde_json::from_slice(&sent[0]).unwrap();
@@ -268,6 +276,16 @@ mod tests {
         );
         assert_eq!(value["log"], "line one\nline two");
         assert_eq!(value["app_version"], "0.1.0");
+    }
+
+    #[test]
+    fn a_log_shown_with_its_start_cut_off_is_sent_exactly_as_shown() {
+        let shown = tail(&"あ".repeat(MAX_LOG_BYTES), MAX_LOG_BYTES);
+
+        let json = report_json("0.1.0", "", &shown).unwrap();
+
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(value["log"].as_str(), Some(shown.as_str()));
     }
 
     #[tokio::test]

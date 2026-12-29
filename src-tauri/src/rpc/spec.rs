@@ -476,7 +476,7 @@ mod tests {
         "leave_on_request",
         "signaling_client",
         "send_previous_hang",
-        "send_log_report",
+        "send_report",
     ];
 
     #[test]

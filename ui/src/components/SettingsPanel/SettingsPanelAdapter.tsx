@@ -455,17 +455,21 @@ export function SettingsPanelAdapter({
   }, []);
 
   const handleSendReportProblem = useCallback(async () => {
+    if (reportProblemPreview == null) {
+      await handleOpenReportProblem();
+      return;
+    }
     setReportProblemState("sending");
     setReportProblemError(null);
     try {
-      await reportProblemSend(reportProblemComment);
+      await reportProblemSend(reportProblemComment, reportProblemPreview);
       setReportProblemState("sent");
     } catch (err) {
       console.error("Could not send the problem report:", err);
       setReportProblemError(String(err));
       setReportProblemState("error");
     }
-  }, [reportProblemComment]);
+  }, [handleOpenReportProblem, reportProblemComment, reportProblemPreview]);
 
   const handleCancelReportProblem = useCallback(() => {
     setReportProblemState("idle");
