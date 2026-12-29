@@ -948,6 +948,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
           onRetry={handleCancelConnection}
           onOpenSettings={handleSettingsClick}
           onCheckConnection={onCheckConnectionClick}
+          notice={settingsHelp.bars}
           title="jamuru"
           welcomeTitle={t("session.welcome.title")}
           welcomeSubtitle={t("session.welcome.subtitle")}
@@ -1338,6 +1339,10 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
             onConfirm={handleConfirmName}
             onCancel={handleCancelName}
           />
+          <ToastStack>
+            {settingsHelp.toast}
+            {recording.toast}
+          </ToastStack>
         </main>
       ) : (
         renderConnectedState()

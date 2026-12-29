@@ -79,6 +79,11 @@
   gap: var(--space-md);
 }
 
+.connection-panel__notice {
+  flex-shrink: 0;
+  padding-bottom: var(--space-md);
+}
+
 /* Form.
    margin:auto (not justify-content:center on the parent) so the form is
    vertically centered like the join screen design when it's shorter than

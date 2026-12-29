@@ -1452,6 +1452,30 @@ describe('MainScreen の録音の表示', () => {
       .map((row) => within(row).queryByTestId('recording-mark')?.textContent ?? null);
     expect(marked).toEqual([en.recording.on, null, en.recording.on]);
   });
+
+  it('録音中にルームを出たとき、接続の画面に、録音が終わった理由と保存したファイル名を出すこと', async () => {
+    current = inRoom({ revision: 2 });
+    let recorded: Record<string, unknown> = { recording: true, seconds: 5, file_name: 'a.wav', last: null };
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === 'recording_status'
+        ? { dropped_frames: 0, self_dropped_frames: 0, peers: [], ...recorded }
+        : answer(cmd, args)
+    );
+    render(<MainScreen />);
+    await screen.findByTestId('recording-mark');
+
+    recorded = {
+      recording: false,
+      seconds: 0,
+      file_name: null,
+      last: { id: 1, ended_by: 'session_ended', file_name: 'a.wav', seconds: 5, dropped_frames: 0, self_dropped_frames: 0 },
+    };
+    announce(snapshot({ revision: 9 }));
+
+    await screen.findByTestId('connection-panel-create-room');
+    expect(await screen.findByText(/a\.wav/)).toHaveTextContent(en.recording.ended.sessionEnded);
+  });
 });
 
 describe('MainScreen の招待リンク', () => {
@@ -1780,6 +1804,26 @@ describe('MainScreen の手伝われているあいだの動きの表示', () =>
         presence: { hover: { id: 'leave-room', x: 0.5, y: 0.5 }, focus: null },
       })
     );
+  });
+
+  it('手伝いで設定が変わったあと自分がルームを出たとき、接続の画面に、変わった設定と元に戻すボタンを出し、押すと戻したと知らせること', async () => {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'help_record_get') return { changed: ['buffer_size'], can_undo: true, remaining_ms: null };
+      if (cmd === 'help_undo') return { failed: [] };
+      return answer(cmd, args);
+    });
+    await helped();
+
+    announce(snapshot({ revision: 9 }));
+    helpEvent({ type: 'ended', role: 'helped', peer: 'b', reason: 'stopped' });
+
+    await screen.findByTestId('connection-panel-create-room');
+    const undo = await screen.findByTestId('settings-help-undo');
+    expect(screen.getByTestId('settings-help-bar')).toHaveTextContent('Aki');
+    fireEvent.click(undo);
+    expect(await screen.findByText(en.settingsHelp.report.restored)).toBeInTheDocument();
+    expect(screen.queryByTestId('settings-help-undo')).not.toBeInTheDocument();
   });
 
   it('手伝う人が部品を指しているとき、その部品に名前つきの枠が出て、手伝いが終わると消えること', async () => {

@@ -2,7 +2,7 @@
  * ConnectionPanel - Session connection interface
  * jamuru brand guide compliant, no Tauri dependencies
  */
-import { useState, useCallback, type FormEvent, type KeyboardEvent } from "react";
+import { useState, useCallback, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { INVITE_CODE_LENGTH, isValidInviteCode } from "../../lib/inviteCode";
 import "./ConnectionPanel.css";
@@ -18,6 +18,7 @@ export type ConnectionState = "idle" | "connecting" | "error";
 export type ConnectionErrorKind = "room" | "server";
 
 export interface ConnectionPanelProps {
+  notice?: ReactNode;
   /** Current state */
   state?: ConnectionState;
   /** Input code value */
@@ -98,6 +99,7 @@ export function ConnectionPanel({
   onRetry,
   onOpenSettings,
   onCheckConnection,
+  notice,
   title = "jamuru",
   welcomeTitle: welcomeTitleProp,
   welcomeSubtitle: welcomeSubtitleProp,
@@ -203,6 +205,7 @@ export function ConnectionPanel({
             </button>
           )}
         </main>
+        {notice && <div className="connection-panel__notice">{notice}</div>}
       </div>
     );
   }
@@ -355,6 +358,7 @@ export function ConnectionPanel({
           )}
         </form>
       </main>
+      {notice && <div className="connection-panel__notice">{notice}</div>}
     </div>
   );
 }
