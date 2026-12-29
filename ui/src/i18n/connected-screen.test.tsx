@@ -171,6 +171,20 @@ describe('connected screen language', () => {
     expect(screen.getByText(left)).toBeInTheDocument();
   });
 
+  it.each([
+    ['recording_started', ja.chat.system.recordingStarted],
+    ['recording_stopped', ja.chat.system.recordingStopped],
+  ])('renders the backend %s message in the UI language', async (systemKind, template) => {
+    await i18n.changeLanguage('ja');
+    invoke.mockResolvedValue([
+      { id: '1', sender_id: '', sender_name: 'Bob', content: '', timestamp: 0, is_system: true, system_kind: systemKind, reactions: [] },
+    ]);
+
+    render(<ChatPanelAdapter connId={1} myPeerId="me" />);
+
+    expect(await screen.findByText(template.replace('{{name}}', 'Bob'))).toBeInTheDocument();
+  });
+
   // Given the connection panel is rendered without any text props
   // When the language is English
   // Then no Japanese shows, and in Japanese the Japanese bundle does

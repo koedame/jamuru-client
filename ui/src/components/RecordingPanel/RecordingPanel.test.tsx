@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
+import "../../styles/tokens.css";
 import i18n from "../../i18n";
 import en from "../../../locales/en.json";
 import ja from "../../../locales/ja.json";
@@ -83,6 +84,18 @@ describe("the recording card", () => {
     expect(screen.queryByTestId("recording-start")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("recording-stop"));
     expect(props.onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("a recording runs, the card's border turns red", () => {
+    const colourOf = (token: string) => {
+      const { container } = render(<span style={{ color: `var(${token})` }} />);
+      return getComputedStyle(container.firstElementChild!).color;
+    };
+    const borderOf = (card: HTMLElement) => getComputedStyle(card).borderTopColor;
+
+    panel({ recording: true });
+
+    expect(borderOf(screen.getByTestId("recording-panel"))).toBe(colourOf("--color-danger"));
   });
 
   it("a recording that the person stopped, the card says it is saved, where, and opens the folder", () => {
@@ -204,6 +217,22 @@ describe("reading the recording", () => {
       expect(screen.getByRole("status")).toHaveTextContent(
         `${en.recording.ended.sessionEnded} (jamuru-2026-11-04-153012.wav)`
       )
+    );
+  });
+
+  it.each([
+    ["size_limit", en.recording.ended.sizeLimit],
+    ["write_failed", en.recording.ended.writeFailed],
+  ] as const)("a recording ends as %s while the room goes on, the notice says why", async (by, why) => {
+    invoke.mockImplementation(async () => status({ last: null }));
+    render(<Harness active />);
+    await waitFor(() => expect(invoke).toHaveBeenCalled());
+
+    invoke.mockImplementation(async () => status({ last: ended(by) }));
+
+    await waitFor(
+      () => expect(screen.getByRole("status")).toHaveTextContent(`${why} (jamuru-2026-11-04-153012.wav)`),
+      { timeout: RECORDING_POLL_MS * 4 }
     );
   });
 

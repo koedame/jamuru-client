@@ -283,6 +283,47 @@ describe('HelperScreen', () => {
     }
   });
 
+  it('相手のメーターがすぐ返るとき、読み取りは 1 秒に 10 回を超えないこと', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const readAt: number[] = [];
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'help_call' && (args as { method: string }).method === 'streaming_status') readAt.push(Date.now());
+      return base(cmd, args);
+    });
+    try {
+      render(<HelperScreen />);
+      await screen.findByTestId('room-code');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(readAt.length).toBeGreaterThan(20);
+      const tooClose = readAt.slice(10).filter((at, i) => at - readAt[i] < 1000);
+      expect(tooClose).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('相手が録音しているとき、手伝う人の画面には録音のカードも通知も出さず、録音の状態を聞かないこと', async () => {
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'help_call' && (args as { method: string }).method === 'recording_status') {
+        asked.push({ method: 'recording_status', params: {} });
+        return { recording: true, seconds: 5, dropped_frames: 0, self_dropped_frames: 0, file_name: 'a.wav', last: null, peers: [] };
+      }
+      return base(cmd, args);
+    });
+    render(<HelperScreen />);
+    await screen.findByTestId('room-code');
+    await waitFor(() => expect(askedOf('streaming_status').length).toBeGreaterThan(1));
+
+    expect(screen.queryByTestId('recording-panel')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('recording-mark')).not.toBeInTheDocument();
+    expect(askedOf('recording_status')).toHaveLength(0);
+  });
+
   it('手伝いの画面を開いたとき、動きが相手にも見えていることが示され、相手の画面に届いたときだけ印が点くこと', async () => {
     presenceDelivered = false;
     render(<HelperScreen />);

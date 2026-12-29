@@ -11,6 +11,7 @@ import { describe, it, expect, afterAll, beforeAll, beforeEach, vi } from 'vites
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 
 import i18n from '../i18n';
+import en from '../../locales/en.json';
 import { MainScreen } from './MainScreen';
 import type {
   AudioEncryption,
@@ -1209,6 +1210,213 @@ describe('MainScreen のミキサー', () => {
         { cmd: 'mixer_set_peer_muted', args: { peerId: 'b', muted: true } },
       ])
     );
+  });
+
+  const strip = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-testid="channel-strip"][data-channel-id="${id}"]`)!;
+  const peakOf = (id: string) => within(strip(id)).getByTestId('channel-peak');
+
+  /** Make `streaming_status` report these values on top of what it otherwise says */
+  function reportStatus(changes: () => Partial<StreamingStatus>) {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      const result = await answer(cmd, args);
+      return cmd === 'streaming_status' ? { ...(result as StreamingStatus), ...changes() } : result;
+    });
+  }
+
+  it('音が来ている相手をミュートしたとき、ピークの保持を待たずに -∞ になり、メーターがグレーになること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6, level: 70 })];
+    render(<MainScreen />);
+    await waitFor(() => expect(peakOf('b')).toHaveTextContent('-18.0'));
+    expect(strip('b').querySelector('.stereo-meter')).not.toHaveClass('stereo-meter--muted');
+
+    act(() =>
+      listeners.get('mixer:changed')!({
+        payload: faders({ revision: 2, peers: { b: { volume: 80, pan: 0, muted: true } } }),
+      })
+    );
+
+    expect(peakOf('b')).toHaveTextContent('-∞');
+    expect(strip('b').querySelector('.stereo-meter')).toHaveClass('stereo-meter--muted');
+    expect(within(strip('b')).getByTestId('channel-mute')).toHaveAttribute('aria-pressed', 'true');
+    expect(within(strip('b')).getByTestId('channel-mute')).toHaveAccessibleName(i18n.t('mixer.channel.unmute'));
+  });
+
+  it('自分をミュートしたとき、自分のピークが -∞ になること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
+    let muted = false;
+    reportStatus(() => ({ input_level: 70, is_muted: muted }));
+    render(<MainScreen />);
+    await waitFor(() => expect(peakOf('local')).toHaveTextContent('-18.0'));
+
+    muted = true;
+    fireEvent.click(within(strip('local')).getByTestId('channel-mute'));
+
+    const button = within(strip('local')).getByTestId('channel-mute');
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    expect(peakOf('local')).toHaveTextContent('-∞');
+    expect(strip('local').querySelector('.stereo-meter')).toHaveClass('stereo-meter--muted');
+  });
+
+  it('音が無いとき、ピークは -∞ で、メーターはグレーにしないこと', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6, level: 0 })];
+
+    render(<MainScreen />);
+
+    expect(await screen.findAllByTestId('channel-peak')).toHaveLength(2);
+    expect(peakOf('b')).toHaveTextContent('-∞');
+    expect(strip('b').querySelector('.stereo-meter')).not.toHaveClass('stereo-meter--muted');
+  });
+
+  it('参加者が退室したとき、その人のストリップが消え、自分だけになると区切り線も消えること', async () => {
+    current = roomOfThree();
+    render(<MainScreen />);
+    await screen.findByTestId('mixer-panel');
+    const ids = () => screen.getAllByTestId('channel-strip').map((el) => el.getAttribute('data-channel-id'));
+    expect(ids()).toEqual(['local', 'b', 'c']);
+    expect(document.querySelectorAll('.mixer-panel__divider')).toHaveLength(1);
+
+    const room = roomOfThree().room!;
+    announce({ ...roomOfThree(), revision: 10, room: { ...room, participants: room.participants.slice(0, 1) } });
+    await waitFor(() => expect(ids()).toEqual(['local', 'b']));
+
+    announce({ ...roomOfThree(), revision: 11, room: { ...room, participants: [] } });
+    await waitFor(() => expect(ids()).toEqual(['local']));
+    expect(document.querySelectorAll('.mixer-panel__divider')).toHaveLength(0);
+    expect(document.querySelectorAll('.mixer-panel__section')).toHaveLength(1);
+  });
+
+  it('相手が 44.1kHz のモノラルで送っているとき、その人のストリップに 44.1kHz/1ch と出すこと', async () => {
+    current = inRoom();
+    statusLinks = [
+      {
+        ...link('b', 'connected', { up: 4, down: 6 }),
+        peer_audio: {
+          sample_rate: 44100,
+          frame_size: 128,
+          codec: 'pcm',
+          needs_resampling: true,
+          channel_count: 1,
+          capture_buffer_ms: 3,
+          playback_buffer_ms: 3,
+          jitter_buffer_ms: 5,
+        },
+      },
+    ];
+
+    render(<MainScreen />);
+
+    await waitFor(() =>
+      expect(within(strip('b')).getByTestId('audio-quality-badge')).toHaveTextContent('44.1kHz/1ch')
+    );
+  });
+
+  it('フェーダーが 40 のとき、0 dB の位置 80 を基準にした -6.0 を出すこと', async () => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 40, pan: 0, muted: false } } });
+
+    render(<MainScreen />);
+
+    expect(await screen.findByText('-6.0')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['PageUp', 60],
+    ['PageDown', 40],
+    ['Home', 100],
+    ['End', 0],
+  ])('相手のフェーダーで %s を押したとき、音量を %i にすること', async (key, volume) => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 50, pan: 0, muted: false } } });
+    render(<MainScreen />);
+    const fader = await peerFader();
+    expect(fader).toHaveValue('50');
+
+    fireEvent.keyDown(fader, { key });
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_volume').map((c) => c.args)).toEqual([{ peerId: 'b', volume }])
+    );
+  });
+
+  it('相手のフェーダーをダブルクリックしたとき、0 dB の 80 に戻すこと', async () => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 30, pan: 0, muted: false } } });
+    render(<MainScreen />);
+
+    fireEvent.doubleClick(await peerFader());
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_volume').map((c) => c.args)).toEqual([{ peerId: 'b', volume: 80 }])
+    );
+  });
+
+  it('相手のパンを動かし、ダブルクリックしたとき、その値と中央の 0 で mixer_set_peer_pan を呼ぶこと', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+    const pan = await screen.findByLabelText(i18n.t('mixer.channel.panLabel', { name: 'Aki' }));
+
+    fireEvent.change(pan, { target: { value: '-40' } });
+    fireEvent.doubleClick(pan);
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_pan').map((c) => c.args)).toEqual([
+        { peerId: 'b', pan: -40 },
+        { peerId: 'b', pan: 0 },
+      ])
+    );
+  });
+
+  it('モニタリングのボタンは自分のストリップだけにあり、押すと streaming_set_monitoring を呼んで押された状態になること', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+    const button = await screen.findByTestId('channel-monitor');
+    expect(screen.getAllByTestId('channel-monitor')).toHaveLength(1);
+    expect(strip('local')).toContainElement(button);
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(button);
+
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    expect(callsTo('streaming_set_monitoring').map((c) => c.args)).toEqual([{ enabled: true }]);
+  });
+
+  it('出力の音があるとき、サイドバーのマスターにその dB を出し、マスターには操作が無いこと', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
+    reportStatus(() => ({ output_level: 50 }));
+
+    render(<MainScreen />);
+
+    const sidebar = await screen.findByTestId('room-sidebar');
+    await waitFor(() => expect(sidebar.querySelector('.master-section__db')).toHaveTextContent('-30.0 dB'));
+    const master = sidebar.querySelector<HTMLElement>('.master-section')!;
+    expect(within(master).queryByRole('button')).not.toBeInTheDocument();
+  });
+});
+
+describe('MainScreen の録音の表示', () => {
+  it('録音している人がいるとき、参加者の一覧のその人の行にだけ「録音中」を出すこと', async () => {
+    current = roomOfThree();
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === 'recording_status'
+        ? { recording: true, seconds: 5, dropped_frames: 0, self_dropped_frames: 0, file_name: 'a.wav', last: null, peers: ['c'] }
+        : answer(cmd, args)
+    );
+
+    render(<MainScreen />);
+
+    const list = await screen.findByTestId('participant-list');
+    await waitFor(() => expect(within(list).getAllByTestId('recording-mark')).toHaveLength(2));
+    const marked = within(list)
+      .getAllByRole('listitem')
+      .map((row) => within(row).queryByTestId('recording-mark')?.textContent ?? null);
+    expect(marked).toEqual([en.recording.on, null, en.recording.on]);
   });
 });
 
