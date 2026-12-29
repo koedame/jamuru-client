@@ -116,18 +116,19 @@
 
 /*
  * Quality bands. Classified by the core library; these rules only
- * pick the colour. Applied after the status rules so a measured quality wins.
+ * pick the colour. They name the icon because the status rules do: a colour
+ * on the root never reaches it. Only a connected link shows its quality.
  */
-.connection-indicator--quality-good {
-  color: var(--color-status-connected, #22c55e);
+.connection-indicator--connected.connection-indicator--quality-good .connection-indicator__icon {
+  color: var(--color-status-connected);
 }
 
-.connection-indicator--quality-fair {
-  color: var(--color-status-unstable, #eab308);
+.connection-indicator--connected.connection-indicator--quality-fair .connection-indicator__icon {
+  color: var(--color-status-unstable);
 }
 
-.connection-indicator--quality-poor {
-  color: var(--color-status-error, #ef4444);
+.connection-indicator--connected.connection-indicator--quality-poor .connection-indicator__icon {
+  color: var(--color-status-error);
 }
 
 .connection-indicator__device-latency {
