@@ -2,7 +2,7 @@
  * ConnectionPanel - Session connection interface
  * jamuru brand guide compliant, no Tauri dependencies
  */
-import { useState, useCallback, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useState, useCallback, useEffect, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { INVITE_CODE_LENGTH, isValidInviteCode } from "../../lib/inviteCode";
 import "./ConnectionPanel.css";
@@ -157,14 +157,15 @@ export function ConnectionPanel({
     [handleJoin]
   );
 
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === "Escape" && state === "connecting") {
-        onCancel?.();
-      }
-    },
-    [state, onCancel]
-  );
+  useEffect(() => {
+    if (state !== "connecting" || !onCancel) return;
+    const cancelOnEscape = (e: KeyboardEvent) => {
+      const inDialog = e.target instanceof Element && e.target.closest('[role="dialog"]') !== null;
+      if (e.key === "Escape" && !inDialog) onCancel();
+    };
+    document.addEventListener("keydown", cancelOnEscape);
+    return () => document.removeEventListener("keydown", cancelOnEscape);
+  }, [state, onCancel]);
 
   const handleTestRoomClick = useCallback(() => {
     if (onJoinRoom && testRoomCode) {
@@ -179,7 +180,6 @@ export function ConnectionPanel({
         className="connection-panel"
         data-testid="connection-panel"
         data-state="connecting"
-        onKeyDown={handleKeyDown}
       >
         <header className="connection-panel__header">
           <span className="connection-panel__logo">{title}</span>

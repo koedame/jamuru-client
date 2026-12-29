@@ -90,6 +90,41 @@ describe('ConnectionPanel while connecting', () => {
 
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it('Escape is pressed with nothing focused, the connection is cancelled', () => {
+    const onCancel = vi.fn();
+    render(<ConnectionPanel state="connecting" onCancel={onCancel} />);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape is pressed in a dialog over it, the connection goes on', () => {
+    const onCancel = vi.fn();
+    render(
+      <>
+        <ConnectionPanel state="connecting" onCancel={onCancel} />
+        <div role="dialog">
+          <button>In the dialog</button>
+        </div>
+      </>
+    );
+
+    fireEvent.keyDown(screen.getByText('In the dialog'), { key: 'Escape' });
+
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('it stopped connecting, Escape cancels nothing', () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(<ConnectionPanel state="connecting" onCancel={onCancel} />);
+    rerender(<ConnectionPanel state="idle" onCancel={onCancel} />);
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    expect(onCancel).not.toHaveBeenCalled();
+  });
 });
 
 describe('ConnectionPanel invite code field', () => {

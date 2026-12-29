@@ -696,7 +696,8 @@
     "unstable": "不安定",
     "error": "切断されました",
     "latency": "{{ms}}ms",
-    "deviceLatency": "入力: {{input}}ms / 出力: {{output}}ms"
+    "deviceLatency": "入力: {{input}}ms / 出力: {{output}}ms",
+    "readout": "接続状態: {{status}}"
   },
   "preset": {
     "zeroLatency": {

@@ -698,7 +698,8 @@
     "unstable": "Unstable",
     "error": "Disconnected",
     "latency": "{{ms}}ms",
-    "deviceLatency": "in {{input}}ms / out {{output}}ms"
+    "deviceLatency": "in {{input}}ms / out {{output}}ms",
+    "readout": "Connection: {{status}}"
   },
   "preset": {
     "zeroLatency": {

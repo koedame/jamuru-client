@@ -28,6 +28,17 @@ describe('ConnectionIndicator wording', () => {
     expect(screen.getByRole('status')).toHaveAccessibleName(expect.stringContaining(words));
   });
 
+  it.each([
+    ['ja', '接続状態: 接続中 (15ms)'],
+    ['en', 'Connection: Connected (15ms)'],
+  ])('in %s, what is read out says it is about the connection: "%s"', async (language, words) => {
+    await i18n.changeLanguage(language);
+
+    render(<ConnectionIndicator status="connected" latencyMs={15} />);
+
+    expect(screen.getByRole('status')).toHaveAccessibleName(words);
+  });
+
   it('the status changes, what is read out changes with it', async () => {
     await i18n.changeLanguage('ja');
     const { rerender } = render(<ConnectionIndicator status="connected" />);

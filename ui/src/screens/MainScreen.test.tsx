@@ -863,7 +863,7 @@ describe('MainScreen の足もとの接続品質の表示', () => {
     render(<MainScreen />);
 
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveAccessibleName(`Connected (${word})`)
+      expect(screen.getByRole('status')).toHaveAccessibleName(`Connection: Connected (${word})`)
     );
     expect(screen.getByRole('status')).toHaveClass(`connection-indicator--quality-${quality}`);
   });
@@ -875,7 +875,7 @@ describe('MainScreen の足もとの接続品質の表示', () => {
     render(<MainScreen />);
     await waitFor(() => expect(screen.getByTestId('participant-latency')).toBeInTheDocument());
 
-    expect(screen.getByRole('status')).toHaveAccessibleName('Connected');
+    expect(screen.getByRole('status')).toHaveAccessibleName('Connection: Connected');
     expect(screen.getByRole('status').className).not.toContain('connection-indicator--quality-');
   });
 });
