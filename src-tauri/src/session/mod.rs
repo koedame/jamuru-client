@@ -226,10 +226,10 @@ async fn enter_room<R: Runtime>(
         return entry.await;
     }
     let streaming = app.state::<streaming::StreamingState>();
-    let before = streaming.enter_new_room(muted).await;
+    let before = streaming.enter_new_room(muted);
     let entered = entry.await;
     if entered.is_err() {
-        streaming.set_levels(before).await;
+        streaming.set_levels(before);
     }
     entered
 }

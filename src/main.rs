@@ -947,7 +947,6 @@ struct Controls {
 impl Controls {
     fn mute(&self, on: bool) {
         self.shared.is_muted.store(on, Ordering::SeqCst);
-        let _ = self.commands.send(Command::SetMute(on));
     }
 
     fn set_local_monitoring(&self, on: bool) {
@@ -2152,7 +2151,7 @@ mod tests {
     /// mistaken for chat.
     #[test]
     fn session_commands_are_recognised_and_act() {
-        let (audio, sent) = controls();
+        let (audio, _) = controls();
 
         assert!(matches!(
             handle_input_line("/mute", Some(&audio)),
@@ -2162,7 +2161,6 @@ mod tests {
             audio.shared.is_muted.load(Ordering::SeqCst),
             "/mute should mute"
         );
-        assert_eq!(sent.try_recv(), Ok(Command::SetMute(true)));
 
         assert!(matches!(
             handle_input_line("/unmute", Some(&audio)),
@@ -2172,7 +2170,6 @@ mod tests {
             !audio.shared.is_muted.load(Ordering::SeqCst),
             "/unmute should unmute"
         );
-        assert_eq!(sent.try_recv(), Ok(Command::SetMute(false)));
 
         assert!(matches!(
             handle_input_line("/stats", Some(&audio)),

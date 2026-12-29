@@ -76,11 +76,7 @@ pub enum Command {
     SetInputLimiter(bool),
     /// Hold what is played at 0 dBFS, or stop doing so
     SetOutputLimiter(bool),
-    SetMute(bool),
     SetMonitoring(bool),
-    SetMasterVolume(f32),
-    SetLocalVolume(f32),
-    SetLocalPan(i32),
     /// Rebuild the receive jitter buffer at a new depth
     SetJitterBufferFrames(u32),
     /// Resume probing on every link automatic recovery gave up on

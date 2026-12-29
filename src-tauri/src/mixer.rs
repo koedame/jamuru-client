@@ -221,8 +221,8 @@ pub async fn set_on_audio<R: Runtime>(app: &AppHandle<R>, peer: &str) {
 
 async fn apply_local<R: Runtime>(app: &AppHandle<R>, strip: Strip) {
     let audio = app.state::<StreamingState>();
-    audio.set_local_volume(gain_percent(strip.volume)).await;
-    audio.set_local_pan(strip.pan).await;
+    audio.set_local_volume(gain_percent(strip.volume));
+    audio.set_local_pan(strip.pan);
 }
 
 /// Sets how `peer` is played. Heard on the next frame when there is an audio
