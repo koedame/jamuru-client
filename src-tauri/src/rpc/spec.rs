@@ -645,6 +645,15 @@ mod tests {
     }
 
     #[test]
+    fn only_the_apps_own_screen_may_agree_to_the_terms() {
+        let method = find("terms_accept").unwrap();
+        assert!(method.access.allows(Portal::Screen));
+        for portal in [Portal::Loopback, Portal::Debug, Portal::Help] {
+            assert!(!method.access.allows(portal), "{:?} may agree", portal);
+        }
+    }
+
+    #[test]
     fn a_helper_may_call_exactly_these_methods() {
         let mut open: Vec<&str> = all_methods()
             .filter(|m| m.access.allows(Portal::Help))

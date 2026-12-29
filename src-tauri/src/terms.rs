@@ -273,6 +273,36 @@ mod tests {
     }
 
     #[test]
+    fn when_the_terms_and_the_license_are_read_they_are_the_repositorys_files() {
+        use tauri::Manager;
+
+        let app = tauri::test::mock_app();
+        app.manage(TermsState::new(false));
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+
+        let terms = terms_get(app.state::<TermsState>());
+
+        assert_eq!(
+            terms.text,
+            std::fs::read_to_string(root.join("docs/terms.md")).unwrap()
+        );
+        assert_eq!(
+            terms_get_license(),
+            std::fs::read_to_string(root.join("LICENSE")).unwrap()
+        );
+    }
+
+    #[test]
+    fn when_each_page_is_opened_privacy_and_announcements_are_different_documents() {
+        assert!(Page::Privacy
+            .url()
+            .ends_with("/docs/getting-started/privacy.md"));
+        assert!(Page::Announcements
+            .url()
+            .ends_with("/docs/announcements.md"));
+    }
+
+    #[test]
     fn when_a_page_is_named_it_is_one_of_the_two_pages_the_app_opens() {
         for page in [Page::Privacy, Page::Announcements] {
             assert!(page.url().contains("/jamuru-client/blob/HEAD/docs/"));

@@ -1170,6 +1170,25 @@ describe('MainScreen のルームが見つからないエラー', () => {
     await i18n.changeLanguage('en');
   });
 
+  it('入室前の画面で「回線と機器を確かめる」を押したとき、設定を開く側へ知らせること', async () => {
+    current = snapshot();
+    const onCheckConnectionClick = vi.fn();
+    render(<MainScreen onCheckConnectionClick={onCheckConnectionClick} />);
+
+    fireEvent.click(await screen.findByTestId('connection-panel-check-connection'));
+
+    expect(onCheckConnectionClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('手伝いの画面で相手がルームにいないとき、「回線と機器を確かめる」のリンクを出さないこと', async () => {
+    current = snapshot();
+
+    render(<MainScreen helper={{ name: 'Bo' }} onCheckConnectionClick={vi.fn()} />);
+
+    expect(await screen.findByTestId('settings-help-window-waiting')).toBeInTheDocument();
+    expect(screen.queryByTestId('connection-panel-check-connection')).not.toBeInTheDocument();
+  });
+
   it('サーバーに繋がっていてルームが存在しないとき、入力欄の下にルームが見つからないと出すこと', async () => {
     current = snapshot({ phase: 'error', error: 'Room not found' });
 

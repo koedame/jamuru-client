@@ -1760,6 +1760,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sample_rate_is_changed_in_a_room_restarts_the_audio_there_and_keeps_the_room() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        let streaming = app.state::<StreamingState>();
+        let new_rate = if streaming.running_sample_rate() == Some(44100) {
+            48000
+        } else {
+            44100
+        };
+        let first = app.state::<SessionState>().snapshot().connection_id;
+
+        crate::settings::apply(
+            app.handle(),
+            &crate::settings::SettingChange::SampleRate { hz: new_rate },
+        )
+        .await
+        .unwrap();
+
+        for _ in 0..1200 {
+            if streaming.running_sample_rate() == Some(new_rate) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(streaming.running_sample_rate(), Some(new_rate));
+        let snapshot = app.state::<SessionState>().snapshot();
+        assert_eq!(snapshot.phase, Phase::Connected);
+        assert_eq!(snapshot.connection_id, first, "the same connection");
+        assert_eq!(server.count("JoinRoom"), 1, "the room is not entered again");
+        assert_eq!(server.count("LeaveRoom"), 0, "the room is not left");
+    }
+
+    #[tokio::test]
     async fn the_buffer_size_is_changed_outside_a_room_leaves_the_session_alone() {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();

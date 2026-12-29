@@ -187,6 +187,24 @@ describe('HelperScreen', () => {
     expect(askedOf('settings_get')).toHaveLength(1);
   });
 
+  it.each([
+    ['devices-input-limiter-toggle', 'input_limiter'],
+    ['devices-output-limiter-toggle', 'output_limiter'],
+  ])('パネルで %s を切ったとき、%s の切り替えが相手のアプリへ送られること', async (testId, setting) => {
+    render(<HelperScreen />);
+    await screen.findByTestId('room-code');
+    fireEvent.click(screen.getByRole('button', { name: en.settings.title }));
+    await screen.findByTestId('settings-help-panel');
+
+    fireEvent.click(await screen.findByTestId(testId));
+
+    await waitFor(() =>
+      expect(askedOf('settings_change')).toEqual([
+        { method: 'settings_change', params: { change: { setting, enabled: false } } },
+      ])
+    );
+  });
+
   it('パネルで設定を選んだとき、その 1 件が相手のアプリの settings_change として送られ、返った設定が出ること', async () => {
     render(<HelperScreen />);
     await screen.findByTestId('room-code');

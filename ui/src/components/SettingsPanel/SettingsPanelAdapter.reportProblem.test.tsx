@@ -79,6 +79,24 @@ describe('report a problem in the settings panel', () => {
     );
   });
 
+  it.each([true, false])(
+    'usage reporting is %s, a report is sent and the setting is left as it was',
+    async (usage) => {
+      const calls = fakeBackend({ config_load: () => ({ usage_reporting: usage, buffer_size: 64 }) });
+      render(<SettingsPanelAdapter initialTab="diagnostics" />);
+      fireEvent.click(await screen.findByTestId('diagnostics-report-problem-start'));
+      await screen.findByTestId('diagnostics-report-problem-preview');
+
+      fireEvent.click(screen.getByTestId('diagnostics-report-problem-send'));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('diagnostics-report-problem')).toHaveTextContent('Sent. Thank you.')
+      );
+      expect(calls.filter((c) => c.command === 'report_problem_send')).toHaveLength(1);
+      expect(calls.some((c) => c.command === 'config_set_usage_reporting')).toBe(false);
+    }
+  );
+
   it('the send fails, the reason is shown and the comment is kept for a retry', async () => {
     fakeBackend({
       report_problem_send: () => {
