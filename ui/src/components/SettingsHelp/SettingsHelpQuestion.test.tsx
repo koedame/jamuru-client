@@ -57,6 +57,33 @@ describe("SettingsHelpQuestion", () => {
     }
   });
 
+  it("Escape is pressed on the question, it is answered as not now", () => {
+    const onAllow = vi.fn();
+    const onDecline = vi.fn();
+    render(
+      <SettingsHelpQuestion open message="Help?" allowLabel="Allow" declineLabel="Decline" onAllow={onAllow} onDecline={onDecline} />
+    );
+
+    fireEvent.keyDown(screen.getByTestId("settings-help-question"), { key: "Escape" });
+
+    expect(onDecline).toHaveBeenCalledTimes(1);
+    expect(onAllow).not.toHaveBeenCalled();
+  });
+
+  it("a click outside the question answers nothing and leaves it up", () => {
+    const onAllow = vi.fn();
+    const onDecline = vi.fn();
+    render(
+      <SettingsHelpQuestion open message="Help?" allowLabel="Allow" declineLabel="Decline" onAllow={onAllow} onDecline={onDecline} />
+    );
+
+    fireEvent.click(screen.getByTestId("settings-help-question").parentElement!);
+
+    expect(onAllow).not.toHaveBeenCalled();
+    expect(onDecline).not.toHaveBeenCalled();
+    expect(screen.getByTestId("settings-help-question")).toBeInTheDocument();
+  });
+
   it("a question shown again after it closed holds Allow back from its first frame again", async () => {
     const seen: (string | null)[] = [];
     const onSeen = (held: string | null) => seen.push(held);
