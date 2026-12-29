@@ -7,7 +7,7 @@
  * one operation at a time.
  */
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterAll, beforeAll, beforeEach, vi } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 
 import i18n from '../i18n';
@@ -609,6 +609,28 @@ describe('MainScreen の参加者ごとの接続の表示', () => {
     expect(screen.getAllByTestId('peer-link-detail')).toHaveLength(1);
   });
 
+  it('3 人のルームで一方の行を押したとき、その人との接続で使っている自分の入力・出力・受信バッファを出すこと', async () => {
+    current = roomOfThree();
+    statusLinks = [
+      withBuffers(link('b', 'connected', { up: 4, down: 6 }), {
+        capture: 0.5, playback: 0.6, jitter: 3, peerCapture: 7,
+      }),
+      withBuffers(link('c', 'connected', { up: 21, down: 23 }), {
+        capture: 1.5, playback: 2.5, jitter: 8, peerCapture: 9,
+      }),
+    ];
+
+    render(<MainScreen />);
+    await waitFor(() => expect(row('Ben')).toHaveTextContent('↑21ms↓23ms'));
+
+    fireEvent.click(within(row('Ben')).getByTestId('participant-toggle'));
+
+    const dialog = screen.getByTestId('peer-link-dialog');
+    expect(within(dialog).getByTestId('detail-you-input')).toHaveTextContent('1.5ms');
+    expect(within(dialog).getByTestId('detail-you-output')).toHaveTextContent('2.5ms');
+    expect(within(dialog).getByTestId('detail-you-jitter')).toHaveTextContent('8.0ms');
+  });
+
   it('内訳を開いたとき、参加者の行の中には内訳を出さないこと', async () => {
     current = inRoom();
     statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
@@ -784,6 +806,104 @@ describe('MainScreen の参加者ごとの接続の表示', () => {
     await waitFor(() => expect(peak('c')).toBe('70'));
     expect(peak('b')).toBe('30');
   });
+});
+
+/** `link` to Aki with the network readings changed, as the backend reports them */
+function linkToAki(network: Partial<NonNullable<PeerLinkStatus['network']>>): PeerLinkStatus {
+  const base = link('b', 'connected', { up: 4, down: 6 });
+  return { ...base, network: { ...base.network!, ...network } };
+}
+
+describe('MainScreen の足もとの接続品質の表示', () => {
+  it.each([
+    ['good', 'Good'],
+    ['fair', 'Fair'],
+    ['poor', 'Poor'],
+  ] as const)('バックエンドの判定が %s のとき、足もとの接続表示がその判定を示すこと', async (quality, word) => {
+    current = inRoom();
+    statusLinks = [linkToAki({ quality })];
+
+    render(<MainScreen />);
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveAccessibleName(`Connected (${word})`)
+    );
+    expect(screen.getByRole('status')).toHaveClass(`connection-indicator--quality-${quality}`);
+  });
+
+  it('往復をまだ測っておらず判定が無いとき、足もとの接続表示は判定の段階を示さないこと', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ rtt_ms: 0, quality: null })];
+
+    render(<MainScreen />);
+    await waitFor(() => expect(screen.getByTestId('participant-latency')).toBeInTheDocument());
+
+    expect(screen.getByRole('status')).toHaveAccessibleName('Connected');
+    expect(screen.getByRole('status').className).not.toContain('connection-indicator--quality-');
+  });
+});
+
+describe('MainScreen の帯域の知らせ', () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage('ja');
+  });
+
+  afterAll(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('相手のパケットが届かず帯域が不足と判定されたとき、「帯域が不足しています」と知らせること', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ bandwidth_status: 'insufficient' })];
+
+    render(<MainScreen />);
+
+    expect(await screen.findByText(/帯域が不足しています/)).toBeInTheDocument();
+  });
+
+  it('帯域が不足と知らせるとき、設定の変更を呼ばないこと', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ bandwidth_status: 'insufficient' })];
+
+    render(<MainScreen />);
+    await screen.findByText(/帯域が不足しています/);
+
+    expect(callsTo('settings_change')).toHaveLength(0);
+  });
+
+  it('帯域の余裕が少ないと判定されたとき、余裕が少ないことを知らせること', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ bandwidth_status: 'marginal' })];
+
+    render(<MainScreen />);
+
+    expect(await screen.findByText('帯域の余裕が少なくなっています')).toBeInTheDocument();
+  });
+
+  it('接続した直後で帯域の判定がまだ無いとき、帯域の知らせを出さないこと', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ bandwidth_status: null })];
+
+    render(<MainScreen />);
+    await waitFor(() => expect(screen.getByTestId('participant-latency')).toBeInTheDocument());
+
+    expect(screen.queryByText(/帯域/)).not.toBeInTheDocument();
+  });
+
+  it.each(['insufficient', 'marginal'] as const)(
+    '%s と知らせたあとで受信が途絶えたとき、パケットが届いていないと出し、直前の帯域の知らせを消すこと',
+    async (before) => {
+      current = inRoom();
+      statusLinks = [linkToAki({ bandwidth_status: before })];
+
+      render(<MainScreen />);
+      await screen.findByText(/帯域/);
+      statusLinks = [linkToAki({ bandwidth_status: 'no_signal' })];
+
+      expect(await screen.findByText('相手からパケットが届いていません')).toBeInTheDocument();
+      expect(screen.queryByText(/帯域/)).not.toBeInTheDocument();
+    }
+  );
 });
 
 describe('MainScreen の新しい版の知らせ', () => {
