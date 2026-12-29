@@ -262,6 +262,66 @@ fn a_runner_that_gives_up_because_github_refused_says_what_github_said() {
     );
 }
 
+/// Lets the host of a room of three runners, two participants each, wait for the others while the
+/// third runner's participants never enter. `gh` is the shell of the stand-in that lists the run's
+/// jobs. Returns whether the host gave up well before its longest wait, and whether it set the start.
+fn host_waiting(gh: &str) -> serde_json::Value {
+    let printed = python(&format!(
+        r#"
+import time
+folder = pathlib.Path(tempfile.mkdtemp())
+(folder / 'bin').mkdir()
+stand_in = folder / 'bin' / 'gh'
+stand_in.write_text({gh:?})
+stand_in.chmod(stand_in.stat().st_mode | stat.S_IEXEC)
+os.environ.update({{'PATH': str(folder / 'bin') + os.pathsep + os.environ['PATH'],
+                    'GITHUB_REPOSITORY': 'o/r', 'GITHUB_RUN_ID': '9'}})
+log = folder / 'work' / 'out' / (room_check.name_of(0) + '.log')
+log.parent.mkdir(parents=True)
+log.write_text(''.join(f'📥 {{room_check.name_of(index)}} joined the room\n' for index in (1, 2, 3)))
+room_check.JOINED_WAIT_SECONDS = 8
+room_check.ABSENT_ASK_SECONDS = 0
+room_check.JOIN_SECONDS = 0
+began = time.time()
+room_check.wait_for_everyone(folder / 'work', [2, 2, 2])
+print(json.dumps({{'early': time.time() - began < 5,
+                   'started': room_check.start_file_of(folder / 'work').exists()}}))
+"#
+    ));
+    serde_json::from_str(printed.lines().last().unwrap()).unwrap()
+}
+
+fn listing(third_runner: &str) -> String {
+    format!("#!/bin/sh\nprintf '%s' '{{\"jobs\":[{third_runner}]}}'\n")
+}
+
+#[test]
+fn when_github_gave_a_runner_no_machine_the_host_starts_without_waiting_for_it() {
+    let gone =
+        r#"{"name":"Runner 2 (macos)","conclusion":"cancelled","steps":[],"runner_name":""}"#;
+    assert_eq!(
+        host_waiting(&listing(gone)),
+        serde_json::json!({"early": true, "started": true})
+    );
+}
+
+#[test]
+fn when_a_runner_is_still_waiting_for_its_machine_the_host_goes_on_waiting() {
+    let queued = r#"{"name":"Runner 2 (macos)","conclusion":null,"steps":[],"runner_name":""}"#;
+    assert_eq!(
+        host_waiting(&listing(queued)),
+        serde_json::json!({"early": false, "started": true})
+    );
+}
+
+#[test]
+fn when_the_list_of_jobs_cannot_be_read_the_host_waits_as_long_as_before() {
+    assert_eq!(
+        host_waiting("#!/bin/sh\necho 'HTTP 502' >&2\nexit 1\n"),
+        serde_json::json!({"early": false, "started": true})
+    );
+}
+
 const CLOCK_ON_TIME: &str = r#"{"offset_ms": 0, "error_ms": 5}"#;
 const CLOCK_BEHIND_900_MS: &str = r#"{"offset_ms": -900, "error_ms": 5}"#;
 const CLOCK_NOT_MEASURED: &str = r#"{"source": null, "error_ms": null}"#;
