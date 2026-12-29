@@ -433,6 +433,19 @@ describe('MainScreen のルームの表示', () => {
     await waitFor(() => expect(callsTo('session_leave')).toHaveLength(1));
   });
 
+  it('退室の確認をキャンセルしたとき、session_leave を呼ばず、ルームの画面のままであること', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+
+    fireEvent.click(await screen.findByTestId('leave-room'));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: i18n.t('common.button.cancel') }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByTestId('room-code')).toBeInTheDocument();
+    expect(callsTo('session_leave')).toHaveLength(0);
+  });
+
   it('シグナリングが切れて繋ぎ直しているとき、ルームの画面のまま知らせること', async () => {
     current = inRoom({
       connection_id: null,
