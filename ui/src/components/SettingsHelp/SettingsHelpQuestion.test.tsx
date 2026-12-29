@@ -3,8 +3,8 @@
  * take Allow, from the very frame it is drawn.
  */
 
-import { describe, it, expect } from "vitest";
-import { render } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 
 import { SettingsHelpQuestion } from "./SettingsHelpQuestion";
@@ -35,6 +35,26 @@ describe("SettingsHelpQuestion", () => {
     render(<FirstFrame open onSeen={(held) => seen.push(held)} />);
 
     expect(seen[0]).toBe("true");
+  });
+
+  it("Allow takes no press until the question has been up for half a second", () => {
+    vi.useFakeTimers();
+    try {
+      const onAllow = vi.fn();
+      render(
+        <SettingsHelpQuestion open message="Help?" allowLabel="Allow" declineLabel="Decline" onAllow={onAllow} onDecline={() => {}} />
+      );
+
+      act(() => vi.advanceTimersByTime(499));
+      fireEvent.click(screen.getByTestId("settings-help-allow"));
+      expect(onAllow).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(1));
+      fireEvent.click(screen.getByTestId("settings-help-allow"));
+
+      expect(onAllow).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a question shown again after it closed holds Allow back from its first frame again", async () => {

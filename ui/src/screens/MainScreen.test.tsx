@@ -925,6 +925,16 @@ describe('MainScreen の新しい版の知らせ', () => {
     expect(await screen.findByText(/A new version, 1\.2\.3, is out/)).toBeInTheDocument();
   });
 
+  it('接続したあとの画面でも、入れ直すよう知らせること', async () => {
+    current = inRoom();
+    newerRelease = '1.2.3';
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('mixer-panel')).toBeInTheDocument();
+    expect(await screen.findByText(/A new version, 1\.2\.3, is out/)).toBeInTheDocument();
+  });
+
   it('新しい版が見つかっていないとき、知らせは出さないこと', async () => {
     render(<MainScreen />);
 
@@ -1061,6 +1071,71 @@ describe('MainScreen のデバイスの問題の表示', () => {
   });
 });
 
+describe('MainScreen のエラーの知らせ', () => {
+  it('デバイスの問題が続いているとき、時間がたっても知らせが消えないこと', async () => {
+    current = inRoom();
+    statusDeviceProblems = [{ side: 'output', trouble: 'failed', device: null, sample_rate: 48000 }];
+    vi.useFakeTimers();
+    try {
+      render(<MainScreen />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText(/Couldn't open the output device/)).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+      expect(screen.getByText(/Couldn't open the output device/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('MainScreen の参加のエラー', () => {
+  it('サーバーに繋がっていてルームが満員のとき、入力欄の下に満員と出し、サーバーのエラーは出さないこと', async () => {
+    current = snapshot({ phase: 'error', error: 'Room is full' });
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('connection-panel-error')).toHaveTextContent(i18n.t('error.room.full.message'));
+    expect(screen.queryByTestId('connection-panel-server-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('MainScreen の言語の切り替え', () => {
+  afterAll(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  const shownStrings = () => [
+    document.body.textContent,
+    ...Array.from(document.body.querySelectorAll('*')).flatMap((el) =>
+      ['aria-label', 'title', 'placeholder'].flatMap((attr) => el.getAttribute(attr) ?? [])
+    ),
+  ];
+  const connectedScreen = async () => {
+    const view = render(<MainScreen />);
+    await waitFor(() => expect(screen.getByTestId('participant-latency')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByTestId('channel-strip')).toHaveLength(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    return view;
+  };
+
+  it('接続後の画面で言語を日本語にしたとき、同じ画面の表示が日本語で開いた画面と同じになること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
+    const switched = await connectedScreen();
+    const english = shownStrings();
+
+    await act(() => i18n.changeLanguage('ja'));
+    const afterSwitch = shownStrings();
+    switched.unmount();
+    await connectedScreen();
+
+    expect(afterSwitch).toEqual(shownStrings());
+    expect(afterSwitch).not.toEqual(english);
+  });
+});
+
 describe('MainScreen の WASAPI のモードの知らせ', () => {
   it('排他モードを選んだが、ほかのアプリが入力デバイスを使っていて標準の共有モードで開いたとき、その理由を添えて知らせること', async () => {
     current = inRoom();
@@ -1099,6 +1174,27 @@ describe('MainScreen の WASAPI のモードの知らせ', () => {
 
     await waitFor(() => expect(callsTo('streaming_status').length).toBeGreaterThan(1));
     expect(screen.queryByText(/so it was opened in the standard shared mode/)).not.toBeInTheDocument();
+  });
+
+  it('開き直しの知らせを出したとき、10 秒たつ直前は出ていて、10 秒で消えること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+    statusWasapiOpened = { input: { asked: 'exclusive', opened: 'shared', failure: 'in_use' }, output: null };
+    const notice = () => screen.queryByText(/so it was opened in the standard shared mode/);
+    vi.useFakeTimers();
+    try {
+      render(<MainScreen />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(notice()).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(9_999));
+      expect(notice()).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+
+      expect(notice()).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('相手のアプリが古くて開き方を返さないとき、知らせを出さず、ほかの表示も止めないこと', async () => {

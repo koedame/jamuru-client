@@ -5,7 +5,7 @@
  * scenarios are verified at the UI layer.
  */
 
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 
 import i18n from './index';
 import { i18nConfig } from './config';
@@ -39,6 +39,17 @@ describe('i18n', () => {
       expect(i18n.options.supportedLngs).toEqual(
         expect.arrayContaining(['ja', 'en'])
       );
+    });
+
+    it('shows Japanese when the system language is Japanese and none is saved', async () => {
+      window.localStorage.removeItem(i18nConfig.detection.lookupLocalStorage);
+      const languages = vi.spyOn(window.navigator, 'languages', 'get').mockReturnValue(['ja-JP']);
+      vi.resetModules();
+
+      const { default: started } = await import('./index');
+
+      expect(started.t(SHARED_KEY)).toBe(ja.common.button.cancel);
+      languages.mockRestore();
     });
 
     // Unsupported locales must land on English rather than showing raw keys.

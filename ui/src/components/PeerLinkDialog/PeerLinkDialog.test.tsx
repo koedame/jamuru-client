@@ -11,7 +11,6 @@ import "@testing-library/jest-dom/vitest";
 import i18n from "../../i18n";
 import type { PeerLinkStatus } from "../../lib/tauri";
 import type { BufferRequests } from "../BufferRequest";
-import { HINT_MS } from "../BufferRequest";
 import { PeerLinkDialog } from "./PeerLinkDialog";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -115,7 +114,7 @@ describe("the first-use explanation", () => {
       open();
       expect(screen.getByTestId("peer-buffer-hint")).toBeInTheDocument();
 
-      act(() => vi.advanceTimersByTime(HINT_MS - 1));
+      act(() => vi.advanceTimersByTime(19_999));
       expect(screen.getByTestId("peer-buffer-hint")).toBeInTheDocument();
       act(() => vi.advanceTimersByTime(1));
 

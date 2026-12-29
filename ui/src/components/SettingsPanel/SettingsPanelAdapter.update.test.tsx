@@ -27,6 +27,7 @@ interface Backend {
   checked: unknown;
   installed: unknown;
   inSession: boolean;
+  autoUpdate: boolean;
 }
 
 function fakeBackend(overrides: Partial<Backend> = {}) {
@@ -35,6 +36,7 @@ function fakeBackend(overrides: Partial<Backend> = {}) {
     checked: { kind: 'up_to_date' },
     installed: { kind: 'restarting', version: '0.1.0-129' },
     inSession: false,
+    autoUpdate: true,
     ...overrides,
   };
   const calls: string[] = [];
@@ -52,7 +54,7 @@ function fakeBackend(overrides: Partial<Backend> = {}) {
       case 'terms_get':
         return { version: 1, accepted: true, text: '# Terms' };
       case 'config_load':
-        return { usage_reporting: false, buffer_size: 64 };
+        return { usage_reporting: false, buffer_size: 64, auto_update: backend.autoUpdate };
       case 'settings_get':
         return audioSettings();
       case 'config_get_peer_name':
@@ -86,6 +88,15 @@ describe('「アプリについて」タブのアップデート', () => {
     expect(screen.getByTestId('settings-update-version')).toHaveTextContent('Version 0.1.0-128');
     expect(screen.getByTestId('settings-update-check')).toHaveTextContent('Check for Updates');
     expect(calls).not.toContain('update_check');
+  });
+
+  it('自動更新がオフのとき、頼めば確認して結果を出すこと', async () => {
+    const calls = await showUpdate({ autoUpdate: false, checked: available });
+
+    fireEvent.click(screen.getByTestId('settings-update-check'));
+
+    expect(await screen.findByText('A new version, 0.1.0-129, is out.')).toBeInTheDocument();
+    expect(calls).toContain('update_check');
   });
 
   it('最新の版のとき、確認すると「最新の版」と出て、入れるボタンは出ないこと', async () => {

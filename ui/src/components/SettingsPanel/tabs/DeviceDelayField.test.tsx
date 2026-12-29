@@ -93,6 +93,37 @@ describe("DeviceDelayField", () => {
     expect(screen.getByTestId("device-delay-failure")).toHaveTextContent("The sound did not come back");
   });
 
+  it("測りの節を開いたとき、つなぎ方と、最長 90 秒は部屋の人に自分の音が聞こえないことが書かれていること", () => {
+    show(idle);
+
+    const section = screen.getByTestId("device-delay");
+    expect(section).toHaveTextContent(/cable/i);
+    expect(section).toHaveTextContent(/speaker where the microphone hears it/i);
+    expect(section).toHaveTextContent(/up to 90 seconds\) the room does not hear you/i);
+    expect(section).toHaveTextContent(/louder step by step/i);
+  });
+
+  it("測れたとき、部屋の人に伝わるのは数字だけだと添えること", () => {
+    show({ ...idle, figure: figure(23) });
+
+    expect(screen.getByTestId("device-delay-result")).toHaveTextContent(/the number only, no sound/i);
+  });
+
+  it.each([
+    ["no_sound", /check the cable/i],
+    ["unsteady", /measure again/i],
+    ["too_long", /look at the device settings again/i],
+    ["no_stream", /try again/i],
+    ["timed_out", /try again/i],
+  ] as const)("%s で測れなかったとき、やり直し方を出し、もう一度測れること", (failure, guidance) => {
+    const props = show({ ...idle, failure });
+
+    expect(screen.getByTestId("device-delay-failure")).toHaveTextContent(guidance);
+    fireEvent.click(screen.getByTestId("device-delay-start"));
+
+    expect(props.onStart).toHaveBeenCalledTimes(1);
+  });
+
   it("使えるすべての失敗の理由と安定の言葉が、日本語にも英語にも用意されていること", () => {
     for (const lang of [ja, en]) {
       const delay = lang.settings.devices.delay;

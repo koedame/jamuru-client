@@ -90,6 +90,11 @@ describe('ConnectionIndicator', () => {
       expect(screen.getByText('(15ms)')).toBeInTheDocument();
     });
 
+    it('displays a latency of zero when latencyMs is 0', () => {
+      render(<ConnectionIndicator status="connected" latencyMs={0} />);
+      expect(screen.getByText('(0ms)')).toBeInTheDocument();
+    });
+
     it('does not display latency when latencyMs is undefined', () => {
       render(<ConnectionIndicator status="connected" />);
       expect(screen.queryByText(/ms\)/)).not.toBeInTheDocument();

@@ -136,6 +136,23 @@ describe("asking the participant to buffer longer", () => {
     expect(screen.getByTestId("peer-buffer-ask-send")).toBeDisabled();
   });
 
+  it("the longest asked for is 85ms, the ask is offered", () => {
+    const { onAsk } = show();
+
+    type("peer-buffer-ask-ms", "85");
+    fireEvent.click(screen.getByTestId("peer-buffer-ask-send"));
+
+    expect(onAsk).toHaveBeenCalledWith(expect.objectContaining({ max_ms10: 850 }));
+  });
+
+  it("the longest asked for is 85.1ms, the ask is not offered", () => {
+    show();
+
+    type("peer-buffer-ask-ms", "85.1");
+
+    expect(screen.getByTestId("peer-buffer-ask-send")).toBeDisabled();
+  });
+
   it("their app does not take asks, the section offers only the user's own buffer", () => {
     show({ canAsk: false });
 
