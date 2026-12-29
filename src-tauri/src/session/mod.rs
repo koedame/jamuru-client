@@ -58,7 +58,7 @@ const ROOM_NAME: &str = "My Room";
 /// The session, managed by Tauri.
 pub struct SessionState {
     session: Arc<RoomSession>,
-    /// Held while the person enters a room, so that one entry is over before the next starts
+    /// Held while the person enters or leaves a room, so that one is over before the next starts
     turn: tokio::sync::Mutex<()>,
     entrance: Arc<Mutex<Entrance>>,
 }
@@ -246,6 +246,14 @@ pub async fn session_leave(app: AppHandle) -> Result<Snapshot, String> {
 
 async fn leave_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
     crate::terms::require_accepted(app)?;
+    let session = app.state::<SessionState>();
+    // Only from a room. With the connection lost, this is how the person ends the attempts to
+    // get it back, and an entry that is still waiting for an answer must not hold that up.
+    let _turn = if in_room(app) {
+        Some(session.turn.lock().await)
+    } else {
+        None
+    };
     driver(app).leave().await
 }
 
@@ -1585,6 +1593,22 @@ mod tests {
         enter_room(app.handle(), muted, driver.join(code.to_string()))
             .await
             .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn a_muted_join_asked_while_the_room_is_still_being_left_enters_muted() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+
+        let (left, entered) = tokio::join!(
+            leave_on_request(app.handle()),
+            enter(&app, true, "ABC234XYZ")
+        );
+
+        left.unwrap();
+        entered.unwrap();
+        assert!(mute_and_volume(&app).await.0);
     }
 
     #[tokio::test]
