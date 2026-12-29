@@ -244,6 +244,32 @@ mod tests {
         assert!(!sent.contains("shh-secret"));
     }
 
+    #[test]
+    fn a_log_of_exactly_512_kib_is_kept_whole_without_the_omitted_line() {
+        let text = "a".repeat(512 * 1024);
+
+        assert_eq!(tail(&text, MAX_LOG_BYTES), text);
+    }
+
+    #[test]
+    fn a_log_one_byte_over_512_kib_loses_its_first_byte_and_says_so() {
+        let kept = "a".repeat(512 * 1024);
+
+        let result = tail(&format!("b{kept}"), MAX_LOG_BYTES);
+
+        let (notice, rest) = result.split_once('\n').unwrap();
+        assert_eq!(notice, "...(先頭を省略 / start omitted)");
+        assert_eq!(rest, kept);
+    }
+
+    #[test]
+    fn a_comment_of_exactly_2000_characters_is_sent_whole() {
+        let comment = "あ".repeat(2000);
+
+        assert_eq!(capped_comment(&comment), comment);
+        assert_eq!(capped_comment(&format!("{comment}い")), comment);
+    }
+
     struct RecordingTransport {
         sent: std::sync::Mutex<Vec<Vec<u8>>>,
         accept: bool,
