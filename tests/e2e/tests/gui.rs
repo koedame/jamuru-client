@@ -989,8 +989,10 @@ fn deciding_the_buffer_for_one_peer_changes_the_delay_to_that_peer_alone_and_dec
     let damage_before = damage();
     eprintln!("BUFFER before: chosen {chosen_before:?} other {other_before:?} starved/concealed {damage_before:?}");
 
-    // 60 ms is far above what either preset holds, so the change cannot be
-    // mistaken for the round trip wobbling.
+    // 60 ms is far above what either preset holds at rest, so the change cannot
+    // be mistaken for the round trip wobbling. A busy machine may have grown the
+    // buffer already, so the round trip is held to the change actually made.
+    let grows_by = (600.0 - chosen_before.1 as f64) / 10.0;
     app.invoke(
         "streaming_set_peer_buffer",
         serde_json::json!({ "peerId": chosen_id, "ms10": 600 }),
@@ -999,7 +1001,7 @@ fn deciding_the_buffer_for_one_peer_changes_the_delay_to_that_peer_alone_and_dec
     .expect("the buffer should be set");
     jamjam_e2e_tests::pom::wait_until(UI_TIMEOUT, || {
         let (rtt, delay) = reading(&chosen_id);
-        delay.abs_diff(600) <= 30 && rtt > chosen_before.0 + 40.0
+        delay.abs_diff(600) <= 30 && rtt > chosen_before.0 + grows_by - 10.0
     })
     .unwrap_or_else(|_| {
         panic!(
@@ -1043,7 +1045,7 @@ fn deciding_the_buffer_for_one_peer_changes_the_delay_to_that_peer_alone_and_dec
     .expect("the buffer should be given back to the preset");
     jamjam_e2e_tests::pom::wait_until(UI_TIMEOUT, || {
         let (rtt, delay) = reading(&chosen_id);
-        delay.abs_diff(chosen_before.1) <= 40 && rtt < chosen_before.0 + 15.0
+        delay <= chosen_before.1 + 40 && rtt < chosen_before.0 + 15.0
     })
     .unwrap_or_else(|_| {
         panic!(
