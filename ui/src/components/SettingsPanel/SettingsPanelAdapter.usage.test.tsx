@@ -70,6 +70,25 @@ describe('the usage reporting switch in the settings panel', () => {
     await waitFor(() => expect(toggle).toBeChecked());
   });
 
+  it('the saved settings are not read yet, no switch claims it is off, and it appears on once they are', async () => {
+    fakeBackend({ usage_reporting: true });
+    const backend = invoke.getMockImplementation()!;
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    invoke.mockImplementation(async (command: string, args?: unknown) => {
+      if (command === 'config_load') await held;
+      return backend(command, args);
+    });
+    render(<SettingsPanelAdapter initialTab="privacy" />);
+    await waitFor(() => expect(invoke.mock.calls.map(([command]) => command)).toContain('config_load'));
+
+    expect(screen.queryByRole('switch', { name: en.settings.privacy.usageToggle })).not.toBeInTheDocument();
+
+    answer();
+
+    expect(await screen.findByRole('switch', { name: en.settings.privacy.usageToggle })).toBeChecked();
+  });
+
   it('the user turns the switch on, the setting is saved as on and nothing else in the config changes', async () => {
     const saved = { usage_reporting: false };
     const calls = fakeBackend(saved);

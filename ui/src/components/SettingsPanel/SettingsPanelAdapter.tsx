@@ -82,7 +82,7 @@ export function SettingsPanelAdapter({
   // arrive from three places (loading, the answer to a change, the announcement
   // of any change) in no fixed order; the revision decides which is newest.
   const [audio, showSettings] = useNewest<AudioSettings>();
-  const [displayName, setDisplayName] = useState<string>("User");
+  const [displayName, setDisplayName] = useState<string>("");
   const [displayNameError, setDisplayNameError] = useState<string | undefined>();
   const [serverUrl, setServerUrl] = useState<string>("");
   const [effectiveServerUrl, setEffectiveServerUrl] = useState<string>("");
@@ -111,6 +111,8 @@ export function SettingsPanelAdapter({
   const [logFolder, setLogFolder] = useState<string | null>(null);
   const [logFolderError, setLogFolderError] = useState<string | null>(null);
 
+  const [savedChoicesRead, setSavedChoicesRead] = useState(false);
+
   // Whether the name is confirmed before entering a room (on until turned off)
   const [askNameOnEntry, setAskNameOnEntry] = useState(true);
 
@@ -125,7 +127,6 @@ export function SettingsPanelAdapter({
   const bufferAsksRef = useRef(bufferAsks);
   bufferAsksRef.current = bufferAsks;
 
-  // Usage reporting (off unless the user turns it on)
   const [usageReporting, setUsageReporting] = useState(false);
   const [usagePreview, setUsagePreview] = useState<string | null>(null);
   const [usagePreviewError, setUsagePreviewError] = useState<string | null>(null);
@@ -163,17 +164,7 @@ export function SettingsPanelAdapter({
       try {
         setIsLoading(true);
 
-        const [current, savedPeerName, savedServerUrl, currentEffectiveServerUrl] = await Promise.all([
-          settingsGet(),
-          configGetPeerName().catch(() => "User"),
-          configGetServerUrl().catch(() => null),
-          configGetEffectiveServerUrl().catch(() => ""),
-        ]);
-
-        showSettings(current);
-        setDisplayName(savedPeerName);
-        setServerUrl(savedServerUrl ?? "");
-        setEffectiveServerUrl(currentEffectiveServerUrl);
+        showSettings(await settingsGet());
       } catch (err) {
         console.error("Failed to load settings:", err);
       } finally {
@@ -211,8 +202,18 @@ export function SettingsPanelAdapter({
         setOpenRouterPort(config?.open_router_port !== false);
         setVoicePriority(config?.voice_priority === true);
         setBufferAsks(config?.buffer_asks === "never" ? "never" : "ask");
+        setSavedChoicesRead(true);
       })
-      .catch((err) => console.error("Failed to read the usage reporting setting:", err));
+      .catch((err) => console.error("Failed to read the saved choices:", err));
+    configGetPeerName()
+      .catch(() => "User")
+      .then(setDisplayName);
+    configGetServerUrl()
+      .catch(() => null)
+      .then((url) => setServerUrl(url ?? ""));
+    configGetEffectiveServerUrl()
+      .catch(() => "")
+      .then(setEffectiveServerUrl);
   }, []);
 
   useEffect(() => {
@@ -516,13 +517,13 @@ export function SettingsPanelAdapter({
       update={update}
       onDisplayNameChange={handleDisplayNameChange}
       askNameOnEntry={askNameOnEntry}
-      onAskNameOnEntryChange={handleAskNameOnEntryChange}
+      onAskNameOnEntryChange={savedChoicesRead ? handleAskNameOnEntryChange : undefined}
       openRouterPort={openRouterPort}
-      onOpenRouterPortChange={handleOpenRouterPortChange}
+      onOpenRouterPortChange={savedChoicesRead ? handleOpenRouterPortChange : undefined}
       voicePriority={voicePriority}
-      onVoicePriorityChange={handleVoicePriorityChange}
+      onVoicePriorityChange={savedChoicesRead ? handleVoicePriorityChange : undefined}
       bufferAsks={bufferAsks}
-      onBufferAsksChange={handleBufferAsksChange}
+      onBufferAsksChange={savedChoicesRead ? handleBufferAsksChange : undefined}
       diagnosticsState={diagnosticsState}
       diagnosticsProgress={diagnosticsProgress}
       diagnosticsProgressMessage={diagnosticsProgressMessage}
@@ -538,7 +539,7 @@ export function SettingsPanelAdapter({
       previousHangAnswered={previousHangAnswered}
       previousHangAttachesLog={previousHangAttachesLog}
       usageReporting={usageReporting}
-      onUsageReportingChange={handleUsageReportingChange}
+      onUsageReportingChange={savedChoicesRead ? handleUsageReportingChange : undefined}
       usagePreview={usagePreview}
       onShowUsagePreview={handleShowUsagePreview}
       usagePreviewError={usagePreviewError}

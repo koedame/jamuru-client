@@ -58,6 +58,19 @@ describe('the name check switch in the settings panel', () => {
     await waitFor(() => expect(toggle).not.toBeChecked());
   });
 
+  it('the audio devices are still being listed, the saved name and switch are already shown', async () => {
+    fakeBackend({ ask_name_on_entry: false });
+    const backend = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === 'settings_get' ? new Promise(() => {}) : backend(command, args)
+    );
+    render(<SettingsPanelAdapter />);
+
+    expect(screen.queryByDisplayValue('User')).not.toBeInTheDocument();
+    expect(await screen.findByDisplayValue('Taro')).toBeInTheDocument();
+    expect(await screen.findByTestId('general-ask-name-toggle')).not.toBeChecked();
+  });
+
   it('the switch is turned back on, the setting is saved as on', async () => {
     const saved = { ask_name_on_entry: false };
     fakeBackend(saved);
