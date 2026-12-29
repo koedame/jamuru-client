@@ -741,6 +741,10 @@
       "installing": {
         "title": "アップデート中です",
         "message": "新しい版を入れています。終わるまでルームに入れません。"
+      },
+      "required": {
+        "title": "アプリの更新が必要です",
+        "message": "このバージョンの jamuru では、サーバーに接続できません。最新版に更新してください。"
       }
     },
     "connection": {
@@ -800,12 +804,6 @@
       "retry": "再試行",
       "changeDevice": "デバイスを変更",
       "openSettings": "設定を開く"
-    },
-    "update": {
-      "required": {
-        "title": "アプリの更新が必要です",
-        "message": "このバージョンの jamuru では、サーバーに接続できません。最新版に更新してください。"
-      }
     },
     "server": {
       "invalidMessage": {

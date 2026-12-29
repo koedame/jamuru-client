@@ -743,6 +743,10 @@
       "installing": {
         "title": "Updating",
         "message": "A new version is being installed. You can't enter a room until it finishes."
+      },
+      "required": {
+        "title": "Update required",
+        "message": "This version of jamuru can no longer connect to the server. Update to the latest version."
       }
     },
     "connection": {
@@ -802,12 +806,6 @@
       "retry": "Retry",
       "changeDevice": "Change Device",
       "openSettings": "Open Settings"
-    },
-    "update": {
-      "required": {
-        "title": "Update required",
-        "message": "This version of jamuru can no longer connect to the server. Update to the latest version."
-      }
     },
     "server": {
       "invalidMessage": {
