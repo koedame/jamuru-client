@@ -1255,7 +1255,16 @@ describe('MainScreen のミキサー', () => {
 
     render(<MainScreen />);
 
-    expect(await screen.findByLabelText(i18n.t('mixer.channel.volumeLabel', { name: 'Bo' }))).toHaveValue('55');
+    const fader = await screen.findByLabelText(i18n.t('mixer.channel.volumeLabel', { name: 'Bo' }));
+    await waitFor(() => expect(fader).toHaveValue('55'));
+    expect(fader).toBeEnabled();
+    fireEvent.change(fader, { target: { value: '20' } });
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_volume')).toEqual([
+        { cmd: 'mixer_set_peer_volume', args: { peerId: 'c', volume: 20 } },
+      ])
+    );
   });
 
   it('バックエンドが相手の音量が変わったと伝えたとき、フェーダーがその位置に動くこと', async () => {
@@ -1322,12 +1331,18 @@ describe('MainScreen のミキサー', () => {
     const strip = (await screen.findAllByTestId('channel-strip')).find(
       (el) => el.getAttribute('data-channel-id') === 'b'
     )!;
+    await waitFor(() => expect(callsTo('mixer_get')).not.toHaveLength(0));
+    mixerNow = faders({ revision: 2, peers: { b: { volume: 80, pan: 0, muted: true } } });
 
+    fireEvent.click(within(strip).getByTestId('channel-mute'));
+    await waitFor(() => expect(strip.querySelector('.stereo-meter')).toHaveClass('stereo-meter--muted'));
+    mixerNow = faders({ revision: 3 });
     fireEvent.click(within(strip).getByTestId('channel-mute'));
 
     await waitFor(() =>
       expect(callsTo('mixer_set_peer_muted')).toEqual([
         { cmd: 'mixer_set_peer_muted', args: { peerId: 'b', muted: true } },
+        { cmd: 'mixer_set_peer_muted', args: { peerId: 'b', muted: false } },
       ])
     );
   });
