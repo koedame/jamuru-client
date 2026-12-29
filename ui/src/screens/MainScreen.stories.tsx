@@ -7,7 +7,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { withBackend, type Answers } from "../stories/fakeBackend";
 import { answers, idleRecording, inRoom, snapshot } from "../stories/mainFixtures";
-import type { SessionSnapshot } from "../lib/tauri";
+import type { AudioMismatch, SessionSnapshot } from "../lib/tauri";
 import { MainScreen } from "./MainScreen";
 
 const meta = {
@@ -76,6 +76,40 @@ export const ReconnectingToServer: Story = {
 export const ReconnectFailed: Story = {
   decorators: [
     withSession(inRoom(["Aki"], { signaling_reconnect: "failed", signaling_reconnect_error: "network unreachable" })),
+  ],
+};
+
+const withMismatch = (mismatch: AudioMismatch): SessionSnapshot => {
+  const session = inRoom(["Aki", "Ben"]);
+  session.room!.participants[1].audio_mismatch = mismatch;
+  return session;
+};
+
+export const SomeoneHasToUpdate: Story = {
+  decorators: [withSession(withMismatch("they_must_update"))],
+};
+
+export const YouHaveToUpdate: Story = {
+  decorators: [withSession(withMismatch("you_must_update"))],
+};
+
+export const RefusedUpdateRequired: Story = {
+  decorators: [
+    withSession(
+      snapshot({ phase: "error", connection_id: null, error: "Update required", error_code: "update_required" })
+    ),
+  ],
+};
+
+export const ReconnectRefusedUpdateRequired: Story = {
+  decorators: [
+    withSession(
+      inRoom(["Aki"], {
+        signaling_reconnect: "failed",
+        signaling_reconnect_error: "Update required",
+        signaling_reconnect_error_code: "update_required",
+      })
+    ),
   ],
 };
 

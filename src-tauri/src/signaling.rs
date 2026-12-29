@@ -13,7 +13,7 @@ use tokio::time::Duration;
 
 use jamjam::network::{
     gather_host_candidates_for, AddressCandidate, ClientInfo, EnterError, EnterRequest, Entered,
-    LinkIdentity, NetworkError, PeerInfo, RoomEntry, RoomInfo, SignalingClient,
+    EntryFailure, LinkIdentity, NetworkError, PeerInfo, RoomEntry, RoomInfo, SignalingClient,
     SignalingConnection, SignalingMessage, PEER_MESSAGE_FEATURE,
 };
 use uuid::Uuid;
@@ -371,7 +371,7 @@ pub async fn signaling_list_rooms(
         .ok_or("Connection not found")?;
 
     conn.list_rooms().await.map_err(|e| match e {
-        EnterError::Refused(message) => message,
+        EnterError::Refused(refusal) => refusal.message,
         EnterError::Unexpected(_) => "Unexpected response".to_string(),
         EnterError::Connection(e) => e.to_string(),
     })
@@ -395,7 +395,7 @@ pub async fn signaling_join_room<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, SignalingState>,
     usage: tauri::State<'_, UsageState>,
-) -> Result<Entered, String> {
+) -> Result<Entered, EntryFailure> {
     // `room_id` is what the user typed - usually an invite code, which lets
     // whoever reads the log file join the room - so it is not logged.
     tracing::info!("Joining a room (conn_id={})", conn_id);
@@ -418,7 +418,7 @@ pub async fn signaling_create_room<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, SignalingState>,
     usage: tauri::State<'_, UsageState>,
-) -> Result<Entered, String> {
+) -> Result<Entered, EntryFailure> {
     tracing::info!("Creating a room (conn_id={})", conn_id);
     enter_room(
         conn_id,
@@ -440,11 +440,11 @@ async fn enter_room<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, SignalingState>,
     usage: tauri::State<'_, UsageState>,
-) -> Result<Entered, String> {
+) -> Result<Entered, EntryFailure> {
     let mut connections = state.connections.lock().await;
     let conn = connections
         .get_mut(&conn_id)
-        .ok_or("Connection not found")?;
+        .ok_or_else(|| EntryFailure::from("Connection not found".to_string()))?;
 
     let client_info = client_info_of(&app, &usage).await;
     let entered = conn
@@ -456,15 +456,20 @@ async fn enter_room<R: Runtime>(
             client_info,
         })
         .await
-        .map_err(|e| {
-            match &e {
-                EnterError::Refused(message) => {
-                    tracing::warn!("Server refused to enter the room: {}", message)
-                }
-                EnterError::Unexpected(_) => tracing::warn!("Unexpected reply to entering a room"),
-                EnterError::Connection(_) => {}
+        .map_err(|e| match e {
+            EnterError::Refused(refusal) => {
+                tracing::warn!(
+                    "Server refused to enter the room: {} ({:?})",
+                    refusal,
+                    refusal.code
+                );
+                EntryFailure::from(refusal)
             }
-            e.to_string()
+            EnterError::Unexpected(_) => {
+                tracing::warn!("Unexpected reply to entering a room");
+                e.to_string().into()
+            }
+            EnterError::Connection(_) => e.to_string().into(),
         })?;
 
     let peer_id = entered.peer_id.to_string();

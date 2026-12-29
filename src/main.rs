@@ -22,12 +22,12 @@ use jamjam::audio::{
 use jamjam::audio_session::{self, Command, InputSignal, LinkTarget, Params, Running, Shared};
 use jamjam::network::room_driver::{Backend, Driver, Polled, RoomEvent, RoomSession, Timing};
 use jamjam::network::{
-    bind_audio_std, buffer_info, gather_candidates_on, server_clock_offset_secs,
-    with_mappings_seen, AddressCandidate, CandidateOrigins, ConnectionStats, EnterError,
-    EnterRequest, Entered, Gathered, LatencyBreakdown, LinkClaim, LinkHealth, LinkIdentity,
-    LinkSnapshot, LocalLatencyInfo, NetworkError, PeerLatencyInfo, PortMapping, RoomEntry,
-    RoomInfo, SignalingClient, SignalingConnection, SignalingMessage, UpnpResult,
-    CLOCK_SKEW_NOTICE_SECS,
+    audio_mismatch, bind_audio_std, buffer_info, gather_candidates_on, server_clock_offset_secs,
+    with_mappings_seen, AddressCandidate, AudioMismatch, AudioVersions, CandidateOrigins,
+    ConnectionStats, EnterError, EnterRequest, Entered, EntryFailure, Gathered, LatencyBreakdown,
+    LinkClaim, LinkHealth, LinkIdentity, LinkSnapshot, LocalLatencyInfo, NetworkError,
+    PeerLatencyInfo, PortMapping, RoomEntry, RoomInfo, SignalingClient, SignalingConnection,
+    SignalingMessage, UpnpResult, CLOCK_SKEW_NOTICE_SECS,
 };
 use uuid::Uuid;
 
@@ -1288,7 +1288,12 @@ impl CliBackend {
     }
 
     /// Enters a room as `request` says, and prints what the room is
-    async fn enter(&self, conn: u32, entry: RoomEntry, peer_name: &str) -> Result<Entered, String> {
+    async fn enter(
+        &self,
+        conn: u32,
+        entry: RoomEntry,
+        peer_name: &str,
+    ) -> Result<Entered, EntryFailure> {
         let client_info = client_info().await;
         let entered = self
             .held(conn)
@@ -1303,13 +1308,14 @@ impl CliBackend {
             })
             .await
             .map_err(|e| match e {
-                EnterError::Refused(message) => {
-                    format!("Signaling server refused the request: {}", message)
-                }
+                EnterError::Refused(refusal) => EntryFailure {
+                    message: format!("Signaling server refused the request: {}", refusal),
+                    code: Some(refusal.code),
+                },
                 EnterError::Unexpected(other) => {
-                    format!("Unexpected response from server: {:?}", other)
+                    format!("Unexpected response from server: {:?}", other).into()
                 }
-                EnterError::Connection(e) => e.to_string(),
+                EnterError::Connection(e) => e.to_string().into(),
             })?;
 
         *self.my_peer_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(entered.peer_id);
@@ -1336,14 +1342,25 @@ impl CliBackend {
             println!("\nPeers in room ({}):", entered.peers.len());
             for peer in &entered.peers {
                 println!(
-                    "  - {} (id: {}, addr: {:?})",
+                    "  - {} (id: {}, addr: {:?}){}",
                     Untrusted(&peer.name),
                     peer.id,
-                    peer.get_sorted_candidates().first()
+                    peer.get_sorted_candidates().first(),
+                    audio_note(peer.audio)
                 );
             }
         }
         Ok(entered)
+    }
+}
+
+fn audio_note(theirs: Option<AudioVersions>) -> &'static str {
+    match audio_mismatch(AudioVersions::OURS, theirs) {
+        Some(AudioMismatch::TheyMustUpdate) => " - no audio: their version is too old",
+        Some(AudioMismatch::YouMustUpdate) => {
+            " - no audio: this version of jamuru is too old, update to the latest version"
+        }
+        None => "",
     }
 }
 
@@ -1374,20 +1391,25 @@ impl Backend for CliBackend {
             .list_rooms()
             .await
             .map_err(|e| match e {
-                EnterError::Refused(message) => message,
+                EnterError::Refused(refusal) => refusal.message,
                 EnterError::Unexpected(_) => "Unexpected response".to_string(),
                 EnterError::Connection(e) => e.to_string(),
             })
     }
 
-    async fn create_room(&self, conn: u32, peer_name: &str) -> Result<Entered, String> {
+    async fn create_room(&self, conn: u32, peer_name: &str) -> Result<Entered, EntryFailure> {
         let entry = RoomEntry::Create {
             room_name: self.room_name.clone(),
         };
         self.enter(conn, entry, peer_name).await
     }
 
-    async fn join_room(&self, conn: u32, code: &str, peer_name: &str) -> Result<Entered, String> {
+    async fn join_room(
+        &self,
+        conn: u32,
+        code: &str,
+        peer_name: &str,
+    ) -> Result<Entered, EntryFailure> {
         let entry = RoomEntry::Join {
             room_id: code.to_string(),
         };
@@ -1463,7 +1485,11 @@ impl Backend for CliBackend {
         match event {
             RoomEvent::PeerJoined(peer) => {
                 self.names().insert(peer.id, peer.name.clone());
-                println!("\n📥 {} joined the room", Untrusted(&peer.name));
+                println!(
+                    "\n📥 {} joined the room{}",
+                    Untrusted(&peer.name),
+                    audio_note(peer.audio)
+                );
                 print_prompt();
             }
             RoomEvent::PeerUpdated(peer) => {
