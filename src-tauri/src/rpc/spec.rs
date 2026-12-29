@@ -742,4 +742,30 @@ mod tests {
              JAMJAM_UPDATE_REMOTE_PERMISSIONS=1"
         );
     }
+
+    #[test]
+    fn the_commands_tauri_routes_are_the_ones_the_table_declares_and_no_other_list() {
+        let mut files = Vec::new();
+        sources_under(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut registrations: Vec<&str> = files
+            .iter()
+            .flat_map(|(_, source)| source.lines())
+            .map(str::trim)
+            .filter(|line| {
+                line.starts_with(".invoke_handler(") || line.starts_with("tauri::generate_handler!")
+            })
+            .collect();
+        registrations.sort_unstable();
+
+        assert_eq!(
+            registrations,
+            [
+                ".invoke_handler(rpc::spec::invoke_handler())",
+                "tauri::generate_handler![ $( $($seg)::+ ),* ]",
+            ]
+        );
+    }
 }

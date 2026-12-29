@@ -211,4 +211,55 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, Code::NoWindow);
     }
+
+    #[tokio::test]
+    async fn a_method_only_the_screen_may_call_is_denied_to_every_other_portal_and_not_run() {
+        let app = app();
+        for portal in [Portal::Loopback, Portal::Debug, Portal::Help] {
+            for method in ["recording_start", "terms_accept", "rpc_settle"] {
+                let error = dispatch(&app, portal, call(method)).await.unwrap_err();
+                assert_eq!(error.code, Code::Denied, "{:?} {}", portal, method);
+            }
+        }
+    }
+
+    #[cfg(not(feature = "debug-tools"))]
+    #[tokio::test]
+    async fn a_build_without_the_debug_tools_knows_no_method_that_reads_or_drives_the_screen() {
+        let app = app();
+        for portal in [
+            Portal::Screen,
+            Portal::Loopback,
+            Portal::Debug,
+            Portal::Help,
+        ] {
+            for method in [
+                "ui.windows",
+                "ui.dom",
+                "ui.click",
+                "debug.info",
+                "debug.perf",
+                "debug.restart",
+                "debug.update_apply",
+            ] {
+                let error = dispatch(&app, portal, call(method)).await.unwrap_err();
+                assert_eq!(error.code, Code::UnknownMethod, "{:?} {}", portal, method);
+            }
+        }
+    }
+
+    #[cfg(feature = "debug-tools")]
+    #[tokio::test]
+    async fn the_debug_portal_may_apply_an_update_which_refuses_before_the_terms_are_agreed_to() {
+        use tauri::Manager;
+        let app = app();
+        app.manage(crate::terms::TermsState::new(false));
+
+        let error = dispatch(&app, Portal::Debug, call("debug.update_apply"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code, Code::Failed);
+        assert!(error.message.contains("terms of use"), "{}", error.message);
+    }
 }

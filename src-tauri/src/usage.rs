@@ -1494,4 +1494,34 @@ mod tests {
             .unwrap()
             .is_some());
     }
+
+    #[test]
+    fn a_hang_kept_for_the_screen_is_sent_alone_once_reporting_is_on_and_no_longer_waits_to_be_asked_about(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        crate::watchdog::save_pending_hang(
+            dir.path(),
+            Hang {
+                stage: HangStage::AppExit,
+                stalled_ms: Some(6000),
+            },
+            "launch-killed-1",
+            "0.1.0-36",
+        );
+        let reporter = UsageReporter::new(
+            Some(dir.path().to_path_buf()),
+            "0.1.0-37",
+            Arc::new(NoTransport),
+            true,
+        );
+        let usage = UsageState::with_reporter(reporter.clone());
+
+        usage.apply_previous_incident(None);
+
+        let lines = reported_lines(&reporter);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["event"], "hang");
+        assert!(usage.take_pending_hang().is_none());
+        assert!(crate::watchdog::read_pending_hang(dir.path()).is_none());
+    }
 }

@@ -1399,6 +1399,19 @@ describe('MainScreen のミキサー', () => {
     );
   });
 
+  it('自分のパンを動かしたとき、mixer_set_local_pan を呼ぶこと', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+
+    fireEvent.change(await screen.findByLabelText(i18n.t('mixer.channel.panLabel', { name: i18n.t('mixer.self') })), {
+      target: { value: '-25' },
+    });
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_local_pan')).toEqual([{ cmd: 'mixer_set_local_pan', args: { pan: -25 } }])
+    );
+  });
+
   it('相手のミュートを押したとき、mixer_set_peer_muted をミュートにして呼び、戻すと外すこと', async () => {
     current = inRoom();
     render(<MainScreen />);

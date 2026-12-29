@@ -8,13 +8,14 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import i18n from '../i18n';
 import en from '../../locales/en.json';
 import { setBackend, tauriBackend } from '../lib/backend';
 import { helperBackend, REMOTE_EVENT } from '../lib/helperBackend';
 import type { SessionSnapshot } from '../lib/tauri';
+import type { MixerSnapshot } from '../lib/tauri';
 import { presenceIdOf } from '../lib/presence';
 import { audioSettings } from '../components/SettingsPanel/audioSettingsFixture';
 import { HelperScreen } from './HelperScreen';
@@ -63,6 +64,7 @@ let own: string[];
 let helpedSettings = audioSettings();
 /** Whether the helped app says it took what the helper pointed at. */
 let presenceDelivered = true;
+let helpedMixer: MixerSnapshot;
 /** What the helped app answers `settings_change` with, or fails with. */
 let onChange: (params: Record<string, unknown>) => unknown;
 
@@ -82,6 +84,11 @@ beforeAll(async () => {
 beforeEach(() => {
   asked = [];
   own = [];
+  helpedMixer = {
+    revision: 1,
+    local: { volume: 80, pan: 0 },
+    peers: { 'aki-id': { volume: 80, pan: 0, muted: false } },
+  };
   helpedSettings = audioSettings({ revision: 1, buffer_size: 64 });
   presenceDelivered = true;
   onChange = () => audioSettings({ revision: 2, buffer_size: 128 });
@@ -114,6 +121,10 @@ beforeEach(() => {
         return 48000;
       case 'config_get_transmit_channels':
         return 2;
+      case 'mixer_get':
+      case 'mixer_set_peer_volume':
+      case 'mixer_set_peer_pan':
+        return helpedMixer;
       default:
         return undefined;
     }
@@ -416,5 +427,61 @@ describe('HelperScreen', () => {
     hear('help:presence', { hover: { id: 'no-such-part', x: 0.5, y: 0.5 }, focus: { id: 'nor-this', x: 0.5, y: 0.5 } });
 
     expect(screen.queryByTestId('presence-marks')).not.toBeInTheDocument();
+  });
+
+  const fader = (key: 'volumeLabel' | 'panLabel') =>
+    screen.findByLabelText(i18n.t(`mixer.channel.${key}`, { name: 'Aki' }));
+
+  it('手伝う人が相手のマイクのミュートを押したとき、相手のアプリへ streaming_set_mute が送られること', async () => {
+    render(<HelperScreen />);
+    const [own] = await screen.findAllByTestId('channel-strip');
+
+    fireEvent.click(within(own).getByTestId('channel-mute'));
+
+    await waitFor(() =>
+      expect(askedOf('streaming_set_mute').map((c) => c.params)).toEqual([{ muted: true }])
+    );
+  });
+
+  it('手伝う人が参加者の音量と左右の位置を動かしたとき、相手のアプリへその値が送られること', async () => {
+    render(<HelperScreen />);
+
+    fireEvent.change(await fader('volumeLabel'), { target: { value: '30' } });
+    fireEvent.change(await fader('panLabel'), { target: { value: '-40' } });
+
+    await waitFor(() =>
+      expect(askedOf('mixer_set_peer_volume').map((c) => c.params)).toEqual([{ peerId: 'aki-id', volume: 30 }])
+    );
+    await waitFor(() =>
+      expect(askedOf('mixer_set_peer_pan').map((c) => c.params)).toEqual([{ peerId: 'aki-id', pan: -40 }])
+    );
+  });
+
+  it('相手のアプリが音量と左右の位置の変化を知らせてきたとき、手伝う人の画面のフェーダーが追いつくこと', async () => {
+    render(<HelperScreen />);
+    await waitFor(async () => expect(await fader('volumeLabel')).toHaveValue('80'));
+
+    hear('mixer:changed', {
+      ...helpedMixer,
+      revision: 2,
+      peers: { 'aki-id': { volume: 55, pan: 35, muted: false } },
+    });
+
+    await waitFor(async () => expect(await fader('volumeLabel')).toHaveValue('55'));
+    expect(await fader('panLabel')).toHaveValue('35');
+  });
+
+  it('相手が部品にフォーカスしていると知らせてきたとき、その部品にフォーカスの枠が出ること', async () => {
+    render(<HelperScreen />);
+    const button = await screen.findByRole('button', { name: en.settings.title });
+    const id = presenceIdOf(button)!;
+    button.getBoundingClientRect = () =>
+      ({ left: 10, top: 20, width: 40, height: 30, right: 50, bottom: 50, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+
+    hear('help:presence', { hover: null, focus: { id, x: 0.5, y: 0.5 } });
+
+    const mark = await screen.findByTestId('presence-mark-focus');
+    expect(mark).toHaveStyle({ left: '10px', top: '20px', width: '40px', height: '30px' });
+    expect(screen.queryByTestId('presence-mark-hover')).not.toBeInTheDocument();
   });
 });

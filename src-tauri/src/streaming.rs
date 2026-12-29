@@ -772,6 +772,11 @@ impl StreamingState {
         rx
     }
 
+    #[cfg(test)]
+    pub(crate) fn end_session_for_test(&self) {
+        self.shared.is_active.store(false, Ordering::SeqCst);
+    }
+
     /// A receiver for commands while no session is running, to show that
     /// nothing is sent to one.
     /// The frame size the running (or last) session was started with.
