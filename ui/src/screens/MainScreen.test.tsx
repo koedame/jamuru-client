@@ -280,7 +280,8 @@ describe('MainScreen の接続の表示', () => {
 
     render(<MainScreen />);
 
-    expect(await screen.findByTestId('connection-panel-loading')).toBeInTheDocument();
+    expect(await screen.findByTestId('connection-panel-loading')).toHaveTextContent(i18n.t('signaling.connecting'));
+    expect(screen.getByTestId('connection-panel-cancel')).toBeInTheDocument();
   });
 
   it('サーバーに繋がっているとき、ルームを作るボタンで session_create を呼ぶこと', async () => {
@@ -317,12 +318,14 @@ describe('MainScreen の接続の表示', () => {
     expect(await screen.findByText(/A new version is being installed/)).toBeTruthy();
   });
 
-  it('サーバーがテストルームを示しているとき、そのコードへのショートカットを出すこと', async () => {
+  it('サーバーがテストルームを示しているとき、押すとそのコードで入るショートカットを出すこと', async () => {
     current = snapshot({ test_room_invite_code: 'HJK567MNP' });
 
     render(<MainScreen />);
 
-    expect(await screen.findByTestId('connection-panel-test-room')).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId('connection-panel-test-room'));
+
+    await waitFor(() => expect(callsTo('session_join').map((c) => c.args)).toEqual([{ code: 'HJK567MNP' }]));
   });
 
   it('接続に失敗したとき、理由を出し、やり直しで session_connect を呼ぶこと', async () => {
@@ -332,7 +335,9 @@ describe('MainScreen の接続の表示', () => {
     fireEvent.click(await screen.findByTestId('connection-panel-retry'));
 
     expect(callsTo('session_connect')).toHaveLength(1);
-    expect(screen.getByTestId('connection-panel-server-error')).toBeInTheDocument();
+    const failure = screen.getByTestId('connection-panel-server-error');
+    expect(failure).toHaveTextContent(i18n.t('error.connection.refused.title'));
+    expect(failure).toHaveTextContent(i18n.t('error.connection.refused.message'));
   });
 
   it('接続中の表示で取り消したとき、session_connect を呼ぶこと', async () => {
@@ -367,6 +372,7 @@ describe('MainScreen のルームの表示', () => {
     expect(await screen.findByTestId('room-code')).toHaveTextContent('ABC234XYZ');
     expect(screen.getByTestId('participant-list')).toHaveTextContent('Aki');
     expect(screen.getByTestId('participant-list')).toHaveTextContent('Me');
+    expect(screen.queryByTestId('connection-panel')).not.toBeInTheDocument();
   });
 
   it('相手の名前が HTML を含むとき、要素にならず文字として表示されること', async () => {
@@ -1101,6 +1107,24 @@ describe('MainScreen の参加のエラー', () => {
   });
 });
 
+describe('MainScreen のルームが見つからないエラー', () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage('ja');
+  });
+  afterAll(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('サーバーに繋がっていてルームが存在しないとき、入力欄の下にルームが見つからないと出すこと', async () => {
+    current = snapshot({ phase: 'error', error: 'Room not found' });
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('connection-panel-error')).toHaveTextContent('ルームが見つかりません');
+    expect(screen.queryByTestId('connection-panel-server-error')).not.toBeInTheDocument();
+  });
+});
+
 describe('MainScreen の言語の切り替え', () => {
   afterAll(async () => {
     await i18n.changeLanguage('en');
@@ -1608,6 +1632,7 @@ describe('MainScreen の招待リンク', () => {
     await withConnection();
     announce(snapshot({ revision: 2, phase: 'error', error: 'Connect failed: HTTP error: 530' }));
     const failure = (await screen.findByTestId('connection-panel-error')).textContent!;
+    expect(failure).toContain(i18n.t('error.generic.message'));
 
     openLink('jamuru://join/nope');
 
@@ -1617,6 +1642,7 @@ describe('MainScreen の招待リンク', () => {
       )
     );
     expect(screen.getByTestId('connection-panel-error')).not.toHaveTextContent(failure);
+    expect(screen.getByTestId('connection-panel')).not.toHaveTextContent('HTTP error: 530');
   });
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
