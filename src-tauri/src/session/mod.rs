@@ -21,7 +21,8 @@ use jamjam::network::room_session::Snapshot;
 use jamjam::network::roster::LinkHealth;
 use jamjam::network::settings_help::HelpEvent;
 use jamjam::network::{
-    server_clock_offset_secs, Entered, LinkClaim, NetworkError, RoomInfo, CLOCK_SKEW_NOTICE_SECS,
+    server_clock_offset_secs, Entered, EntryFailure, LinkClaim, NetworkError, RoomInfo,
+    CLOCK_SKEW_NOTICE_SECS,
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use uuid::Uuid;
@@ -214,7 +215,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
         signaling::signaling_list_rooms(conn, self.app.state()).await
     }
 
-    async fn create_room(&self, conn: u32, peer_name: &str) -> Result<Entered, String> {
+    async fn create_room(&self, conn: u32, peer_name: &str) -> Result<Entered, EntryFailure> {
         let app = &self.app;
         signaling::signaling_create_room(
             conn,
@@ -227,7 +228,12 @@ impl<R: Runtime> Backend for AppBackend<R> {
         .await
     }
 
-    async fn join_room(&self, conn: u32, code: &str, peer_name: &str) -> Result<Entered, String> {
+    async fn join_room(
+        &self,
+        conn: u32,
+        code: &str,
+        peer_name: &str,
+    ) -> Result<Entered, EntryFailure> {
         let app = &self.app;
         signaling::signaling_join_room(
             conn,
@@ -1182,6 +1188,7 @@ mod tests {
             joined_at: 0,
             features: vec![],
             link_key: jamjam::network::LinkIdentity::generate().public_key(),
+            audio: None,
         };
         format!(
             r#"{{"type":"PeerUpdated","data":{{"peer":{}}}}}"#,

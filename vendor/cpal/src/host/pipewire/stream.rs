@@ -997,12 +997,14 @@ where
                     return;
                 }
                 let data = &mut datas[0];
-                let n_samples = data.chunk().size() / user_data.sample_format.sample_size() as u32;
-                let frames = n_samples / n_channels;
+                let size = data.chunk().size() as usize;
 
                 let Some(samples) = data.data() else {
                     return;
                 };
+                let n_samples =
+                    (size.min(samples.len()) / user_data.sample_format.sample_size()) as u32;
+                let frames = n_samples / n_channels;
                 let data = samples.as_mut_ptr() as *mut ();
                 let data =
                     unsafe { Data::from_parts(data, n_samples as usize, user_data.sample_format) };

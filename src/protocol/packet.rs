@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 /// of version 2 has no format byte in front, so it too has to be refused.
 pub const PROTOCOL_VERSION: u8 = 3;
 
+pub const MIN_PROTOCOL_VERSION: u8 = PROTOCOL_VERSION;
+
 /// Header size in bytes
 pub const HEADER_SIZE: usize = 12;
 

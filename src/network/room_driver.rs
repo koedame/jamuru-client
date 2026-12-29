@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::dropout::SERVER_PING_EVERY;
 use super::encryption::LinkClaim;
+use super::refusal::{EntryFailure, RefusalCode};
 use super::room_entry::Entered;
 use super::room_session::{Reconnect, Snapshot, State};
 use super::roster::{Audio, LinkHealth};
@@ -85,14 +86,14 @@ pub trait Backend: Send + Sync + 'static {
         &self,
         conn: u32,
         peer_name: &str,
-    ) -> impl Future<Output = Result<Entered, String>> + Send;
+    ) -> impl Future<Output = Result<Entered, EntryFailure>> + Send;
     /// Enters the room `code` names as `peer_name`
     fn join_room(
         &self,
         conn: u32,
         code: &str,
         peer_name: &str,
-    ) -> impl Future<Output = Result<Entered, String>> + Send;
+    ) -> impl Future<Output = Result<Entered, EntryFailure>> + Send;
     fn leave_room(&self, conn: u32) -> impl Future<Output = Result<(), String>> + Send;
     fn keep_alive(
         &self,
@@ -375,17 +376,22 @@ impl<B: Backend> Driver<B> {
     // Steps
     // =========================================================================
 
-    /// Ends the step with `message` as what went wrong.
-    fn fail(&self, message: String) -> Result<Snapshot, String> {
-        self.change(|session| session.failed(message.clone()));
-        Err(message)
+    /// Ends the step with `failure` as what went wrong.
+    fn fail(&self, failure: impl Into<EntryFailure>) -> Result<Snapshot, String> {
+        let failure = failure.into();
+        self.change(|session| session.failed(failure.clone()));
+        Err(failure.message)
     }
 
     /// [`Driver::fail`], unless the step that failed was ended, in which case whatever ended it
     /// says where the session is.
-    fn fail_unless_ended(&self, epoch: u64, message: String) -> Result<Snapshot, String> {
+    fn fail_unless_ended(
+        &self,
+        epoch: u64,
+        failure: impl Into<EntryFailure>,
+    ) -> Result<Snapshot, String> {
         if self.epoch() == epoch {
-            self.fail(message)
+            self.fail(failure)
         } else {
             Ok(self.snapshot())
         }
@@ -553,10 +559,10 @@ impl<B: Backend> Driver<B> {
                 MAX_RECONNECT_ATTEMPTS,
                 e
             );
-            if attempt == MAX_RECONNECT_ATTEMPTS {
+            if attempt == MAX_RECONNECT_ATTEMPTS || e.code.is_some_and(RefusalCode::is_final) {
                 if was_in_room {
                     self.change(|session| session.reconnect_failed(e.clone()));
-                    return Err(e);
+                    return Err(e.message);
                 }
                 return self.fail_unless_ended(epoch, e);
             }
@@ -567,7 +573,7 @@ impl<B: Backend> Driver<B> {
     }
 
     /// One attempt of [`Driver::reconnect`]. Ok also when the step was ended meanwhile.
-    async fn try_reconnect(&self, epoch: u64, rejoin: Option<&str>) -> Result<(), String> {
+    async fn try_reconnect(&self, epoch: u64, rejoin: Option<&str>) -> Result<(), EntryFailure> {
         let connected = self.unless_ended(epoch, self.backend().connect()).await;
         let conn = match connected {
             None => return Ok(()),
@@ -598,7 +604,7 @@ impl<B: Backend> Driver<B> {
                         self.spawn_pump(conn);
                     }
                 }
-                Ok::<(), String>(())
+                Ok::<(), EntryFailure>(())
             })
             .await;
         match entered {
@@ -838,6 +844,7 @@ mod tests {
         peers: Mutex<Vec<PeerInfo>>,
         /// Whether audio runs, and how each link is doing
         audio: Mutex<(bool, Vec<(Uuid, LinkHealth)>)>,
+        refused: Mutex<Option<EntryFailure>>,
         /// The ids the far ends of the links say the room knows them by
         claims: Mutex<Vec<(Uuid, LinkClaim)>>,
         /// How many times the claims were read
@@ -897,7 +904,7 @@ mod tests {
             Ok(Vec::new())
         }
 
-        async fn create_room(&self, _conn: u32, _peer_name: &str) -> Result<Entered, String> {
+        async fn create_room(&self, _conn: u32, _peer_name: &str) -> Result<Entered, EntryFailure> {
             self.ask("create_room");
             Ok(self.entered())
         }
@@ -907,9 +914,12 @@ mod tests {
             _conn: u32,
             code: &str,
             _peer_name: &str,
-        ) -> Result<Entered, String> {
+        ) -> Result<Entered, EntryFailure> {
             self.ask(format!("join_room {code}"));
-            Ok(self.entered())
+            match self.refused.lock().unwrap().clone() {
+                Some(failure) => Err(failure),
+                None => Ok(self.entered()),
+            }
         }
 
         async fn leave_room(&self, _conn: u32) -> Result<(), String> {
@@ -1170,6 +1180,7 @@ mod tests {
             joined_at: 0,
             features: vec![],
             link_key: LinkIdentity::from_seed(id as u8).public_key(),
+            audio: None,
         }
     }
 
@@ -1378,5 +1389,45 @@ mod tests {
 
     fn id_text(n: u128) -> String {
         id(n).to_string()
+    }
+
+    async fn rejoin_refused_with(code: RefusalCode) -> (Driver<FakeBackend>, Snapshot) {
+        let driver = room_with_ben_heard(at(2, "Ben", "192.0.2.2:5000")).await;
+        *driver.backend().refused.lock().unwrap() = Some(EntryFailure {
+            code: Some(code),
+            message: "refused".to_string(),
+        });
+        driver
+            .backend()
+            .polls
+            .lock()
+            .unwrap()
+            .push_back(vec![Polled::Room(RoomEvent::ConnectionLost(
+                "reset".to_string(),
+            ))]);
+        let failed = until(&driver, |s| s.signaling_reconnect == Reconnect::Failed).await;
+        (driver, failed)
+    }
+
+    #[tokio::test]
+    async fn a_rejoin_refused_for_good_is_not_tried_again_and_the_audio_goes_on() {
+        let (driver, failed) = rejoin_refused_with(RefusalCode::RoomNotFound).await;
+
+        assert_eq!(driver.backend().asked("join_room ABC234XYZ"), 1);
+        assert_eq!(driver.backend().asked("stop_audio"), 0);
+        assert_eq!(
+            failed.signaling_reconnect_error_code,
+            Some(RefusalCode::RoomNotFound)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rejoin_refused_for_now_is_tried_the_whole_count() {
+        let (driver, _) = rejoin_refused_with(RefusalCode::RoomFull).await;
+
+        assert_eq!(
+            driver.backend().asked("join_room ABC234XYZ"),
+            MAX_RECONNECT_ATTEMPTS as usize
+        );
     }
 }

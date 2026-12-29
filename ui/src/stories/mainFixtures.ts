@@ -85,7 +85,9 @@ export function answers(session: SessionSnapshot, extra: Answers = {}): Answers 
     local: { volume: 80, pan: 0 },
     peers: Object.fromEntries(peers.map((p, i) => [p.id, { volume: 75 - i * 5, pan: i % 2 ? 30 : -30, muted: false }])),
   };
-  const links = peers.map((p, i) => link(p.id, 8 + i * 6, 9 + i * 6, 40 + i * 15));
+  const links = peers.flatMap((p, i) =>
+    p.audio_mismatch ? [] : [link(p.id, 8 + i * 6, 9 + i * 6, 40 + i * 15)]
+  );
   return {
     session_get: session,
     mixer_get: mixer,

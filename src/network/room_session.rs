@@ -14,9 +14,10 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::encryption::LinkClaim;
+use super::refusal::{EntryFailure, RefusalCode};
 use super::room_entry::Entered;
 use super::roster::{Audio, LinkHealth, Roster};
-use super::signaling::{PeerInfo, RoomInfo};
+use super::signaling::{audio_mismatch, AudioMismatch, AudioVersions, PeerInfo, RoomInfo};
 
 /// How far the app has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
@@ -72,6 +73,7 @@ pub struct Participant {
     /// shown, with a fader, for as long as they are heard; none of what needs the room
     /// (messages, help) is for them.
     pub departed: bool,
+    pub audio_mismatch: Option<AudioMismatch>,
 }
 
 /// The room this app is in.
@@ -104,9 +106,11 @@ pub struct Snapshot {
     pub joining_code: Option<String>,
     /// Why `phase` is `error`.
     pub error: Option<String>,
+    pub error_code: Option<RefusalCode>,
     pub room: Option<RoomView>,
     pub signaling_reconnect: Reconnect,
     pub signaling_reconnect_error: Option<String>,
+    pub signaling_reconnect_error_code: Option<RefusalCode>,
     /// The participants there is an audio link to, in the order the links
     /// were opened.
     pub streaming_peer_ids: Vec<String>,
@@ -142,10 +146,10 @@ pub struct State {
     connection_id: Option<u32>,
     test_room_invite_code: Option<String>,
     joining_code: Option<String>,
-    error: Option<String>,
+    error: Option<EntryFailure>,
     room: Option<Room>,
     reconnect: Reconnect,
-    reconnect_error: Option<String>,
+    reconnect_error: Option<EntryFailure>,
     roster: Roster,
     /// What was last announced (its revision left at 0), so a change that
     /// only undoes a quiet one is still told, and one that changes nothing
@@ -163,7 +167,8 @@ impl State {
             connection_id: self.connection_id,
             test_room_invite_code: self.test_room_invite_code.clone(),
             joining_code: self.joining_code.clone(),
-            error: self.error.clone(),
+            error: self.error.as_ref().map(ToString::to_string),
+            error_code: self.error.as_ref().and_then(|failure| failure.code),
             room: self.room.as_ref().map(|room| RoomView {
                 room_id: room.room_id.clone(),
                 invite_code: room.invite_code.clone(),
@@ -178,6 +183,7 @@ impl State {
                         name: peer.name.clone(),
                         features: peer.features.clone(),
                         departed: false,
+                        audio_mismatch: audio_mismatch(AudioVersions::OURS, peer.audio),
                     })
                     .chain(
                         self.roster
@@ -188,12 +194,17 @@ impl State {
                                 name,
                                 features: Vec::new(),
                                 departed: true,
+                                audio_mismatch: None,
                             }),
                     )
                     .collect(),
             }),
             signaling_reconnect: self.reconnect,
-            signaling_reconnect_error: self.reconnect_error.clone(),
+            signaling_reconnect_error: self.reconnect_error.as_ref().map(ToString::to_string),
+            signaling_reconnect_error_code: self
+                .reconnect_error
+                .as_ref()
+                .and_then(|failure| failure.code),
             streaming_peer_ids: linked.iter().map(ToString::to_string).collect(),
             streaming_peer_id: linked.first().map(ToString::to_string),
         }
@@ -271,10 +282,10 @@ impl State {
         self.connection_id == Some(conn) && self.room.is_some()
     }
 
-    /// The step that was running failed with `message`.
-    pub fn failed(&mut self, message: String) {
+    /// The step that was running failed with `failure`.
+    pub fn failed(&mut self, failure: impl Into<EntryFailure>) {
         self.phase = Phase::Error;
-        self.error = Some(message);
+        self.error = Some(failure.into());
         self.joining_code = None;
     }
 
@@ -370,7 +381,7 @@ impl State {
             Ok(rooms) => self.listed(rooms),
             Err(e) => {
                 self.phase = Phase::Error;
-                self.error = Some(e.clone());
+                self.error = Some(e.clone().into());
             }
         }
     }
@@ -392,9 +403,9 @@ impl State {
     }
 
     /// Every attempt to get the connection back failed, while in a room.
-    pub fn reconnect_failed(&mut self, error: String) {
+    pub fn reconnect_failed(&mut self, failure: impl Into<EntryFailure>) {
         self.reconnect = Reconnect::Failed;
-        self.reconnect_error = Some(error);
+        self.reconnect_error = Some(failure.into());
     }
 
     /// The connection was got back to a session that was in no room.
@@ -501,6 +512,7 @@ mod tests {
             joined_at: 0,
             features: vec![],
             link_key: LinkIdentity::from_seed(id as u8).public_key(),
+            audio: None,
         }
     }
 
@@ -773,5 +785,40 @@ mod tests {
         assert!(second.revision > first.revision);
         assert_eq!(second.connection_id, Some(7));
         assert_eq!(state.announcement(), None);
+    }
+
+    #[test]
+    fn someone_whose_audio_versions_do_not_meet_ours_is_listed_with_who_has_to_update() {
+        let newer = PeerInfo {
+            audio: Some(AudioVersions {
+                version: AudioVersions::OURS.version + 1,
+                min_version: AudioVersions::OURS.version + 1,
+            }),
+            ..peer(2, Some("192.0.2.2:5000"))
+        };
+        let state = in_a_room(vec![newer, peer(3, Some("192.0.2.3:6000"))]);
+
+        let participants = state.view().room.unwrap().participants;
+
+        assert_eq!(
+            participants[0].audio_mismatch,
+            Some(AudioMismatch::YouMustUpdate)
+        );
+        assert_eq!(participants[1].audio_mismatch, None);
+    }
+
+    #[test]
+    fn a_refusal_is_told_with_its_code_and_forgotten_on_the_next_step() {
+        let mut state = State::default();
+        state.failed(EntryFailure {
+            code: Some(RefusalCode::UpdateRequired),
+            message: "Update required".to_string(),
+        });
+        assert_eq!(state.view().error_code, Some(RefusalCode::UpdateRequired));
+
+        state.creating();
+
+        assert_eq!(state.view().error_code, None);
+        assert_eq!(state.view().error, None);
     }
 }

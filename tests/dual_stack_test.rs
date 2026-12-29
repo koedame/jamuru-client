@@ -206,6 +206,7 @@ async fn test_connect_with_candidates_selects_working() {
 fn test_peer_info_with_candidates_roundtrip() {
     let original = PeerInfo {
         link_key: "key".to_string(),
+        audio: None,
         id: Uuid::new_v4(),
         name: "NewPeer".to_string(),
         candidates: vec![

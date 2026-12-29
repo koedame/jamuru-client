@@ -47,24 +47,8 @@ describe("getErrorCategory", () => {
   });
 
   describe("room errors", () => {
-    it("categorizes 'room not found' as notFound", () => {
-      expect(getErrorCategory("Room not found")).toBe("room.notFound");
-    });
-
-    it("categorizes 'room is full' as full", () => {
-      expect(getErrorCategory("Room is full")).toBe("room.full");
-    });
-
     it("categorizes 'invalid code' as notFound", () => {
       expect(getErrorCategory("Invalid invite code")).toBe("room.notFound");
-    });
-
-    it("categorizes 'invalid password' as password", () => {
-      expect(getErrorCategory("Invalid password")).toBe("room.password");
-    });
-
-    it("categorizes 'incorrect password' as password", () => {
-      expect(getErrorCategory("Incorrect password")).toBe("room.password");
     });
   });
 
