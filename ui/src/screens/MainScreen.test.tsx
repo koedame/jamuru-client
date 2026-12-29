@@ -863,6 +863,31 @@ describe('MainScreen の足もとの接続品質の表示', () => {
   });
 });
 
+describe('MainScreen の足もとの接続状態', () => {
+  const footer = () =>
+    within(document.querySelector<HTMLElement>('.main-footer')!).getByRole('status');
+
+  it('1 人の接続が繋がっていて別の 1 人を繋ぎ直しているとき、足もとに不安定と出すこと', async () => {
+    current = roomOfThree();
+    statusLinks = [link('b', 'connected'), link('c', 'reconnecting')];
+
+    render(<MainScreen />);
+
+    await waitFor(() => expect(footer()).toHaveTextContent('Unstable'));
+    expect(footer()).toHaveClass('connection-indicator--unstable');
+  });
+
+  it('1 人の接続を繋ぎ直していて別の 1 人の接続が諦められたとき、足もとに切断と出すこと', async () => {
+    current = roomOfThree();
+    statusLinks = [link('b', 'reconnecting'), link('c', 'failed')];
+
+    render(<MainScreen />);
+
+    await waitFor(() => expect(footer()).toHaveClass('connection-indicator--error'));
+    expect(footer()).toHaveTextContent('Disconnected');
+  });
+});
+
 describe('MainScreen の帯域の知らせ', () => {
   beforeAll(async () => {
     await i18n.changeLanguage('ja');
