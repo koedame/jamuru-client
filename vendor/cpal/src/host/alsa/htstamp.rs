@@ -3,6 +3,8 @@ use std::ffi::c_void;
 #[cfg(target_endian = "big")]
 compile_error!("the ALSA timestamp reader assumes a little-endian target");
 
+const _: () = assert!(std::mem::size_of::<alsa::pcm::Status>() >= 152);
+
 const UNWRITTEN: u32 = u32::MAX;
 
 #[repr(C, align(8))]
