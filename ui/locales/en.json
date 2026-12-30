@@ -723,20 +723,12 @@
       "name": "High Quality Mode",
       "description": "For high-speed recording"
     },
-    "recommended": "Recommended",
-    "recommendation": {
-      "message": "Based on your connection ({{jitter}}ms jitter), we recommend switching to {{preset}}",
-      "current": "Current: {{preset}}",
-      "switch": "Switch"
-    }
+    "recommended": "Recommended"
   },
   "quality": {
-    "excellent": "Excellent",
     "good": "Good",
     "fair": "Fair",
-    "poor": "Poor",
-    "recommendation": "We recommend {{preset}}",
-    "switch": "Switch to {{preset}}"
+    "poor": "Poor"
   },
   "error": {
     "update": {
@@ -830,21 +822,11 @@
     "speaker": {
       "title": "Speaker Usage Detected",
       "message": "Headphones are recommended to prevent echo."
-    },
-    "packetLoss": {
-      "title": "High Packet Loss Detected",
-      "message": "Please check your network connection."
-    },
-    "bandwidth": {
-      "title": "Audio Quality Reduced Due to Low Bandwidth",
-      "message": "Quality will be restored automatically when the network recovers."
     }
   },
   "notification": {
-    "settingsChanged": "Settings changed",
     "connected": "Connected",
     "disconnected": "Disconnected",
-    "bandwidthRecovered": "Bandwidth recovered",
     "settingsReset": "Settings that could not be read are back to their defaults. Your previous settings file is kept as {{file}}",
     "inviteLinkInRoom": "The invite link wasn't opened because you're in a room. Leave the room, then open the link again",
     "delayAdjusted": "Network buffer adjusted to {{ms}} ms",
