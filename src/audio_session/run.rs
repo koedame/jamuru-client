@@ -476,12 +476,8 @@ pub(super) async fn run(
     };
     let senders: Senders = Arc::new(RwLock::new(Arc::from(Vec::new())));
 
-    // The send thread has copies of what it reads, which the commands below keep up to date
+    // The send thread has its own copy of the mute, which the command below keeps up to date
     let is_muted_for_send = Arc::new(AtomicBool::new(is_muted.load(Ordering::SeqCst)));
-    let local_volume_for_send = Arc::new(AtomicU32::new(local_volume.load(Ordering::SeqCst)));
-    let local_pan_for_send = Arc::new(std::sync::atomic::AtomicI32::new(
-        local_pan.load(Ordering::SeqCst),
-    ));
 
     // Flag to signal send thread to stop
     let send_thread_running = Arc::new(AtomicBool::new(true));
@@ -492,8 +488,8 @@ pub(super) async fn run(
         ring: capture_ring.clone(),
         senders: senders.clone(),
         is_muted: is_muted_for_send.clone(),
-        local_volume: local_volume_for_send.clone(),
-        local_pan: local_pan_for_send.clone(),
+        local_volume: local_volume.clone(),
+        local_pan: local_pan.clone(),
         limiter_on: input_limiter_on.clone(),
         limited_frames: input_limited_frames.clone(),
         running: send_thread_running.clone(),
@@ -598,23 +594,6 @@ pub(super) async fn run(
             }
             Ok(Command::SetMonitoring(enabled)) => {
                 monitor.set_enabled(enabled);
-            }
-            Ok(Command::SetMasterVolume(vol)) => {
-                tracing::debug!("Setting master volume to: {}", vol);
-                master_volume.store((vol * 100.0) as u32, Ordering::SeqCst);
-            }
-            Ok(Command::SetLocalVolume(vol)) => {
-                tracing::debug!("Setting local volume to: {}", vol);
-                let volume_u32 = (vol * 100.0) as u32;
-                local_volume.store(volume_u32, Ordering::SeqCst);
-                // Also update the send thread's copy
-                local_volume_for_send.store(volume_u32, Ordering::SeqCst);
-            }
-            Ok(Command::SetLocalPan(pan)) => {
-                tracing::debug!("Setting local pan to: {}", pan);
-                local_pan.store(pan, Ordering::SeqCst);
-                // Also update the send thread's copy
-                local_pan_for_send.store(pan, Ordering::SeqCst);
             }
             Ok(Command::Reconnect) => {
                 tracing::info!("User requested reconnection");

@@ -213,16 +213,16 @@ impl MixerState {
 /// Sets `audio` to the microphone's strip and to `peer`'s, a participant an
 /// audio link is about to be opened to. They are heard with the faders where
 /// they stand.
-pub async fn set_on_audio<R: Runtime>(app: &AppHandle<R>, peer: &str) {
+pub fn set_on_audio<R: Runtime>(app: &AppHandle<R>, peer: &str) {
     let mixer = app.state::<MixerState>();
-    apply_local(app, mixer.local()).await;
+    apply_local(app, mixer.local());
     apply_peer(app, peer, mixer.peer(peer));
 }
 
-async fn apply_local<R: Runtime>(app: &AppHandle<R>, strip: Strip) {
+fn apply_local<R: Runtime>(app: &AppHandle<R>, strip: Strip) {
     let audio = app.state::<StreamingState>();
-    audio.set_local_volume(gain_percent(strip.volume)).await;
-    audio.set_local_pan(strip.pan).await;
+    audio.set_local_volume(gain_percent(strip.volume));
+    audio.set_local_pan(strip.pan);
 }
 
 /// Sets how `peer` is played. Heard on the next frame when there is an audio
@@ -243,7 +243,7 @@ async fn set_local<R: Runtime>(app: &AppHandle<R>, edit: impl FnOnce(&mut Strip)
         edit(&mut inner.local);
         inner.local != before
     });
-    apply_local(app, snapshot.local).await;
+    apply_local(app, snapshot.local);
     snapshot
 }
 
@@ -533,7 +533,7 @@ mod tests {
         mixer.carry(&handle, BEN, CHO);
         mixer.keep_only(&handle, &ids(&[CHO]));
         assert_eq!(link.volume(), 0);
-        set_on_audio(&handle, CHO).await;
+        set_on_audio(&handle, CHO);
         audio.shared().rename_peer(ben, cho, link.clone());
 
         let strip = mixer.snapshot().peers[CHO];
@@ -581,14 +581,14 @@ mod tests {
         .await
         .unwrap();
 
-        set_on_audio(&handle, BEN).await;
+        set_on_audio(&handle, BEN);
         assert_eq!(heard_at(&app, BEN), Some((50, -30)));
         assert_eq!(app.state::<StreamingState>().local_gain().0, 125);
 
         set_peer(&handle, BEN, |strip| strip.muted = true)
             .await
             .unwrap();
-        set_on_audio(&handle, BEN).await;
+        set_on_audio(&handle, BEN);
         assert_eq!(heard_at(&app, BEN), Some((0, -30)));
     }
 }

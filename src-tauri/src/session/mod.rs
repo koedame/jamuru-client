@@ -488,7 +488,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
                 Err(e) => tracing::error!("Failed to publish our audio address: {}", e),
             }
         }
-        mixer::set_on_audio(app, &peer.to_string()).await;
+        mixer::set_on_audio(app, &peer.to_string());
         // The devices, buffer size and sample rate are the saved
         // settings.
         let ours = app
@@ -519,7 +519,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
         let app = &self.app;
         streaming::streaming_relink(from, to, app.state()).await?;
         // Heard with the faders where they stand for the participant, as the room knows them now
-        mixer::set_on_audio(app, &to.to_string()).await;
+        mixer::set_on_audio(app, &to.to_string());
         Ok(())
     }
 
@@ -1586,6 +1586,52 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(mute_and_volume(&app).await, (false, 80));
+    }
+
+    const DRAG_STEPS: u32 = 2000;
+    const WHILE_THE_AUDIO_THREAD_CATCHES_UP: Duration = Duration::from_millis(20);
+
+    #[tokio::test]
+    async fn leaving_is_asked_right_after_the_volume_is_dragged_the_room_stays_silent_as_the_audio_starts_over(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        until_audio_runs(&app).await;
+        for _ in 0..DRAG_STEPS {
+            streaming::streaming_set_master_volume(80, app.state())
+                .await
+                .unwrap();
+        }
+        streaming::streaming_hold_mute(true, app.state())
+            .await
+            .unwrap();
+        tokio::time::sleep(WHILE_THE_AUDIO_THREAD_CATCHES_UP).await;
+
+        assert_eq!(mute_and_volume(&app).await, (true, 0));
+        restart_audio(app.handle()).await;
+        assert_eq!(mute_and_volume(&app).await, (true, 0));
+    }
+
+    #[tokio::test]
+    async fn the_microphone_volume_and_pan_are_dragged_and_the_audio_starts_over_the_last_set_are_kept(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        until_audio_runs(&app).await;
+        let audio = app.state::<StreamingState>();
+        for _ in 0..DRAG_STEPS {
+            audio.set_local_volume(80);
+            audio.set_local_pan(-40);
+        }
+        audio.set_local_volume(60);
+        audio.set_local_pan(30);
+        tokio::time::sleep(WHILE_THE_AUDIO_THREAD_CATCHES_UP).await;
+
+        assert_eq!(audio.local_gain(), (60, 30));
+        restart_audio(app.handle()).await;
+        assert_eq!(audio.local_gain(), (60, 30));
     }
 
     async fn enter(app: &tauri::App<MockRuntime>, muted: bool, code: &str) -> Result<(), String> {
