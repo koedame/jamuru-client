@@ -140,6 +140,8 @@ app_commands! {
     [Access::NO_HELP, network] "サーバーへの接続を最初からやり直す" crate::session::session_connect;
     [Access::NO_HELP, network] "ルームを作って入る" crate::session::session_create;
     [Access::NO_HELP, network] "ルームに参加する" crate::session::session_join;
+    // A link is taken by whoever asks first, so only the person's own screen may.
+    [Access::SCREEN_ONLY] "届いた招待リンクを受け取る（受け取ると無くなる）" crate::links::invite_link_take;
     [Access::NO_HELP, network] "ルームから退室する" crate::session::session_leave;
     [Access::NO_HELP, network] "切れたシグナリングを繋ぎ直して、ルームに入り直す" crate::session::session_reconnect;
 
@@ -222,6 +224,8 @@ app_commands! {
 
     // The whole config includes the server address and the rooms visited.
     [Access::NO_HELP] "設定ファイルの全体を読む" crate::config::config_load;
+    // About the person's own file on their own machine.
+    [Access::NO_HELP] "起動時に読めず、別名で残した設定ファイルの名前を読む" crate::config::config_get_set_aside_file;
     // Consent to send usage data is the person's own.
     [Access::NO_HELP] "利用状況の送信をオン・オフする" crate::config::config_set_usage_reporting;
     // Where the app connects is outside what a helper is trusted with.

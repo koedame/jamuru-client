@@ -142,6 +142,13 @@ jobs:
       - name: Run tests
         run: cargo nextest run --all-targets --no-fail-fast -E 'not binary(line_trial)'
 
+      - name: Run tests (real-time priority allowed)
+        env:
+          EXPECT_REAL_TIME: "1"
+        run: |
+          sudo prlimit --pid $$ --rtprio=95:95
+          cargo nextest run --lib -E 'test(/a_real_time_thread/)'
+
       # line_trial has a main of its own (harness = false) that nextest cannot
       # list, so cargo test runs it, on its own as the tests before it did.
       - name: Run tests (line_trial)

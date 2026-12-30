@@ -16,6 +16,7 @@
 //! Only macOS has this question. Everywhere else the microphone is always
 //! available to the app.
 
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// What the system says about the app's use of the microphone
@@ -36,8 +37,9 @@ pub trait MicSystem {
     fn status(&self) -> MicAccess;
 
     /// Brings the system's question up if it has not been asked, and waits at
-    /// most `wait` for the answer. [`MicAccess::Undecided`] when it did not come.
-    fn ask(&self, wait: Duration) -> MicAccess;
+    /// most `wait` for the answer. [`MicAccess::Undecided`] when it did not come,
+    /// or `stop` was set first.
+    fn ask(&self, wait: Duration, stop: &AtomicBool) -> MicAccess;
 }
 
 /// The operating system's own answer
@@ -63,8 +65,10 @@ impl MicSystem for SystemMic {
         }
     }
 
-    fn ask(&self, wait: Duration) -> MicAccess {
+    fn ask(&self, wait: Duration, stop: &AtomicBool) -> MicAccess {
+        use std::sync::atomic::Ordering;
         use std::sync::mpsc;
+        use std::time::Instant;
 
         use block2::RcBlock;
         use objc2::runtime::Bool;
@@ -86,10 +90,16 @@ impl MicSystem for SystemMic {
             };
             AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &handler);
         }
-        match answer.recv_timeout(wait) {
-            Ok(true) => MicAccess::Granted,
-            Ok(false) => MicAccess::Refused,
-            Err(_) => MicAccess::Undecided,
+        let deadline = Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match answer.recv_timeout(left.min(Duration::from_millis(50))) {
+                Ok(true) => return MicAccess::Granted,
+                Ok(false) => return MicAccess::Refused,
+                Err(mpsc::RecvTimeoutError::Timeout)
+                    if !left.is_zero() && !stop.load(Ordering::SeqCst) => {}
+                Err(_) => return MicAccess::Undecided,
+            }
         }
     }
 }
@@ -100,7 +110,7 @@ impl MicSystem for SystemMic {
         MicAccess::Granted
     }
 
-    fn ask(&self, _wait: Duration) -> MicAccess {
+    fn ask(&self, _wait: Duration, _stop: &AtomicBool) -> MicAccess {
         MicAccess::Granted
     }
 }

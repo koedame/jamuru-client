@@ -85,6 +85,12 @@ impl HelpLinks {
         self.helper.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn closed_by_the_person(&self, label: &str) -> bool {
+        self.helper()
+            .as_ref()
+            .is_some_and(|held| held.label == label)
+    }
+
     fn record_slot(&self) -> std::sync::MutexGuard<'_, Option<Arc<HelpRecord>>> {
         self.record.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -410,10 +416,10 @@ async fn run_helper<R: Runtime>(app: AppHandle<R>, label: String, link: Link) {
     }
     bridge.close();
     end.writer.close().await;
+    forget_helper(&app, &session);
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.close();
     }
-    forget_helper(&app, &session);
     crate::signaling::help_link_closed(&app, Role::Helper, &session).await;
 }
 
@@ -427,6 +433,7 @@ fn forget_helper<R: Runtime>(app: &AppHandle<R>, session: &str) {
 
 /// The window a helper works in. Closing it stops the help.
 fn open_window<R: Runtime>(app: &AppHandle<R>, label: &str, peer_name: &str) -> tauri::Result<()> {
+    let watched = label.to_string();
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html#/help".into()))
         .title(format!("jamuru - {}", peer_name))
         .inner_size(1134.0, 700.0)
@@ -437,8 +444,11 @@ fn open_window<R: Runtime>(app: &AppHandle<R>, label: &str, peer_name: &str) -> 
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
             let app = app.clone();
+            let closed = watched.clone();
             tauri::async_runtime::spawn(async move {
-                crate::signaling::stop_helping_from_window(&app).await;
+                if app.state::<HelpLinks>().closed_by_the_person(&closed) {
+                    crate::signaling::stop_helping_from_window(&app).await;
+                }
             });
         }
     });
@@ -530,6 +540,23 @@ mod tests {
 
     async fn sent(sent: &mut mpsc::Receiver<String>) -> Value {
         serde_json::from_str(&sent.recv().await.expect("a request should go out")).unwrap()
+    }
+
+    #[test]
+    fn a_window_the_app_closed_itself_is_not_the_person_stopping_the_help() {
+        let links = HelpLinks::default();
+        assert!(!links.closed_by_the_person("help-1"));
+
+        *links.helper() = Some(HelperSlot {
+            session: "a".repeat(32),
+            label: "help-2".to_string(),
+            peer_name: "Aki".to_string(),
+            bridge: None,
+            task: None,
+        });
+
+        assert!(links.closed_by_the_person("help-2"));
+        assert!(!links.closed_by_the_person("help-1"));
     }
 
     #[tokio::test]

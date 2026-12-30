@@ -37,16 +37,19 @@ import { LeaveDialog } from "../components/LeaveDialog";
 import { EntryNameDialog } from "../components/EntryNameDialog";
 import { SettingsHelpMirror, useHelpPresence, useSettingsHelp } from "../components/SettingsHelp";
 import {
+  getErrorCategory,
   formatCategoryForDisplay,
   formatErrorForDisplay,
   formatRefusalForDisplay,
   type ErrorCategory,
 } from "../lib/errorMessages";
-import { registerInviteLinkHandler } from "../lib/deepLink";
+import { readOpenedLink } from "../lib/deepLink";
 import { listenEvent } from "../lib/backend";
 import { useSnapshot } from "../hooks/useSnapshot";
 import { useWindowEvent } from "../hooks/useWindowEvents";
 import {
+  INVITE_LINK_ARRIVED,
+  inviteLinkTake,
   sessionGet,
   sessionConnect,
   sessionCreate,
@@ -77,6 +80,7 @@ import {
   MIXER_CHANGED,
   UPDATE_AVAILABLE,
   updateNoticeGet,
+  configSetAsideFileGet,
   type MixerPeerStrip,
   type MixerSnapshot,
   configGetSampleRate,
@@ -103,6 +107,8 @@ import "./MainScreen.css";
 
 /** How long the "buffer size adjusted" notice stays up. */
 const DELAY_NOTICE_MS = 5000;
+/** How long the notice that an invite link was not opened stays: a sentence to read, and what to do */
+const LINK_NOTICE_MS = 10_000;
 
 /** How long the notice that a WASAPI device was opened the standard way stays up. */
 const WASAPI_NOTICE_MS = 10000;
@@ -251,6 +257,14 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
     };
   }, [helping]);
 
+  const [setAsideFile, setSetAsideFile] = useState<string | null>(null);
+  useEffect(() => {
+    if (helping) return;
+    configSetAsideFileGet()
+      .then(setSetAsideFile)
+      .catch((e) => console.error("Failed to read whether the settings were reset:", e));
+  }, [helping]);
+
   const phase = session?.phase ?? "connecting_server";
   const room = session?.room ?? null;
   const participants = useMemo(() => room?.participants ?? [], [room]);
@@ -358,15 +372,23 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   }, []);
 
   // The failure of any of these is the session's `error` phase, which is drawn,
-  // and the failed call is in the log; there is nothing more for the screen to do.
+  // and the failed call is in the log. An update refuses before the session is
+  // touched, so that reason is shown from here.
+  const showIfRefused = useCallback((e: unknown) => {
+    if (getErrorCategory(String(e)) === "update.installing") setLinkError("update.installing");
+  }, []);
   const enterRoom = useCallback((entry: Entry) => {
     if (entry.kind === "create") {
-      sessionCreate().catch(() => undefined);
+      sessionCreate().catch(showIfRefused);
       return;
     }
     if (entry.muted) setIsLocalMuted(true);
-    sessionJoin(entry.code, entry.muted ? { muted: true } : {}).catch(() => undefined);
-  }, []);
+    sessionJoin(entry.code, entry.muted ? { muted: true } : {}).catch(async (e) => {
+      showIfRefused(e);
+      // Not entered: the microphone is as it was before.
+      if (entry.muted) setIsLocalMuted((await streamingStatus()).is_muted);
+    }).catch((e) => console.error("Failed to read the mute:", e));
+  }, [showIfRefused]);
 
   // Every way into a room - create, a code, the test room, a link - asks which
   // name to use first, unless the person turned that off. When
@@ -436,52 +458,46 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
     sessionReconnect().catch(() => undefined);
   }, []);
 
-  // An invite link from the OS joins the room it names. A link
-  // with a malformed code surfaces as a room-level error instead of being
-  // dropped silently, whether it arrived at launch or while running.
+  // An invite link from the OS joins the room it names. A link with a malformed
+  // code surfaces as a room-level error instead of being dropped silently. In a
+  // room, the link is not followed and the person is told so: the room goes on.
   //
-  // Depends on there being a connection, because joining needs one: a link
-  // clicked before the app finished connecting is handled once it has.
-  const hasConnection = connectionId !== null;
+  // The backend keeps the link until it is taken here, so one that comes before
+  // there is a connection, or while a room is being entered, waits for its turn.
+  const [linkArrivals, setLinkArrivals] = useState(0);
+  const handleLinkArrived = useCallback(() => setLinkArrivals((n) => n + 1), []);
+  useWindowEvent(INVITE_LINK_ARRIVED, handleLinkArrived);
+  const [linksNotOpened, setLinksNotOpened] = useState(0);
+  const [linkNoticeVisible, setLinkNoticeVisible] = useState(false);
+  const linkCanBeRead =
+    phase === "connected" || (connectionId !== null && (phase === "server_connected" || phase === "error"));
   const handleJoinRoomFromLinkRef = useRef(handleJoinRoomFromLink);
   handleJoinRoomFromLinkRef.current = handleJoinRoomFromLink;
   useEffect(() => {
     // A link opened on the helper's machine is not for the helped app to join.
-    if (!hasConnection || helping) {
-      return;
-    }
-
-    let cleanup: (() => void) | undefined;
-    let cancelled = false;
-
-    registerInviteLinkHandler(
-      (code) => {
-        handleJoinRoomFromLinkRef.current(code);
-      },
-      () => {
-        if (phaseRef.current !== "connected") {
+    if (!linkCanBeRead || helping) return;
+    // Not dropped when the effect ends meanwhile: what was taken is not there to take again.
+    inviteLinkTake()
+      .then((urls) => {
+        const link = readOpenedLink(urls);
+        if (link === null) return;
+        if (phaseRef.current === "connected") {
+          setLinksNotOpened((n) => n + 1);
+        } else if (link.kind === "invite") {
+          handleJoinRoomFromLinkRef.current(link.code);
+        } else {
           setLinkError("invite.invalidLink");
         }
-      }
-    )
-      .then((unlisten) => {
-        // The effect may have been torn down while we awaited registration.
-        if (cancelled) {
-          unlisten();
-        } else {
-          cleanup = unlisten;
-        }
       })
-      .catch((e) => {
-        // Deep links are a convenience; the invite code field still works.
-        console.warn("Could not register the invite link handler:", e);
-      });
-
-    return () => {
-      cancelled = true;
-      cleanup?.();
-    };
-  }, [hasConnection, helping]);
+      // Deep links are a convenience; the invite code field still works.
+      .catch((e) => console.warn("Could not read the invite link:", e));
+  }, [linkCanBeRead, helping, linkArrivals]);
+  useEffect(() => {
+    if (linksNotOpened === 0) return;
+    setLinkNoticeVisible(true);
+    const timer = setTimeout(() => setLinkNoticeVisible(false), LINK_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [linksNotOpened]);
 
   // Helping with settings. Its events come from the backend as the
   // room's events are read.
@@ -1241,6 +1257,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
           {settingsHelp.toast}
           {bufferRequests.toast}
           {recording.toast}
+          {linkNoticeVisible && <Toast type="warning" message={t("notification.inviteLinkInRoom")} />}
           {delayNoticeVisible && <Toast type="success" message={t("notification.delayAdjusted", { ms: Number(adjustedDelayMs.toFixed(1)) })} />}
           {bandwidthWarning && <Toast type="warning" message={bandwidthWarning} />}
           {deviceProblems.map((problem) => (
@@ -1353,6 +1370,11 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
       {newerVersion && (
         <p className="main-update-notice" role="status" data-testid="update-notice">
           {t("notification.newerRelease", { version: newerVersion })}
+        </p>
+      )}
+      {setAsideFile && (
+        <p className="main-update-notice" role="status" data-testid="settings-reset-notice">
+          {t("notification.settingsReset", { file: setAsideFile })}
         </p>
       )}
       {showConnectionPanel ? (

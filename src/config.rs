@@ -488,7 +488,8 @@ pub fn config_path() -> Option<PathBuf> {
 ///
 /// The two causes need different answers: a file that is not there is the
 /// normal first run (use the defaults); a file that is there but cannot be
-/// used holds the user's settings, damaged, and must not be written over.
+/// used in full holds the user's settings, and must not be written over
+/// without a copy being kept.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConfigError {
     /// There is no config file (yet).
@@ -528,6 +529,21 @@ pub fn load_config() -> Result<AppConfig, ConfigError> {
 
 /// [`load_config`] from the file at `path`.
 pub fn load_config_from(path: &Path) -> Result<AppConfig, ConfigError> {
+    let (config, reset) = read_config(path)?;
+    if reset.is_empty() {
+        Ok(config)
+    } else {
+        Err(ConfigError::Broken(format!(
+            "Unusable settings in the config file: {}",
+            reset.join(", ")
+        )))
+    }
+}
+
+/// The settings in the file at `path`, and the names of those that could not be
+/// used and hold their fallback value instead. Fails only when the file as a
+/// whole cannot be read.
+fn read_config(path: &Path) -> Result<(AppConfig, Vec<String>), ConfigError> {
     let content = match fs::read_to_string(path) {
         Ok(content) => content,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ConfigError::Missing),
@@ -541,7 +557,7 @@ pub fn load_config_from(path: &Path) -> Result<AppConfig, ConfigError> {
 
     // Not `e` itself: its text quotes the offending line of the file, which can hold a secret
     // (an old build's token), and this reason goes to the log and the terminal.
-    let config: AppConfig = toml::from_str(&content).map_err(|e| {
+    let table: toml::Table = toml::from_str(&content).map_err(|e| {
         let line = e.span().map(|span| {
             content[..span.start.min(content.len())]
                 .bytes()
@@ -562,41 +578,86 @@ pub fn load_config_from(path: &Path) -> Result<AppConfig, ConfigError> {
     // `signaling_server_url` (a ws:// URL) became `server_url` (the server the app asks for its
     // signaling server). The value cannot carry over, as its meaning changed, so say that the
     // default server is used instead of doing it silently.
-    if content
-        .parse::<toml::Table>()
-        .is_ok_and(|table| table.contains_key("signaling_server_url"))
-    {
+    if table.contains_key("signaling_server_url") {
         tracing::warn!(
             "config.toml sets signaling_server_url, which is no longer read; set server_url \
              (http:// or https://) to use another server"
         );
     }
 
-    // Validate the loaded config
-    config.validate().map_err(ConfigError::Broken)?;
-
-    Ok(config)
+    Ok(keep_usable(table))
 }
 
-/// A damaged config file that was moved out of the way so the defaults could
-/// be used (and saved) without losing what the user had written.
+/// Takes the settings in `table` one at a time, so that one this version cannot
+/// use (written by a later version, or out of range) does not cost the others.
+/// Such a setting gets what [`AppConfig::after_damaged_file`] has for it, which
+/// is the cautious choice where it matters; its name is returned.
+///
+/// A setting is kept when the configuration still reads and validates with it
+/// added, so a new field needs nothing here.
+fn keep_usable(table: toml::Table) -> (AppConfig, Vec<String>) {
+    let usable = |table: &toml::Table| {
+        table
+            .clone()
+            .try_into::<AppConfig>()
+            .ok()
+            .filter(|config| config.validate().is_ok())
+    };
+    let mut fallback = toml::Table::try_from(AppConfig::after_damaged_file())
+        .expect("the default settings serialize");
+    let mut kept = toml::Table::new();
+    let mut reset = Vec::new();
+    for (name, value) in table {
+        let mut with_it = kept.clone();
+        with_it.insert(name.clone(), value);
+        if usable(&with_it).is_some() {
+            kept = with_it;
+        } else {
+            if let Some(value) = fallback.remove(&name) {
+                kept.insert(name.clone(), value);
+            }
+            reset.push(name);
+        }
+    }
+    let config = usable(&kept).expect("only usable settings and defaults were kept");
+    (config, reset)
+}
+
+/// A config file that could not be used in full, kept under another name so
+/// the settings in use can be saved without losing what the user had written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetAside {
-    /// Where the damaged file was.
+    /// Where the file was.
     pub from: PathBuf,
-    /// Where it is now.
+    /// Where it is kept now, as it was.
     pub to: PathBuf,
-    /// Why it could not be used.
-    pub reason: String,
+    /// What could not be used.
+    pub unusable: Unusable,
+}
+
+/// How much of a config file could not be used.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Unusable {
+    /// The file as a whole, for this reason. The defaults are used.
+    File(String),
+    /// These settings only. The others are used.
+    Settings(Vec<String>),
 }
 
 impl std::fmt::Display for SetAside {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{:?} could not be used ({}); kept as {:?} and starting from the default settings",
-            self.from, self.reason, self.to
-        )
+        let Self { from, to, unusable } = self;
+        match unusable {
+            Unusable::File(reason) => write!(
+                f,
+                "{from:?} could not be used ({reason}); kept as {to:?} and starting from the default settings"
+            ),
+            Unusable::Settings(names) => write!(
+                f,
+                "{from:?} holds settings this version cannot use ({}); they are back to their defaults, and the file as it was is kept as {to:?}",
+                names.join(", ")
+            ),
+        }
     }
 }
 
@@ -604,15 +665,18 @@ impl std::fmt::Display for SetAside {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedConfig {
     pub config: AppConfig,
-    /// Set when the file was damaged and has been moved aside.
+    /// Set when the file could not be used in full and a copy of it was kept.
     pub set_aside: Option<SetAside>,
 }
 
-/// [`load_config`], but a damaged file does not stop the start: it is renamed
-/// to `config.toml.bak` (`.bak2`, ... when that is taken) and the defaults are
-/// used, so the next save cannot overwrite what the user had written.
-/// A missing file yields the defaults quietly. Fails only when the damaged file
-/// cannot be moved aside or replaced - the caller must then not save.
+/// [`load_config`], but a file that cannot be used in full does not stop the
+/// start. A file that is not readable TOML is renamed to `config.toml.bak`
+/// (`.bak2`, ... when that is taken) and the defaults are used. When only some
+/// settings are unusable, those go back to their defaults and the file is
+/// copied there before it is rewritten. Either way the next save cannot lose
+/// what the user had written. A missing file yields the defaults quietly. Fails
+/// only when the copy cannot be kept or the file replaced - the caller must
+/// then not save.
 pub fn load_config_or_set_aside() -> Result<LoadedConfig, String> {
     load_config_or_set_aside_from(&config_path().ok_or(ConfigError::NoDirectory)?)
 }
@@ -628,11 +692,12 @@ fn load_or_set_aside(
     path: &Path,
     rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<LoadedConfig, String> {
-    match load_config_from(path) {
-        Ok(config) => Ok(LoadedConfig {
+    match read_config(path) {
+        Ok((config, reset)) if reset.is_empty() => Ok(LoadedConfig {
             config,
             set_aside: None,
         }),
+        Ok((config, reset)) => keep_copy_and_rewrite(path, config, reset),
         Err(ConfigError::Missing) => Ok(LoadedConfig {
             config: AppConfig::default(),
             set_aside: None,
@@ -652,14 +717,13 @@ fn load_or_set_aside(
             }
             let set_aside = SetAside {
                 from: path.to_path_buf(),
-                to,
-                reason,
+                to: to.clone(),
+                unusable: Unusable::File(reason.clone()),
             };
             tracing::warn!("{set_aside}");
             let config = AppConfig::after_damaged_file();
             if let Err(e) = save_config_to(path, &config) {
-                let SetAside { from, to, reason } = set_aside;
-                let restored = fs::rename(&to, &from).map_or_else(
+                let restored = fs::rename(&to, path).map_or_else(
                     |back| format!("; it is left at {to:?}: {back}"),
                     |()| String::new(),
                 );
@@ -673,6 +737,37 @@ fn load_or_set_aside(
             })
         }
     }
+}
+
+/// Copies the file at `path` aside, then writes `config` (what could be read of
+/// it) in its place, so the settings in `reset` are reported once.
+fn keep_copy_and_rewrite(
+    path: &Path,
+    config: AppConfig,
+    reset: Vec<String>,
+) -> Result<LoadedConfig, String> {
+    let names = reset.join(", ");
+    let to = reserve_backup_path(path).map_err(|e| {
+        format!("unusable settings ({names}); and no name for the backup could be reserved: {e}")
+    })?;
+    if let Err(e) = fs::copy(path, &to)
+        .and_then(|_| save_config_to(path, &config).map_err(std::io::Error::other))
+    {
+        let _ = fs::remove_file(&to);
+        return Err(format!(
+            "unusable settings ({names}); and the file could not be copied to {to:?} and rewritten: {e}"
+        ));
+    }
+    let set_aside = SetAside {
+        from: path.to_path_buf(),
+        to,
+        unusable: Unusable::Settings(reset),
+    };
+    tracing::warn!("{set_aside}");
+    Ok(LoadedConfig {
+        config,
+        set_aside: Some(set_aside),
+    })
 }
 
 /// Reserves `config.toml.bak`, or the first of `config.toml.bak2`, `.bak3`, ... that does not
@@ -1363,5 +1458,142 @@ mod tests {
 
         assert!(reason.contains("line 2"), "{reason}");
         assert!(!reason.contains("s3cret-value"), "{reason}");
+    }
+
+    /// The settings a person has made, none of them at its default. Written out in full, without
+    /// `..Default::default()`, so a new setting does not compile until it is given a value here.
+    fn every_setting_made() -> AppConfig {
+        let mut config = AppConfig {
+            input_device_id: Some("in-a".into()),
+            output_device_id: Some("out-a".into()),
+            buffer_size: 256,
+            server_url: Some("https://server.example.com".into()),
+            preset: AudioPreset::HighQuality,
+            peer_name: "Ann".into(),
+            ask_name_on_entry: false,
+            voice_priority: false,
+            open_router_port: false,
+            sample_rate: 96000,
+            input_channel_l: 3,
+            input_channel_r: Some(4),
+            output_channel_l: 5,
+            output_channel_r: Some(6),
+            transmit_channels: 1,
+            input_limiter: false,
+            output_limiter: false,
+            wasapi_mode: WasapiMode::Exclusive,
+            language: Some("ja".into()),
+            usage_reporting: Some(true),
+            auto_update: false,
+            buffer_asks: crate::network::buffer_request::Policy::Never,
+            terms_version: Some(TERMS_VERSION),
+            terms_accepted_at: Some(1_762_300_000),
+            device_delay: None,
+        };
+        config.device_delay = Some(measured_on(&config));
+        config
+    }
+
+    fn written(text: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, text).unwrap();
+        (dir, path)
+    }
+
+    const FROM_A_LATER_VERSION: &str =
+        "preset = \"studio\"\npeer_name = \"Ann\"\ninput_device_id = \"in-a\"\nterms_version = 1\n";
+
+    #[test]
+    fn when_a_setting_holds_a_value_this_version_does_not_know_the_others_are_kept() {
+        let (_dir, path) = written(FROM_A_LATER_VERSION);
+
+        let config = load_config_or_set_aside_from(&path).unwrap().config;
+
+        assert_eq!(config.preset, AudioPreset::default());
+        assert_eq!(config.peer_name, "Ann");
+        assert_eq!(config.input_device_id.as_deref(), Some("in-a"));
+        assert!(config.terms_accepted());
+    }
+
+    #[test]
+    fn when_a_setting_was_reset_the_file_as_it_was_is_kept_and_the_next_load_is_quiet() {
+        let (dir, path) = written(FROM_A_LATER_VERSION);
+
+        let first = load_config_or_set_aside_from(&path).unwrap();
+        let next = load_config_or_set_aside_from(&path).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("config.toml.bak")).unwrap(),
+            FROM_A_LATER_VERSION
+        );
+        assert_eq!(next.config, first.config);
+        assert_eq!(next.set_aside, None);
+        assert!(!dir.path().join("config.toml.bak2").exists());
+    }
+
+    #[test]
+    fn when_a_setting_is_reset_it_is_named_and_its_value_is_not_quoted() {
+        let (_dir, path) =
+            written("sample_rate = 12345\nserver_url = \"ws://s3cret@example.com\"\n");
+
+        let loaded = load_config_or_set_aside_from(&path).unwrap();
+
+        let said = loaded.set_aside.expect("something was reset").to_string();
+        assert!(said.contains("sample_rate"), "{said}");
+        assert!(said.contains("server_url"), "{said}");
+        assert!(!said.contains("12345"), "{said}");
+        assert!(!said.contains("s3cret"), "{said}");
+    }
+
+    #[test]
+    fn when_the_agreed_terms_version_cannot_be_read_the_terms_are_not_accepted() {
+        let (_dir, path) = written("terms_version = \"one\"\npeer_name = \"Ann\"\n");
+
+        let config = load_config_or_set_aside_from(&path).unwrap().config;
+
+        assert!(!config.terms_accepted());
+        assert_eq!(config.peer_name, "Ann");
+    }
+
+    #[test]
+    fn when_the_usage_reporting_choice_cannot_be_read_nothing_is_reported() {
+        let (_dir, path) = written("usage_reporting = \"sometimes\"\n");
+
+        let config = load_config_or_set_aside_from(&path).unwrap().config;
+
+        assert_eq!(config.usage_reporting, Some(false));
+    }
+
+    #[test]
+    fn when_any_one_setting_cannot_be_read_only_that_one_goes_back() {
+        let made = toml::Table::try_from(every_setting_made()).unwrap();
+        let fallback = toml::Table::try_from(AppConfig::after_damaged_file()).unwrap();
+        for key in made.keys() {
+            let mut file = made.clone();
+            file.insert(key.clone(), toml::Value::Array(vec![true.into()]));
+            let (_dir, path) = written(&toml::to_string(&file).unwrap());
+
+            let config = load_config_or_set_aside_from(&path).unwrap().config;
+
+            let mut expected = made.clone();
+            match fallback.get(key) {
+                Some(value) => expected.insert(key.clone(), value.clone()),
+                None => expected.remove(key),
+            };
+            assert_eq!(toml::Table::try_from(config).unwrap(), expected, "{key}");
+        }
+    }
+
+    #[test]
+    fn when_the_repaired_settings_cannot_be_written_the_file_stays_where_it_was() {
+        let (dir, path) = written(FROM_A_LATER_VERSION);
+        fs::create_dir(path.with_extension("toml.partial")).unwrap();
+
+        let result = load_config_or_set_aside_from(&path);
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), FROM_A_LATER_VERSION);
+        assert!(!dir.path().join("config.toml.bak").exists());
     }
 }

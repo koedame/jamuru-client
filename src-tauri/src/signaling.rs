@@ -383,6 +383,7 @@ pub async fn signaling_list_rooms(
 /// nothing.
 async fn client_info_of<R: Runtime>(app: &AppHandle<R>, usage: &UsageState) -> Option<ClientInfo> {
     let config = app.try_state::<ConfigState>()?.get().ok()?;
+    let config = crate::with_usage_reporting_only_after_the_terms(config);
     Some(usage.client_info(&config).await)
 }
 
@@ -1634,12 +1635,9 @@ pub async fn settings_help_stop(
 /// The window the help is done in was closed: that stops the help, as pressing
 /// Stop does.
 pub async fn stop_helping_from_window<R: Runtime>(app: &AppHandle<R>) {
-    let state = app.state::<SignalingState>();
-    let outs = lock_help(&state).stop(Role::Helper);
+    let outs = lock_help(&app.state::<SignalingState>()).close_helpers_window();
     crate::help_link::end(app, Role::Helper);
-    if let Ok(outs) = outs {
-        deliver(app, outs).await;
-    }
+    deliver(app, outs).await;
 }
 
 /// The relay connection of the help numbered `session` ended, whichever side
@@ -2225,6 +2223,46 @@ mod tests {
             Some("settings_help_changed")
         );
         assert_eq!(lines[0].setting.as_deref(), Some("buffer_size"));
+    }
+
+    #[tokio::test]
+    async fn closing_the_helpers_window_tells_the_ui_the_help_is_over() {
+        let helped = Uuid::new_v4();
+        let url = spawn_server_sending(vec![]).await;
+        let identity = std::sync::Arc::new(jamjam::network::DeviceIdentity::generate());
+        let conn = SignalingClient::new(&url, identity)
+            .connect()
+            .await
+            .unwrap();
+        let app = app_with_connection(conn);
+        app.manage(crate::help_link::HelpLinks::default());
+        {
+            use jamjam::network::settings_help::HelpMessage;
+
+            let state = app.state::<SignalingState>();
+            *state.help_conn.lock().unwrap() = Some(1);
+            let mut help = lock_help(&state);
+            help.receive(helped, "Aki", HelpMessage::Ask);
+            help.take(helped).unwrap();
+            let session = "a".repeat(32);
+            help.receive(helped, "Aki", HelpMessage::Accepted { session });
+        }
+
+        stop_helping_from_window(app.handle()).await;
+
+        let events = signaling_poll_events(1, app.state(), app.state(), app.state())
+            .await
+            .unwrap();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SignalingEvent::SettingsHelp {
+                    event: HelpEvent::Ended { role: Role::Helper, peer, .. }
+                } if *peer == helped
+            )),
+            "{:?}",
+            events
+        );
     }
 
     /// A server that passes on to `received` the text of each message the

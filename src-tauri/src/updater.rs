@@ -268,9 +268,36 @@ async fn update_once(app: &AppHandle) -> Result<(), UpdateError> {
         tracing::info!("Installed {}; restarting", version);
         // Windows: the installer has already ended this process. Elsewhere the
         // new version runs from the next start.
-        crate::restart::restart(app).await;
+        restart_once_out(app).await;
     }
     Ok(())
+}
+
+async fn restart_once_out<R: Runtime>(app: &AppHandle<R>) {
+    once_free(
+        || crate::session::hold_entry(app),
+        SESSION_POLL_INTERVAL,
+        || crate::restart::restart(app),
+    )
+    .await;
+}
+
+async fn once_free<H, F: Future>(
+    take: impl Fn() -> Option<H>,
+    poll: Duration,
+    then: impl FnOnce() -> F,
+) -> F::Output {
+    let _held = hold_when_free(take, poll).await;
+    then().await
+}
+
+async fn hold_when_free<H>(take: impl Fn() -> Option<H>, poll: Duration) -> H {
+    loop {
+        if let Some(held) = take() {
+            return held;
+        }
+        tokio::time::sleep(poll).await;
+    }
 }
 
 /// The platform the update information is read for when the package has none
@@ -438,7 +465,7 @@ pub async fn update_install<R: Runtime>(app: AppHandle<R>) -> Result<Installed, 
         Ok(None) => Ok(Installed::UpToDate),
         Ok(Some(version)) => {
             tracing::info!("Installed {}; restarting", version);
-            crate::restart::restart(&app).await;
+            restart_once_out(&app).await;
             Ok(Installed::Restarting { version })
         }
         Err(UpdateError::InSession) => Ok(Installed::InSession),
@@ -597,26 +624,39 @@ async fn install_newer<R: Runtime>(
     )
     .await?;
 
-    let turn = match in_session {
+    let ends_app = cfg!(windows);
+    let (turn, hold) = match in_session {
         InSession::Wait => {
             drop(turn);
-            wait_until_no_session(|| in_session_now(app), SESSION_POLL_INTERVAL).await;
+            let hold = if ends_app {
+                let take = || crate::session::hold_entry(app);
+                Some(hold_when_free(take, SESSION_POLL_INTERVAL).await)
+            } else {
+                wait_until_no_session(|| in_session_now(app), SESSION_POLL_INTERVAL).await;
+                None
+            };
             if !config::saved_or_default().auto_update {
                 tracing::info!("Self-update was turned off while downloading; not installing");
                 return Ok(None);
             }
-            GATE.begin()?
+            (GATE.begin()?, hold)
         }
-        InSession::Install | InSession::Refuse => {
+        InSession::Install => (turn, None),
+        InSession::Refuse => {
             if in_session.refuses(in_session_now(app)) {
                 return Err(UpdateError::InSession);
             }
-            turn
+            let hold = if ends_app {
+                Some(crate::session::hold_entry(app).ok_or(UpdateError::InSession)?)
+            } else {
+                None
+            };
+            (turn, hold)
         }
     };
 
     let version = update.version.clone();
-    if let Err(e) = install(update, bytes, turn, in_session.asked()).await {
+    if let Err(e) = install(update, bytes, turn, hold, in_session.asked()).await {
         if let Some(watchdog) = app.try_state::<Watchdog>() {
             watchdog.handover_failed();
         }
@@ -639,9 +679,11 @@ async fn install(
     update: Update,
     bytes: Vec<u8>,
     turn: Turn<'static>,
+    hold: Option<crate::session::EntryHold>,
     asked: Asked,
 ) -> Result<(), UpdateError> {
     blocking_within("the install", INSTALL_LIMIT, move || {
+        let _hold = hold;
         let store = trial::Store::locate()
             .ok_or_else(|| UpdateError::NoWayBack("there is no place to keep it".into()))?;
         if asked == Asked::ByItself {
@@ -994,6 +1036,19 @@ mod tests {
         wait_until_no_session(in_session, Duration::from_millis(1)).await;
 
         assert_eq!(asked.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn when_a_room_was_entered_during_the_install_the_restart_waits_until_it_is_left() {
+        let asked = AtomicUsize::new(0);
+        let free = || (asked.fetch_add(1, Ordering::SeqCst) >= 3).then_some(());
+
+        let asked_at_restart = once_free(free, Duration::from_millis(1), || async {
+            asked.load(Ordering::SeqCst)
+        })
+        .await;
+
+        assert_eq!(asked_at_restart, 4);
     }
 
     #[tokio::test]

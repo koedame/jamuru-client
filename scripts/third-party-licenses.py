@@ -180,11 +180,6 @@ def cargo_licenses() -> dict:
     return groups
 
 
-# Packages that ship only an SPDX tag file; their license texts are the ones
-# of the project they come from.
-NPM_LICENSE_FROM = {"@tauri-apps/plugin-deep-link": "@tauri-apps/api"}
-
-
 def npm_license_files(pdir: Path) -> list:
     return [
         f for f in sorted(pdir.iterdir())
@@ -203,8 +198,6 @@ def npm_licenses() -> dict:
         pdir = ROOT / "ui" / path
         meta = json.loads((pdir / "package.json").read_text())
         files = npm_license_files(pdir)
-        if not files and meta["name"] in NPM_LICENSE_FROM:
-            files = npm_license_files(ROOT / "ui/node_modules" / NPM_LICENSE_FROM[meta["name"]])
         if not files:
             sys.exit(f"npm package {path} has no license file; run `npm ci` in ui/")
         repo = meta.get("repository")
