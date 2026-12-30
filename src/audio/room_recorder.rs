@@ -80,8 +80,8 @@ pub struct Finished {
     pub mix_path: PathBuf,
     pub self_path: Option<PathBuf>,
     pub seconds: f32,
-    /// Stereo frames the callback could not hand over (the writer fell
-    /// behind) and so are missing from the file
+    /// Stereo frames missing from the file: the writer fell behind, or a
+    /// device was being switched (silence stands in for those)
     pub dropped_frames: u64,
     /// The same for the microphone's own file (`self_path`); 0 when it was
     /// not recorded
@@ -131,8 +131,10 @@ struct Slot {
     consumer: Arc<Mutex<Consumer<f32>>>,
     /// Pushes only while set
     armed: Arc<AtomicBool>,
-    /// Samples a push could not fit in the ring, since the recording began
+    /// Samples missing from the file since the recording began: what a push could not fit in
+    /// the ring, and the silence written over a device switch
     dropped: Arc<AtomicU64>,
+    generation: Arc<AtomicU64>,
 }
 
 impl Slot {
@@ -142,8 +144,29 @@ impl Slot {
             consumer: Arc::new(Mutex::new(consumer)),
             armed: Arc::new(AtomicBool::new(false)),
             dropped: Arc::new(AtomicU64::new(0)),
+            generation: Arc::new(AtomicU64::new(0)),
         }
     }
+
+    fn track(&self) -> Track {
+        Track {
+            ring: self.consumer.clone(),
+            generation: self.generation.clone(),
+            seen: self.generation.load(Ordering::SeqCst),
+            dropped: self.dropped.clone(),
+            heard: Instant::now(),
+            interrupted: false,
+        }
+    }
+}
+
+struct Track {
+    ring: Arc<Mutex<Consumer<f32>>>,
+    generation: Arc<AtomicU64>,
+    seen: u64,
+    dropped: Arc<AtomicU64>,
+    heard: Instant,
+    interrupted: bool,
 }
 
 struct Active {
@@ -224,7 +247,10 @@ impl RoomRecorder {
         let (producer, consumer) = RingBuffer::new(ring_samples(sample_rate));
         // Blocking is fine here: this runs on the thread that (re)starts the
         // callback, never on the callback itself.
-        *slot.consumer.lock().unwrap_or_else(|e| e.into_inner()) = consumer;
+        let mut current = slot.consumer.lock().unwrap_or_else(|e| e.into_inner());
+        *current = consumer;
+        slot.generation.fetch_add(1, Ordering::SeqCst);
+        drop(current);
         FileTap {
             producer,
             armed: slot.armed.clone(),
@@ -273,14 +299,14 @@ impl RoomRecorder {
             .spawn({
                 let stop = stop.clone();
                 let frames = frames.clone();
-                let mix_ring = self.inner.mix.consumer.clone();
-                let self_ring = self.inner.self_dry.consumer.clone();
+                let mix_track = self.inner.mix.track();
+                let self_track = self.inner.self_dry.track();
                 move || {
                     write_loop(
                         &mut mix,
                         self_file.as_mut(),
-                        &mix_ring,
-                        &self_ring,
+                        mix_track,
+                        self_track,
                         &stop,
                         &frames,
                     )
@@ -524,19 +550,41 @@ impl WavFile {
         Ok(samples.len())
     }
 
+    fn append_silence(&mut self, samples: u64) -> std::io::Result<u64> {
+        let second = vec![0.0; self.sample_rate as usize * CHANNELS as usize];
+        let mut left = samples;
+        while left > 0 {
+            let wanted = left.min(second.len() as u64) as usize;
+            let written = self.append(&second[..wanted])?;
+            left -= written as u64;
+            if written < wanted {
+                break;
+            }
+        }
+        Ok(samples - left)
+    }
+
     fn full(&self) -> bool {
         self.data_bytes + (CHANNELS as usize * BYTES_PER_SAMPLE) as u64 > MAX_DATA_BYTES
     }
 }
 
-/// Moves what is in `ring` into `file`. Returns the frames written.
+/// Moves what is in the track's ring into `file`, after silence for the time a device switch
+/// left without audio, so that the file stays in step with the other. Returns the frames
+/// written. `ending` closes such a time even though nothing has arrived since.
 fn drain(
-    ring: &Arc<Mutex<Consumer<f32>>>,
+    track: &mut Track,
     file: &mut WavFile,
     block: &mut Vec<f32>,
+    ending: bool,
 ) -> std::io::Result<u64> {
     {
-        let mut consumer = ring.lock().unwrap_or_else(|e| e.into_inner());
+        let mut consumer = track.ring.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = track.generation.load(Ordering::SeqCst);
+        if generation != track.seen {
+            track.seen = generation;
+            track.interrupted = true;
+        }
         // Whole frames only
         let available = consumer.slots() / CHANNELS as usize * CHANNELS as usize;
         block.clear();
@@ -549,15 +597,27 @@ fn drain(
             }
         }
     }
-    let written = file.append(block)?;
-    Ok((written / CHANNELS as usize) as u64)
+    let mut written = 0;
+    if track.interrupted && (ending || !block.is_empty()) {
+        let elapsed = (track.heard.elapsed().as_secs_f64() * f64::from(file.sample_rate)) as u64;
+        let missing = elapsed.saturating_sub((block.len() / CHANNELS as usize) as u64);
+        let silence = file.append_silence(missing * u64::from(CHANNELS))?;
+        track.dropped.fetch_add(silence, Ordering::SeqCst);
+        written += silence;
+        track.interrupted = false;
+    }
+    if !block.is_empty() {
+        track.heard = Instant::now();
+    }
+    written += file.append(block)? as u64;
+    Ok(written / u64::from(CHANNELS))
 }
 
 fn write_loop(
     mix: &mut WavFile,
     mut self_file: Option<&mut WavFile>,
-    mix_ring: &Arc<Mutex<Consumer<f32>>>,
-    self_ring: &Arc<Mutex<Consumer<f32>>>,
+    mut mix_track: Track,
+    mut self_track: Track,
     stop: &AtomicBool,
     frames: &AtomicU64,
 ) -> EndReason {
@@ -568,10 +628,10 @@ fn write_loop(
             // Read the flag before draining, so what the callbacks pushed
             // before it was set is still written
             let stopping = stop.load(Ordering::SeqCst);
-            let written = drain(mix_ring, mix, &mut block)?;
+            let written = drain(&mut mix_track, mix, &mut block, stopping)?;
             frames.fetch_add(written, Ordering::SeqCst);
             if let Some(file) = self_file.as_deref_mut() {
-                drain(self_ring, file, &mut block)?;
+                drain(&mut self_track, file, &mut block, stopping)?;
             }
             if mix.full() || self_file.as_deref().is_some_and(WavFile::full) {
                 return Ok(EndReason::SizeLimit);
@@ -789,8 +849,8 @@ mod tests {
         let reason = write_loop(
             &mut wav,
             None,
-            &recorder.inner.mix.consumer,
-            &recorder.inner.self_dry.consumer,
+            recorder.inner.mix.track(),
+            recorder.inner.self_dry.track(),
             &AtomicBool::new(false),
             &frames,
         );
@@ -909,6 +969,61 @@ mod tests {
 
         assert_eq!(report.self_dropped_frames, 0);
         recorder.stop(EndReason::Stopped);
+    }
+
+    fn record_across_a_switch(resume: bool) -> (Finished, usize, usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let recorder = RoomRecorder::new();
+        let mut mix = recorder.tap_mix(RATE);
+        let mut own = recorder.tap_self(RATE);
+        recorder.start(dir.path(), "switch", RATE, true).unwrap();
+        let begin = Instant::now();
+        let mut mixed = 0;
+        let mut keep_up = |mix: &mut FileTap| {
+            let due = (begin.elapsed().as_secs_f64() * f64::from(RATE)) as usize;
+            mix.push_stereo(&vec![0.1; (due - mixed) * 2]);
+            mixed = due;
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        keep_up(&mut mix);
+        own.push_stereo(&vec![
+            0.1;
+            (begin.elapsed().as_secs_f64() * 48_000.0) as usize * 2
+        ]);
+        std::thread::sleep(Duration::from_millis(50));
+
+        let mut own = recorder.tap_self(RATE);
+        while begin.elapsed() < Duration::from_millis(500) {
+            std::thread::sleep(Duration::from_millis(10));
+            keep_up(&mut mix);
+        }
+        if resume {
+            own.push_stereo(&[0.1; 960]);
+        }
+        let finished = recorder.stop(EndReason::Stopped).unwrap();
+
+        let mixed = read_wav(&finished.mix_path).1.len() / 2;
+        let own = read_wav(finished.self_path.as_ref().unwrap()).1.len() / 2;
+        (finished, mixed, own)
+    }
+
+    #[test]
+    fn when_a_device_is_switched_while_recording_the_two_files_stay_in_step_and_the_loss_is_counted(
+    ) {
+        for resume in [true, false] {
+            let (finished, mixed, own) = record_across_a_switch(resume);
+
+            assert!(
+                mixed.abs_diff(own) < RATE as usize / 10,
+                "resume={resume}: {mixed} frames of the mix, {own} of the microphone"
+            );
+            assert!(
+                finished.self_dropped_frames >= u64::from(RATE) * 3 / 10,
+                "resume={resume}: {} dropped",
+                finished.self_dropped_frames
+            );
+            assert_eq!(finished.dropped_frames, 0, "the mix lost nothing");
+        }
     }
 
     /// What the recording costs the audio callback, measured:

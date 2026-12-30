@@ -115,7 +115,9 @@ describe("HelpLogScreen", () => {
 
     announce("help:record-changed");
 
-    expect(await screen.findByTestId("settings-help-log-heading")).toHaveTextContent("The help from Aki is over");
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-help-log-heading")).toHaveTextContent("The help from Aki is over"),
+    );
     expect(screen.queryByTestId("settings-help-log-stop")).not.toBeInTheDocument();
   });
 

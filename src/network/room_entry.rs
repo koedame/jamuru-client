@@ -8,8 +8,10 @@
 use uuid::Uuid;
 
 use super::error::NetworkError;
+use super::refusal::Refusal;
 use super::signaling::{
-    ClientInfo, InviteCode, PeerInfo, RoomInfo, SignalingConnection, SignalingMessage,
+    AudioVersions, ClientInfo, InviteCode, PeerInfo, RoomInfo, SignalingConnection,
+    SignalingMessage,
 };
 
 /// How a participant means to enter a room
@@ -58,7 +60,7 @@ pub enum EnterError {
     Connection(#[from] NetworkError),
     /// The server refused, and says why
     #[error("{0}")]
-    Refused(String),
+    Refused(Refusal),
     /// The server answered with something that is no answer to entering a room
     #[error("Unexpected response")]
     Unexpected(Box<SignalingMessage>),
@@ -81,6 +83,7 @@ impl EnterRequest {
                 features,
                 client_info,
                 link_key,
+                audio: Some(AudioVersions::OURS),
             },
             RoomEntry::Join { room_id } => SignalingMessage::JoinRoom {
                 room_id,
@@ -89,6 +92,7 @@ impl EnterRequest {
                 features,
                 client_info,
                 link_key,
+                audio: Some(AudioVersions::OURS),
             },
         }
     }
@@ -120,7 +124,10 @@ fn read_reply(reply: SignalingMessage) -> Result<Entered, EnterError> {
             peers,
             created: false,
         }),
-        SignalingMessage::Error { message } => Err(EnterError::Refused(message)),
+        SignalingMessage::Error { message, code } => Err(EnterError::Refused(Refusal::from_wire(
+            code.as_deref(),
+            message,
+        ))),
         other => Err(EnterError::Unexpected(Box::new(other))),
     }
 }
@@ -145,7 +152,12 @@ impl SignalingConnection {
         loop {
             match self.recv().await? {
                 SignalingMessage::RoomList { rooms } => return Ok(rooms),
-                SignalingMessage::Error { message } => return Err(EnterError::Refused(message)),
+                SignalingMessage::Error { message, code } => {
+                    return Err(EnterError::Refused(Refusal::from_wire(
+                        code.as_deref(),
+                        message,
+                    )))
+                }
                 SignalingMessage::PeerJoined { .. }
                 | SignalingMessage::PeerLeft { .. }
                 | SignalingMessage::PeerUpdated { .. }
@@ -163,6 +175,7 @@ impl SignalingConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::RefusalCode;
 
     fn request(entry: RoomEntry) -> EnterRequest {
         EnterRequest {
@@ -188,8 +201,10 @@ mod tests {
                 peer_name,
                 features,
                 link_key,
+                audio,
                 ..
             } => {
+                assert_eq!(audio, Some(AudioVersions::OURS));
                 assert_eq!(room_name, "Studio");
                 assert_eq!(password, None);
                 assert_eq!(peer_name, "Aki");
@@ -213,8 +228,10 @@ mod tests {
                 peer_name,
                 features,
                 link_key,
+                audio,
                 ..
             } => {
+                assert_eq!(audio, Some(AudioVersions::OURS));
                 assert_eq!(room_id, "ABC234XYZ");
                 assert_eq!(peer_name, "Aki");
                 assert_eq!(features, vec!["peer_message".to_string()]);
@@ -254,6 +271,7 @@ mod tests {
             joined_at: 0,
             features: Vec::new(),
             link_key: "key".to_string(),
+            audio: None,
         };
 
         let entered = read_reply(SignalingMessage::RoomJoined {
@@ -274,9 +292,14 @@ mod tests {
     fn a_refusal_carries_what_the_server_said_and_any_other_reply_is_unexpected() {
         let refused = read_reply(SignalingMessage::Error {
             message: "no such room".to_string(),
+            code: Some("room_not_found".to_string()),
         })
         .unwrap_err();
-        assert!(matches!(&refused, EnterError::Refused(why) if why == "no such room"));
+        assert!(matches!(
+            &refused,
+            EnterError::Refused(refusal)
+                if refusal.code == RefusalCode::RoomNotFound && refusal.message == "no such room"
+        ));
         assert_eq!(refused.to_string(), "no such room");
 
         let unexpected = read_reply(SignalingMessage::PeerLeft {

@@ -12,7 +12,7 @@
 //! [`Backend`] it steers here: the signaling connection, the audio engine, and
 //! the events the screen hears.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jamjam::network::dropout::SERVER_PING_EVERY;
@@ -21,7 +21,8 @@ use jamjam::network::room_session::Snapshot;
 use jamjam::network::roster::LinkHealth;
 use jamjam::network::settings_help::HelpEvent;
 use jamjam::network::{
-    server_clock_offset_secs, Entered, LinkClaim, NetworkError, RoomInfo, CLOCK_SKEW_NOTICE_SECS,
+    server_clock_offset_secs, Entered, EntryFailure, LinkClaim, NetworkError, RoomInfo,
+    CLOCK_SKEW_NOTICE_SECS,
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use uuid::Uuid;
@@ -55,20 +56,30 @@ const PING_INTERVAL: Duration = SERVER_PING_EVERY;
 const ROOM_NAME: &str = "My Room";
 
 /// The session, managed by Tauri.
-pub struct SessionState(Arc<RoomSession>);
+pub struct SessionState {
+    session: Arc<RoomSession>,
+    /// Held while the person enters or leaves a room, so that one is over before the next starts
+    turn: tokio::sync::Mutex<()>,
+    entrance: Arc<Mutex<Entrance>>,
+}
 
 impl SessionState {
     pub fn new() -> Self {
-        Self(Arc::new(RoomSession::new(Timing {
+        let session = RoomSession::new(Timing {
             reconnect_base_delay: RECONNECT_BASE_DELAY,
             clock_recheck_interval: CLOCK_RECHECK_INTERVAL,
             poll_interval: POLL_INTERVAL,
             ping_interval: PING_INTERVAL,
-        })))
+        });
+        Self {
+            session: Arc::new(session),
+            turn: Default::default(),
+            entrance: Arc::default(),
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        self.0.snapshot()
+        self.session.snapshot()
     }
 }
 
@@ -90,10 +101,64 @@ pub fn in_room<R: Runtime>(app: &AppHandle<R>) -> bool {
         .is_some_and(|state| is_in_room(&state.snapshot()))
 }
 
+pub const UPDATING: &str = "An update is being installed";
+
+#[derive(Default)]
+struct Entrance {
+    entering: usize,
+    held: bool,
+}
+
+fn lock(entrance: &Mutex<Entrance>) -> MutexGuard<'_, Entrance> {
+    entrance.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Entering(Arc<Mutex<Entrance>>);
+
+impl Drop for Entering {
+    fn drop(&mut self) {
+        lock(&self.0).entering -= 1;
+    }
+}
+
+pub(crate) struct EntryHold(Arc<Mutex<Entrance>>);
+
+impl Drop for EntryHold {
+    fn drop(&mut self) {
+        lock(&self.0).held = false;
+    }
+}
+
+fn start_entering<R: Runtime>(app: &AppHandle<R>) -> Result<Entering, String> {
+    let entrance = app.state::<SessionState>().entrance.clone();
+    {
+        let mut state = lock(&entrance);
+        if state.held {
+            return Err(UPDATING.to_string());
+        }
+        state.entering += 1;
+    }
+    Ok(Entering(entrance))
+}
+
+pub(crate) fn hold_entry<R: Runtime>(app: &AppHandle<R>) -> Option<EntryHold> {
+    let entrance = app
+        .try_state::<SessionState>()
+        .map_or_else(Arc::default, |state| state.entrance.clone());
+    {
+        let mut state = lock(&entrance);
+        if state.held || state.entering > 0 || in_room(app) {
+            return None;
+        }
+        state.held = true;
+    }
+    Some(EntryHold(entrance))
+}
+
 /// The steps of the session, run against the app.
 fn driver<R: Runtime>(app: &AppHandle<R>) -> Driver<AppBackend<R>> {
     Driver::new(
-        app.state::<SessionState>().0.clone(),
+        app.state::<SessionState>().session.clone(),
         Arc::new(AppBackend { app: app.clone() }),
     )
 }
@@ -129,29 +194,43 @@ async fn connect_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, 
 
 /// Creates a room and enters it.
 #[tauri::command]
-pub async fn session_create(app: AppHandle) -> Result<Snapshot, String> {
+pub async fn session_create<R: Runtime>(app: AppHandle<R>) -> Result<Snapshot, String> {
     crate::terms::require_accepted(&app)?;
-    driver(&app).create().await
+    enter_room(&app, false, driver(&app).create()).await
 }
 
 /// Joins the room `code` names (an invite code, or a room id from a link).
 /// With `muted`, the microphone is muted from the moment of entering, until the
 /// person unmutes it: a room entered by a link from another app is entered so.
 #[tauri::command]
-pub async fn session_join(
+pub async fn session_join<R: Runtime>(
     code: String,
     muted: Option<bool>,
-    app: AppHandle,
+    app: AppHandle<R>,
 ) -> Result<Snapshot, String> {
     crate::terms::require_accepted(&app)?;
-    let muted = muted.unwrap_or(false);
-    let streaming = app.state::<streaming::StreamingState>();
-    if muted {
-        streaming.mute_on_entry().await;
+    enter_room(&app, muted.unwrap_or(false), driver(&app).join(code)).await
+}
+
+/// Runs `entry`, a create or a join the person asked for. The mute and the master volume start
+/// over here and nowhere the app starts the audio over by itself. They stay as they were when
+/// the room is not entered, or when the person is in one already.
+async fn enter_room<R: Runtime>(
+    app: &AppHandle<R>,
+    muted: bool,
+    entry: impl std::future::Future<Output = Result<Snapshot, String>>,
+) -> Result<Snapshot, String> {
+    let _entering = start_entering(app)?;
+    let session = app.state::<SessionState>();
+    let _turn = session.turn.lock().await;
+    if in_room(app) {
+        return entry.await;
     }
-    let entered = driver(&app).join(code).await;
-    if muted && entered.is_err() {
-        streaming.forget_mute_at_start();
+    let streaming = app.state::<streaming::StreamingState>();
+    let before = streaming.enter_new_room(muted).await;
+    let entered = entry.await;
+    if entered.is_err() {
+        streaming.set_levels(before).await;
     }
     entered
 }
@@ -167,15 +246,21 @@ pub async fn session_leave(app: AppHandle) -> Result<Snapshot, String> {
 
 async fn leave_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
     crate::terms::require_accepted(app)?;
-    app.state::<streaming::StreamingState>()
-        .forget_mute_at_start();
+    let session = app.state::<SessionState>();
+    // Only from a room. With the connection lost, this is how the person ends the attempts to
+    // get it back, and an entry that is still waiting for an answer must not hold that up.
+    let _turn = if in_room(app) {
+        Some(session.turn.lock().await)
+    } else {
+        None
+    };
     driver(app).leave().await
 }
 
 /// Tries again to get the signaling connection back and rejoin the room, after
 /// every attempt failed.
 #[tauri::command]
-pub async fn session_reconnect(app: AppHandle) -> Result<Snapshot, String> {
+pub async fn session_reconnect<R: Runtime>(app: AppHandle<R>) -> Result<Snapshot, String> {
     crate::terms::require_accepted(&app)?;
     driver(&app).retry_reconnect().await
 }
@@ -214,7 +299,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
         signaling::signaling_list_rooms(conn, self.app.state()).await
     }
 
-    async fn create_room(&self, conn: u32, peer_name: &str) -> Result<Entered, String> {
+    async fn create_room(&self, conn: u32, peer_name: &str) -> Result<Entered, EntryFailure> {
         let app = &self.app;
         signaling::signaling_create_room(
             conn,
@@ -227,7 +312,12 @@ impl<R: Runtime> Backend for AppBackend<R> {
         .await
     }
 
-    async fn join_room(&self, conn: u32, code: &str, peer_name: &str) -> Result<Entered, String> {
+    async fn join_room(
+        &self,
+        conn: u32,
+        code: &str,
+        peer_name: &str,
+    ) -> Result<Entered, EntryFailure> {
         let app = &self.app;
         signaling::signaling_join_room(
             conn,
@@ -431,6 +521,12 @@ impl<R: Runtime> Backend for AppBackend<R> {
         // Heard with the faders where they stand for the participant, as the room knows them now
         mixer::set_on_audio(app, &to.to_string()).await;
         Ok(())
+    }
+
+    fn carry(&self, from: Uuid, to: Uuid) {
+        if let Some(mixer) = self.app.try_state::<MixerState>() {
+            mixer.carry(&self.app, &from.to_string(), &to.to_string());
+        }
     }
 
     fn announce(&self, snapshot: &Snapshot) {
@@ -841,13 +937,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_terms_are_not_agreed_to_and_a_command_that_connects_is_called_refuses_and_stays_off_the_network(
+    async fn the_terms_are_not_agreed_to_and_a_room_is_created_joined_or_entered_again_refuses_and_stays_off_the_network(
     ) {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
         let app = app_for_terms(&server, &dir, false);
+        let refusal = crate::terms::require_accepted(app.handle()).unwrap_err();
+        let handle = || app.handle().clone();
 
-        assert!(crate::terms::require_accepted(app.handle()).is_err());
+        let created = session_create(handle()).await;
+        let joined = session_join("ABC234XYZ".to_string(), None, handle()).await;
+        let entered_again = session_reconnect(handle()).await;
+
+        for refused in [created, joined, entered_again] {
+            assert_eq!(refused.unwrap_err(), refusal);
+        }
         assert_eq!(server.connections(), 0);
     }
 
@@ -993,6 +1097,42 @@ mod tests {
 
         driver(app.handle()).leave().await.unwrap();
         assert!(!crate::updater::in_session_now(app.handle()));
+    }
+
+    #[tokio::test]
+    async fn when_an_update_holds_the_rooms_joining_and_creating_are_refused_with_the_reason() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = connected_to_the_server(&server, &dir).await;
+        let hold = hold_entry(app.handle()).unwrap();
+
+        let joined = session_join("ABC234XYZ".to_string(), None, app.handle().clone()).await;
+        let created = session_create(app.handle().clone()).await;
+
+        assert_eq!(joined.unwrap_err(), UPDATING);
+        assert_eq!(created.unwrap_err(), UPDATING);
+        assert!(server.entering_messages().is_empty());
+        drop(hold);
+        let joined = session_join("ABC234XYZ".to_string(), None, app.handle().clone()).await;
+        assert_eq!(joined.unwrap().phase, Phase::Connected);
+    }
+
+    #[tokio::test]
+    async fn when_the_app_is_in_a_room_or_entering_one_an_update_cannot_hold_the_rooms() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = connected_to_the_server(&server, &dir).await;
+
+        let entering = start_entering(app.handle()).unwrap();
+        assert!(hold_entry(app.handle()).is_none());
+        drop(entering);
+        assert!(hold_entry(app.handle()).is_some());
+
+        driver(app.handle())
+            .join("ABC234XYZ".to_string())
+            .await
+            .unwrap();
+        assert!(hold_entry(app.handle()).is_none());
     }
 
     #[tokio::test]
@@ -1182,6 +1322,7 @@ mod tests {
             joined_at: 0,
             features: vec![],
             link_key: jamjam::network::LinkIdentity::generate().public_key(),
+            audio: None,
         };
         format!(
             r#"{{"type":"PeerUpdated","data":{{"peer":{}}}}}"#,
@@ -1350,6 +1491,166 @@ mod tests {
             s.phase == Phase::Connected && s.signaling_reconnect == Reconnect::Idle
         })
         .await;
+    }
+
+    /// Waits until the audio session runs
+    async fn until_audio_runs(app: &tauri::App<MockRuntime>) {
+        for _ in 0..1200 {
+            if app.state::<StreamingState>().is_active() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the audio session never started");
+    }
+
+    /// Whether the microphone is muted, and the master volume in percent
+    async fn mute_and_volume(app: &tauri::App<MockRuntime>) -> (bool, u32) {
+        (
+            streaming::streaming_get_mute(app.state()).await.unwrap(),
+            streaming::streaming_get_master_volume(app.state())
+                .await
+                .unwrap(),
+        )
+    }
+
+    async fn mute_and_turn_down(app: &tauri::App<MockRuntime>) {
+        streaming::streaming_set_mute(true, app.state())
+            .await
+            .unwrap();
+        streaming::streaming_set_master_volume(40, app.state())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_audio_is_started_over_for_a_setting_in_a_muted_room_the_microphone_stays_muted() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        mute_and_turn_down(&app).await;
+
+        app.state::<ConfigState>()
+            .modify(|config| config.buffer_size = 256)
+            .unwrap();
+        restart_audio(app.handle()).await;
+
+        assert!(app.state::<StreamingState>().is_active());
+        assert_eq!(
+            app.state::<StreamingState>().frame_size_for_test().await,
+            256
+        );
+        assert_eq!(mute_and_volume(&app).await, (true, 40));
+    }
+
+    #[tokio::test]
+    async fn nobody_is_heard_and_a_muted_room_is_entered_again_the_microphone_stays_muted() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _commands) = in_a_room_of_three(&server, &dir).await;
+        mute_and_turn_down(&app).await;
+        let audio = app.state::<StreamingState>();
+
+        audio.set_link_for_test(Uuid::from_u128(3), "failed", Some((100, 8.0)));
+        audio.set_link_for_test(Uuid::from_u128(OTHER), "failed", Some((100, 8.0)));
+        for _ in 0..1200 {
+            if server.count("JoinRoom") == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(server.count("JoinRoom"), 2);
+        until_audio_runs(&app).await;
+
+        assert_eq!(mute_and_volume(&app).await, (true, 40));
+    }
+
+    #[tokio::test]
+    async fn the_audio_is_started_over_while_leaving_is_asked_the_room_stays_held_until_it_is_cancelled(
+    ) {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        streaming::streaming_set_master_volume(80, app.state())
+            .await
+            .unwrap();
+        streaming::streaming_hold_mute(true, app.state())
+            .await
+            .unwrap();
+
+        restart_audio(app.handle()).await;
+
+        assert!(app.state::<StreamingState>().is_active());
+        assert_eq!(mute_and_volume(&app).await, (true, 0));
+        streaming::streaming_hold_mute(false, app.state())
+            .await
+            .unwrap();
+        assert_eq!(mute_and_volume(&app).await, (false, 80));
+    }
+
+    async fn enter(app: &tauri::App<MockRuntime>, muted: bool, code: &str) -> Result<(), String> {
+        let driver = driver(app.handle());
+        enter_room(app.handle(), muted, driver.join(code.to_string()))
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn a_muted_join_asked_while_the_room_is_still_being_left_enters_muted() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+
+        let (left, entered) = tokio::join!(
+            leave_on_request(app.handle()),
+            enter(&app, true, "ABC234XYZ")
+        );
+
+        left.unwrap();
+        entered.unwrap();
+        assert!(mute_and_volume(&app).await.0);
+    }
+
+    #[tokio::test]
+    async fn another_room_is_entered_after_leaving_the_mute_and_volume_are_not_carried_over() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        mute_and_turn_down(&app).await;
+        leave_on_request(app.handle()).await.unwrap();
+
+        enter(&app, false, "ABC234XYZ").await.unwrap();
+        until_audio_runs(&app).await;
+
+        assert_eq!(mute_and_volume(&app).await, (false, 100));
+    }
+
+    #[tokio::test]
+    async fn a_link_is_followed_while_in_a_room_the_microphone_stays_as_it_was() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        streaming::streaming_set_master_volume(40, app.state())
+            .await
+            .unwrap();
+
+        assert!(enter(&app, true, "ABC234XYZ").await.is_err());
+
+        assert_eq!(mute_and_volume(&app).await, (false, 40));
+    }
+
+    #[tokio::test]
+    async fn the_room_of_a_link_is_refused_the_mute_and_volume_from_before_are_kept() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = connected_to_the_server(&server, &dir).await;
+        streaming::streaming_set_master_volume(40, app.state())
+            .await
+            .unwrap();
+
+        assert!(enter(&app, true, "NOPE22").await.is_err());
+
+        assert_eq!(mute_and_volume(&app).await, (false, 40));
     }
 
     /// The audio goes between the apps, not through the server: a server that is gone, or a path

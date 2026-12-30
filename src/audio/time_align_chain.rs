@@ -410,7 +410,7 @@ fn lining_up_cost() {
     }
 }
 
-fn click_recorded_across_off_and_on(own_voice: bool) -> Vec<usize> {
+fn click_recorded(own_voice: bool, off_and_on: bool) -> Vec<usize> {
     let mix = PeerMix::new(9, RATE, FRAME, Arc::new(AtomicU64::new(0)));
     let player = player(&mix, 1, 0.5, 5);
     let monitor = LocalMonitor::new(FRAME);
@@ -437,10 +437,10 @@ fn click_recorded_across_off_and_on(own_voice: bool) -> Vec<usize> {
     let mut out = vec![0.0f32; mix.frame_samples()];
     let mut recorded = Vec::new();
     for ms in 0..200 {
-        if ms == 20 {
+        if off_and_on && ms == 20 {
             alignment.set_on(false);
         }
-        if ms == 40 {
+        if off_and_on && ms == 40 {
             alignment.set_on(true);
         }
         let mut frame = vec![0.0f32; FRAME as usize * 2];
@@ -470,11 +470,21 @@ fn click_recorded_across_off_and_on(own_voice: bool) -> Vec<usize> {
 
 #[test]
 fn when_lining_up_is_turned_off_and_on_again_no_old_sound_of_a_voice_comes_out_of_the_delay() {
-    assert_eq!(click_recorded_across_off_and_on(false), Vec::<usize>::new());
+    assert_eq!(
+        click_recorded(false, false).len(),
+        1,
+        "left on, the click comes out of the delay"
+    );
+    assert_eq!(click_recorded(false, true), Vec::<usize>::new());
 }
 
 #[test]
 fn when_lining_up_is_turned_off_and_on_again_no_old_sound_of_this_apps_voice_comes_out_of_the_delay(
 ) {
-    assert_eq!(click_recorded_across_off_and_on(true), Vec::<usize>::new());
+    assert_eq!(
+        click_recorded(true, false).len(),
+        1,
+        "left on, the click comes out of the delay"
+    );
+    assert_eq!(click_recorded(true, true), Vec::<usize>::new());
 }

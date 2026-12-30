@@ -93,7 +93,8 @@ impl RealtimeKit {
 
 /// rtkit gives real-time priority only to a process that cannot hold the CPU for long with it:
 /// `RLIMIT_RTTIME`, the CPU time a thread may use in real-time without blocking, must be no
-/// more than `max_usec`, soft and hard. A thread that goes over it is sent `SIGXCPU`.
+/// more than `max_usec`, soft and hard. A thread that goes over the hard limit has the whole
+/// process killed (`SIGKILL`).
 ///
 /// The limit applies to the whole process from here on, which the audio threads live with: they
 /// block on a device or a socket every period.

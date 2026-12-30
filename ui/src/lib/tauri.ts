@@ -22,7 +22,20 @@ export interface Participant {
    * a fader, for as long as they are heard. Absent from an app that predates it.
    */
   departed?: boolean;
+  audio_mismatch?: AudioMismatch | null;
 }
+
+export type AudioMismatch = "they_must_update" | "you_must_update";
+
+export type RefusalCode =
+  | "room_not_found"
+  | "invalid_password"
+  | "room_full"
+  | "server_busy"
+  | "rate_limited"
+  | "update_required"
+  | "invalid_message"
+  | "unknown";
 
 /**
  * Reaction on a chat message
@@ -290,10 +303,12 @@ export interface SessionSnapshot {
   joining_code: string | null;
   /** Why `phase` is "error" */
   error: string | null;
+  error_code?: RefusalCode | null;
   room: SessionRoom | null;
   /** Getting the signaling connection back after it dropped in a room */
   signaling_reconnect: "idle" | "reconnecting" | "failed";
   signaling_reconnect_error: string | null;
+  signaling_reconnect_error_code?: RefusalCode | null;
   /** The participants there is an audio link to, in the order the links were opened */
   streaming_peer_ids: string[];
   /** The first of `streaming_peer_ids`: in a room of two, the participant the audio goes to */
@@ -305,6 +320,14 @@ export const SESSION_CHANGED = "session:changed";
 
 /** Event carrying something about helping with settings that the screen shows */
 export const SESSION_SETTINGS_HELP = "session:settings-help";
+
+/** Event saying that an invite link is waiting to be taken */
+export const INVITE_LINK_ARRIVED = "invite-link:arrived";
+
+/** Takes the invite link that is waiting, as the OS handed it over: the next call does not return it. Empty when there is none */
+export async function inviteLinkTake(): Promise<string[]> {
+  return invoke("invite_link_take");
+}
 
 /** The session as it is */
 export async function sessionGet(): Promise<SessionSnapshot> {
@@ -357,7 +380,7 @@ export interface RecordingEnded {
   /** The microphone's file, if it was recorded on its own */
   self_file_name: string | null;
   seconds: number;
-  /** Stereo frames missing from the file because the disk writer fell behind */
+  /** Stereo frames missing from the file: the writer fell behind, or a device was switched */
   dropped_frames: number;
   /** The same for the microphone's own file; 0 when it was not recorded */
   self_dropped_frames: number;
@@ -1068,6 +1091,14 @@ export const UPDATE_AVAILABLE = "update:available";
  */
 export async function updateNoticeGet(): Promise<string | null> {
   return (await invoke<string | null | undefined>("update_notice_get")) ?? null;
+}
+
+/**
+ * The name the settings file was kept under at startup because some or all of it
+ * could not be read, or `null` when all of it was.
+ */
+export async function configSetAsideFileGet(): Promise<string | null> {
+  return (await invoke<string | null | undefined>("config_get_set_aside_file")) ?? null;
 }
 
 /** What this build can do about a newer release: nothing (a development or self-built build), tell the person (a package that cannot replace itself), or install it */

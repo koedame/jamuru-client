@@ -3502,8 +3502,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn when_the_link_is_up_only_the_audio_sent_since_is_played_and_the_latency_info_is_kept()
-    {
+    async fn when_a_peer_was_sending_before_the_link_is_up_what_it_sends_since_is_played_and_its_latency_info_is_kept(
+    ) {
         let mut conn1 = conn().await;
         let mut conn2 = conn().await;
         trust_each_other(&mut conn1, &mut conn2);
