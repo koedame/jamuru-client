@@ -437,6 +437,19 @@ impl Help {
         Ok(out)
     }
 
+    pub fn close_helpers_window(&mut self) -> Vec<Out> {
+        let Some(peer) = self.giving.as_ref().map(Giving::peer) else {
+            return Vec::new();
+        };
+        let mut out = self.stop(Role::Helper).unwrap_or_default();
+        out.push(Out::Event(HelpEvent::Ended {
+            role: Role::Helper,
+            peer,
+            reason: EndReason::Stopped,
+        }));
+        out
+    }
+
     /// A help message arrived from `from` (stamped by the server, so it is who
     /// it says), whose room name is `from_name`.
     ///
@@ -1139,6 +1152,24 @@ mod tests {
             assert!(events(&out).is_empty(), "{:?}", out);
             assert_eq!(sent(&out).len(), 1, "the other side is still told");
         }
+    }
+
+    #[test]
+    fn closing_the_helpers_window_stops_the_help_and_tells_the_ui_once() {
+        let (mut helper, _, _, helped_id) = active();
+
+        let closed = helper.close_helpers_window();
+
+        assert_eq!(sent(&closed).len(), 1, "the other side is told");
+        assert_eq!(
+            events(&closed),
+            vec![HelpEvent::Ended {
+                role: Role::Helper,
+                peer: helped_id,
+                reason: EndReason::Stopped,
+            }]
+        );
+        assert!(helper.close_helpers_window().is_empty());
     }
 
     /// Two participants can help each other at the same time; stopping one
