@@ -8,6 +8,8 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use cpal::SupportedBufferSize;
+
 /// Which sizes between a driver's `min` and `max` it accepts (ASIO's
 /// `granularity`).
 #[cfg(any(target_os = "windows", test))]
@@ -61,6 +63,38 @@ pub(crate) fn fit(requested: i32, min: i32, max: i32, preferred: i32, steps: Ste
         }
         _ => max,
     }
+}
+
+/// The period to ask a device for, given the ranges it offers for the way it
+/// is being opened: `requested` when a range takes it (or the device does not
+/// say), otherwise the nearest end of a range, the longer one when two are
+/// equally near.
+///
+/// ALSA's `dmix` and `dsnoop` (the system default on a Linux without PipeWire
+/// or PulseAudio) run at the one period they were set up with, and `cpal`
+/// refuses to open them at any other.
+pub(crate) fn period_the_device_takes(
+    requested: u32,
+    offered: impl IntoIterator<Item = SupportedBufferSize>,
+) -> u32 {
+    let mut nearest: Option<u32> = None;
+    for size in offered {
+        let SupportedBufferSize::Range { min, max } = size else {
+            continue;
+        };
+        if min == 0 || max < min {
+            continue;
+        }
+        let fitted = requested.clamp(min, max);
+        let closer = |best: u32| {
+            let (new, old) = (fitted.abs_diff(requested), best.abs_diff(requested));
+            new < old || (new == old && fitted > best)
+        };
+        if nearest.is_none_or(closer) {
+            nearest = Some(fitted);
+        }
+    }
+    nearest.unwrap_or(requested)
 }
 
 /// The size the running ASIO session opened at, in frames; 0 while none runs.
@@ -128,6 +162,45 @@ mod tests {
     fn a_driver_range_that_makes_no_sense_opens_at_the_preferred_size() {
         assert_eq!(fit(32, 0, 0, 256, Steps::Any), 256);
         assert_eq!(fit(32, 512, 64, 256, Steps::Any), 256);
+    }
+
+    fn range(min: u32, max: u32) -> SupportedBufferSize {
+        SupportedBufferSize::Range { min, max }
+    }
+
+    #[test]
+    fn when_the_device_runs_at_one_period_only_it_is_asked_for_that_period() {
+        assert_eq!(period_the_device_takes(64, [range(1024, 1024)]), 1024);
+        assert_eq!(period_the_device_takes(256, [range(128, 128)]), 128);
+    }
+
+    #[test]
+    fn when_a_range_takes_the_request_it_is_asked_for_as_it_is() {
+        assert_eq!(
+            period_the_device_takes(64, [range(1024, 1024), range(32, 2048)]),
+            64
+        );
+    }
+
+    #[test]
+    fn when_no_range_takes_the_request_the_nearest_end_is_asked_for() {
+        assert_eq!(
+            period_the_device_takes(64, [range(1024, 4096), range(256, 512)]),
+            256
+        );
+        assert_eq!(
+            period_the_device_takes(96, [range(16, 64), range(128, 512)]),
+            128
+        );
+    }
+
+    #[test]
+    fn when_the_device_does_not_say_what_it_takes_the_request_is_kept() {
+        assert_eq!(period_the_device_takes(64, []), 64);
+        assert_eq!(
+            period_the_device_takes(64, [SupportedBufferSize::Unknown, range(0, 0)]),
+            64
+        );
     }
 
     #[test]

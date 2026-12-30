@@ -374,6 +374,16 @@ where
     }
 }
 
+/// The fewest frames a capture ring holds. A device can deliver far more than a
+/// frame at a time (ALSA's `dsnoop` runs at 1024), and a ring that cannot take
+/// a whole delivery drops all of it.
+const MIN_CAPTURE_RING_FRAMES: usize = 8192;
+
+/// Frames a capture ring holds for a session of `frame_size`
+pub(crate) fn capture_ring_frames(frame_size: usize) -> usize {
+    (32 * frame_size).max(MIN_CAPTURE_RING_FRAMES)
+}
+
 /// Captured audio waiting to be sent, and how many interleaved channels each
 /// frame of it has.
 pub struct CaptureRing {
@@ -473,7 +483,8 @@ pub fn start_capture_ring(
     let mut failure = AudioError::DeviceNotFound("no way to open the input was tried".into());
     for picks in capture_attempts(left, right, wanted) {
         let channels = picks.len() as u16;
-        let (mut producer, consumer) = RingBuffer::<f32>::new(32 * frame_size * channels as usize);
+        let (mut producer, consumer) =
+            RingBuffer::<f32>::new(capture_ring_frames(frame_size) * channels as usize);
         let mut monitor_tap = monitor.tap();
         let mut recording_a = recording.map(|feed| feed.tap_a());
         let level = input_level.clone();
@@ -679,6 +690,14 @@ mod tests {
             .iter()
             .find(|p| p.side == DeviceSide::Input)
             .map(|p| p.trouble)
+    }
+
+    #[test]
+    fn when_the_device_delivers_far_more_than_a_frame_the_capture_ring_still_takes_it() {
+        const DELIVERY: usize = 1024;
+
+        assert!(capture_ring_frames(32) >= 8 * DELIVERY);
+        assert!(capture_ring_frames(64) >= 8 * DELIVERY);
     }
 
     #[test]

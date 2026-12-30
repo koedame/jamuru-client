@@ -358,6 +358,7 @@ pub(super) async fn run(
                         );
                         return Err(SessionError::Playback(e.to_string()));
                     }
+                    monitor.set_output_period(playback_engine.playback_period());
                     tracing::info!("Playback started on {:?}", output_id);
                 }
             }
@@ -422,19 +423,22 @@ pub(super) async fn run(
         let probe = probe.clone();
         move |engine: &mut AudioEngine| {
             engine.stop_playback();
-            start_playout(engine, device.as_ref(), channels, stereo_frame_size, || {
-                playout_source(
-                    mix.clone(),
-                    master_volume.clone(),
-                    output_level.clone(),
-                    monitor.clone(),
-                    output_limiter.fresh(),
-                    recording_feed
-                        .as_deref()
-                        .map(|feed| (feed.tap_b(), feed.tap_c())),
-                    probe.clone(),
-                )
-            })
+            let started =
+                start_playout(engine, device.as_ref(), channels, stereo_frame_size, || {
+                    playout_source(
+                        mix.clone(),
+                        master_volume.clone(),
+                        output_level.clone(),
+                        monitor.clone(),
+                        output_limiter.fresh(),
+                        recording_feed
+                            .as_deref()
+                            .map(|feed| (feed.tap_b(), feed.tap_c())),
+                        probe.clone(),
+                    )
+                });
+            monitor.set_output_period(engine.playback_period());
+            started
         }
     };
 

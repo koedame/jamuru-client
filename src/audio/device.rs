@@ -297,6 +297,56 @@ pub(crate) fn open_sample_format(
     chosen.unwrap_or(cpal::SampleFormat::F32)
 }
 
+/// The period, in frames, to open `device` with when `requested` frames are
+/// wanted, at `channels` channels, `sample_rate` Hz and `format`.
+///
+/// Only Linux moves it (see [`super::buffer_fit::period_the_device_takes`]):
+/// elsewhere the system takes a request it cannot meet as it is.
+pub(crate) fn open_period(
+    device: &cpal::Device,
+    input: bool,
+    channels: u16,
+    sample_rate: u32,
+    format: cpal::SampleFormat,
+    requested: u32,
+) -> u32 {
+    if !cfg!(target_os = "linux") {
+        return requested;
+    }
+    let offered = |config: cpal::SupportedStreamConfigRange| {
+        (config.channels() == channels
+            && config.sample_format() == format
+            && config.min_sample_rate() <= sample_rate
+            && sample_rate <= config.max_sample_rate())
+        .then(|| *config.buffer_size())
+    };
+    let sizes: Vec<_> = if input {
+        device
+            .supported_input_configs()
+            .into_iter()
+            .flatten()
+            .filter_map(offered)
+            .collect()
+    } else {
+        device
+            .supported_output_configs()
+            .into_iter()
+            .flatten()
+            .filter_map(offered)
+            .collect()
+    };
+    let period = super::buffer_fit::period_the_device_takes(requested, sizes);
+    if period != requested {
+        tracing::info!(
+            "The {} device does not take a period of {} frames, so it opens with {}",
+            if input { "input" } else { "output" },
+            requested,
+            period
+        );
+    }
+    period
+}
+
 /// The sample rate to open `input` devices at: `wanted` when the device offers
 /// it with at least `needed` channels, otherwise the offered rate nearest to
 /// it (the higher one when two are equally near). A device that does not say

@@ -1,7 +1,7 @@
 //! Audio engine for capture and playback
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,8 +13,8 @@ use tracing::{debug, error, info, warn};
 use super::alsa_card::{writes_straight_to_full_speed_usb, PROC_ASOUND};
 use super::channels::{pick_channels, place_stereo, smallest_channel_count, OutputRoute};
 use super::device::{
-    display_name, input_open_rate, offered_channel_counts, open_sample_format, output_open_rate,
-    resolve_input_device, resolve_output_device, AudioDeviceId,
+    display_name, input_open_rate, offered_channel_counts, open_period, open_sample_format,
+    output_open_rate, resolve_input_device, resolve_output_device, AudioDeviceId,
 };
 use super::driver::{StreamHost, OPEN_TIMEOUT};
 use super::error::AudioError;
@@ -25,8 +25,8 @@ use super::playout::widest_frame_samples;
 use super::resampler::{CaptureResampler, ResamplerError};
 use super::sample_format::{converting_input, converting_output, format_name};
 use super::wasapi_mode::{
-    next_note, note_opened, note_raised_output_period, opened_through_wasapi, standard_period_us,
-    Noted, NotedPeriod, OpenedWay, WasapiMode,
+    next_note, note_opened, note_raised_period, opened_through_wasapi, standard_period_us, Noted,
+    NotedPeriod, OpenedWay, WasapiMode,
 };
 
 /// Events that can occur during audio streaming
@@ -186,6 +186,8 @@ pub struct AudioEngine {
     capture_picks: Vec<usize>,
     // Device channels the stereo playback is written to
     playback_route: OutputRoute,
+    // The period the playback stream opened last was given, in frames
+    playback_period: Arc<AtomicU32>,
     // Event sender for device change notifications
     event_tx: Option<Sender<AudioEvent>>,
     // Counts the passes of the device callbacks of the streams this engine opens
@@ -204,8 +206,15 @@ impl AudioEngine {
             open_timeout: OPEN_TIMEOUT,
             running: Arc::new(AtomicBool::new(false)),
             event_tx: None,
+            playback_period: Arc::new(AtomicU32::new(0)),
             heartbeat: Heartbeat::default(),
         }
+    }
+
+    /// The frames the playback device asks for at a time, as the stream
+    /// opened last was set up; 0 before any was.
+    pub fn playback_period(&self) -> u32 {
+        self.playback_period.load(Ordering::Relaxed)
     }
 
     /// The count of device callback passes, for telling a stream that has
@@ -388,10 +397,19 @@ impl AudioEngine {
             // the rate it offers, and converted below
             let device_rate = input_open_rate(&device, sample_rate, needed);
             let device_channels = open_channel_count(&device, true, device_rate, needed) as usize;
+            let format = open_sample_format(&device, true, device_channels as u16, device_rate);
+            let period = open_period(
+                &device,
+                true,
+                device_channels as u16,
+                device_rate,
+                format,
+                frame_size,
+            );
             let stream_config = StreamConfig {
                 channels: device_channels as u16,
                 sample_rate: device_rate,
-                buffer_size: cpal::BufferSize::Fixed(frame_size),
+                buffer_size: cpal::BufferSize::Fixed(period),
             };
             let mut deliver = capture_delivery(
                 callback,
@@ -400,15 +418,14 @@ impl AudioEngine {
                     device_rate,
                     device_channels,
                     sample_rate,
-                    frame_size,
+                    frame_size: period,
                 },
                 heartbeat,
                 serial,
             )?;
 
             // Callback is moved directly (no Arc) - allows FnMut without Sync requirement
-            let format = open_sample_format(&device, true, device_channels as u16, device_rate);
-            let scratch = frame_size as usize * device_channels * 4;
+            let scratch = period as usize * device_channels * 4;
             let deliver = move |data: &[f32]| {
                 super::priority::promote_callback_thread("capture");
                 deliver(data);
@@ -456,7 +473,10 @@ impl AudioEngine {
             debug!("Capture opened with {} device channel(s)", device_channels);
             Ok(HeldStream::Cpal {
                 _stream: stream,
-                _period: None,
+                _period: (period > frame_size).then(|| {
+                    let period_us = u64::from(period) * 1_000_000 / u64::from(device_rate);
+                    note_raised_period(DeviceSide::Input, note, period_us as u32)
+                }),
                 _way: through_wasapi.then(|| {
                     note_opened(
                         DeviceSide::Input,
@@ -552,6 +572,8 @@ impl AudioEngine {
             );
         }
         let wanted = device_id.cloned();
+        let opened_period = self.playback_period.clone();
+        opened_period.store(period, Ordering::Relaxed);
         let err_fn = self.stream_error_handler();
         #[cfg(target_os = "windows")]
         let on_fault =
@@ -643,6 +665,16 @@ impl AudioEngine {
             let device_rate = output_open_rate(&device, sample_rate, route.channels_needed());
             let device_channels =
                 open_channel_count(&device, false, device_rate, route.channels_needed()) as usize;
+            let format = open_sample_format(&device, false, device_channels as u16, device_rate);
+            let period = open_period(
+                &device,
+                false,
+                device_channels as u16,
+                device_rate,
+                format,
+                period,
+            );
+            opened_period.store(period, Ordering::Relaxed);
             let stream_config = StreamConfig {
                 channels: device_channels as u16,
                 sample_rate: device_rate,
@@ -662,7 +694,6 @@ impl AudioEngine {
                 serial,
             )?;
 
-            let format = open_sample_format(&device, false, device_channels as u16, device_rate);
             let scratch = period as usize * device_channels * 4;
             let deliver = move |data: &mut [f32]| {
                 super::priority::promote_callback_thread("playback");
@@ -712,7 +743,7 @@ impl AudioEngine {
                 _stream: stream,
                 _period: (period > frame_size).then(|| {
                     let period_us = u64::from(period) * 1_000_000 / u64::from(device_rate);
-                    note_raised_output_period(note, period_us as u32)
+                    note_raised_period(DeviceSide::Output, note, period_us as u32)
                 }),
                 _way: through_wasapi.then(|| {
                     note_opened(
@@ -791,7 +822,7 @@ struct Shape {
     device_rate: u32,
     device_channels: usize,
     sample_rate: u32,
-    /// Capture: the session's frame size. Playback: the device's period.
+    /// The frames the device delivers or asks for at a time
     frame_size: u32,
 }
 
