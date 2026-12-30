@@ -7,7 +7,7 @@
  * one operation at a time.
  */
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterAll, beforeAll, beforeEach, vi } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 
 import i18n from '../i18n';
@@ -25,8 +25,6 @@ import type {
 const invoke = vi.hoisted(() => vi.fn());
 /** What the screen listens for, by event name. */
 const listeners = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => void>());
-/** The handler the deep-link plugin was given, for a link that arrives while running. */
-const openUrl = vi.hoisted(() => ({ handler: null as null | ((urls: string[]) => void) }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 /** How many times the chat panel has been drawn. */
@@ -51,13 +49,6 @@ vi.mock('@tauri-apps/api/event', () => ({
   emit: vi.fn(),
   emitTo: vi.fn(),
 }));
-vi.mock('@tauri-apps/plugin-deep-link', () => ({
-  getCurrent: vi.fn(() => Promise.resolve(null)),
-  onOpenUrl: vi.fn((handler: (urls: string[]) => void) => {
-    openUrl.handler = handler;
-    return Promise.resolve(() => {});
-  }),
-}));
 
 function snapshot(changes: Partial<SessionSnapshot> = {}): SessionSnapshot {
   return {
@@ -70,6 +61,8 @@ function snapshot(changes: Partial<SessionSnapshot> = {}): SessionSnapshot {
     room: null,
     signaling_reconnect: 'idle',
     signaling_reconnect_error: null,
+    signaling_reconnect_error_code: null,
+    error_code: null,
     streaming_peer_ids: [],
     streaming_peer_id: null,
     ...changes,
@@ -167,6 +160,10 @@ function roomOfThree(): SessionSnapshot {
 let savedConfig: { peer_name: string; ask_name_on_entry: boolean } | undefined;
 /** The newer release the backend says it found, for `update_notice_get`. */
 let newerRelease: string | null;
+/** What the backend says the settings file was kept as, for `config_get_set_aside_file`. */
+let setAsideFile: string | null;
+/** The invite link the backend holds until the screen takes it, for `invite_link_take`. */
+let waitingLink: string[];
 /** Commands the screen sent to the backend, in order, with their arguments. */
 let calls: Array<{ cmd: string; args: Record<string, unknown> | undefined }>;
 
@@ -181,6 +178,12 @@ function faders(changes: Partial<MixerSnapshot> = {}): MixerSnapshot {
 
 function callsTo(cmd: string) {
   return calls.filter((c) => c.cmd === cmd);
+}
+
+/** The OS hands a link to the backend, which holds it and says so. */
+function openLink(url: string) {
+  waitingLink = [url];
+  act(() => listeners.get('invite-link:arrived')?.({ payload: null }));
 }
 
 /** The backend announces a new state of the session. */
@@ -201,10 +204,11 @@ beforeEach(() => {
   statusLinks = null;
   statusAudioQuality = null;
   newerRelease = null;
+  setAsideFile = null;
   savedConfig = undefined;
   current = snapshot();
   mixerNow = faders();
-  openUrl.handler = null;
+  waitingLink = [];
   listeners.clear();
   invoke.mockReset();
   invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
@@ -212,6 +216,8 @@ beforeEach(() => {
     switch (cmd) {
       case 'session_get':
         return current;
+      case 'invite_link_take':
+        return waitingLink.splice(0);
       case 'mixer_get':
       case 'mixer_set_local_volume':
       case 'mixer_set_local_pan':
@@ -223,6 +229,8 @@ beforeEach(() => {
         return newerRelease;
       case 'config_load':
         return savedConfig;
+      case 'config_get_set_aside_file':
+        return setAsideFile;
       case 'streaming_status': {
         const peers =
           statusLinks ??
@@ -312,6 +320,21 @@ describe('MainScreen の接続の表示', () => {
     fireEvent.click(screen.getByTestId('connection-panel-join'));
 
     await waitFor(() => expect(callsTo('session_join').map((c) => c.args)).toEqual([{ code: 'ABC234XYZ' }]));
+  });
+
+  it('更新を入れているために参加が断られたとき、その理由を出すこと', async () => {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === 'session_join' ? Promise.reject('An update is being installed') : answer(command, args)
+    );
+    render(<MainScreen />);
+
+    fireEvent.change(await screen.findByTestId('connection-panel-invite-code'), {
+      target: { value: 'ABC234XYZ' },
+    });
+    fireEvent.click(screen.getByTestId('connection-panel-join'));
+
+    expect(await screen.findByText(/A new version is being installed/)).toBeTruthy();
   });
 
   it('サーバーがテストルームを示しているとき、そのコードへのショートカットを出すこと', async () => {
@@ -607,6 +630,28 @@ describe('MainScreen の参加者ごとの接続の表示', () => {
     expect(screen.getAllByTestId('peer-link-detail')).toHaveLength(1);
   });
 
+  it('3 人のルームで一方の行を押したとき、その人との接続で使っている自分の入力・出力・受信バッファを出すこと', async () => {
+    current = roomOfThree();
+    statusLinks = [
+      withBuffers(link('b', 'connected', { up: 4, down: 6 }), {
+        capture: 0.5, playback: 0.6, jitter: 3, peerCapture: 7,
+      }),
+      withBuffers(link('c', 'connected', { up: 21, down: 23 }), {
+        capture: 1.5, playback: 2.5, jitter: 8, peerCapture: 9,
+      }),
+    ];
+
+    render(<MainScreen />);
+    await waitFor(() => expect(row('Ben')).toHaveTextContent('↑21ms↓23ms'));
+
+    fireEvent.click(within(row('Ben')).getByTestId('participant-toggle'));
+
+    const dialog = screen.getByTestId('peer-link-dialog');
+    expect(within(dialog).getByTestId('detail-you-input')).toHaveTextContent('1.5ms');
+    expect(within(dialog).getByTestId('detail-you-output')).toHaveTextContent('2.5ms');
+    expect(within(dialog).getByTestId('detail-you-jitter')).toHaveTextContent('8.0ms');
+  });
+
   it('内訳を開いたとき、参加者の行の中には内訳を出さないこと', async () => {
     current = inRoom();
     statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
@@ -784,6 +829,104 @@ describe('MainScreen の参加者ごとの接続の表示', () => {
   });
 });
 
+/** `link` to Aki with the network readings changed, as the backend reports them */
+function linkToAki(network: Partial<NonNullable<PeerLinkStatus['network']>>): PeerLinkStatus {
+  const base = link('b', 'connected', { up: 4, down: 6 });
+  return { ...base, network: { ...base.network!, ...network } };
+}
+
+describe('MainScreen の足もとの接続品質の表示', () => {
+  it.each([
+    ['good', 'Good'],
+    ['fair', 'Fair'],
+    ['poor', 'Poor'],
+  ] as const)('バックエンドの判定が %s のとき、足もとの接続表示がその判定を示すこと', async (quality, word) => {
+    current = inRoom();
+    statusLinks = [linkToAki({ quality })];
+
+    render(<MainScreen />);
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveAccessibleName(`Connected (${word})`)
+    );
+    expect(screen.getByRole('status')).toHaveClass(`connection-indicator--quality-${quality}`);
+  });
+
+  it('往復をまだ測っておらず判定が無いとき、足もとの接続表示は判定の段階を示さないこと', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ rtt_ms: 0, quality: null })];
+
+    render(<MainScreen />);
+    await waitFor(() => expect(screen.getByTestId('participant-latency')).toBeInTheDocument());
+
+    expect(screen.getByRole('status')).toHaveAccessibleName('Connected');
+    expect(screen.getByRole('status').className).not.toContain('connection-indicator--quality-');
+  });
+});
+
+describe('MainScreen の帯域の知らせ', () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage('ja');
+  });
+
+  afterAll(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('相手のパケットが届かず帯域が不足と判定されたとき、「帯域が不足しています」と知らせること', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ bandwidth_status: 'insufficient' })];
+
+    render(<MainScreen />);
+
+    expect(await screen.findByText(/帯域が不足しています/)).toBeInTheDocument();
+  });
+
+  it('帯域が不足と知らせるとき、設定の変更を呼ばないこと', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ bandwidth_status: 'insufficient' })];
+
+    render(<MainScreen />);
+    await screen.findByText(/帯域が不足しています/);
+
+    expect(callsTo('settings_change')).toHaveLength(0);
+  });
+
+  it('帯域の余裕が少ないと判定されたとき、余裕が少ないことを知らせること', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ bandwidth_status: 'marginal' })];
+
+    render(<MainScreen />);
+
+    expect(await screen.findByText('帯域の余裕が少なくなっています')).toBeInTheDocument();
+  });
+
+  it('接続した直後で帯域の判定がまだ無いとき、帯域の知らせを出さないこと', async () => {
+    current = inRoom();
+    statusLinks = [linkToAki({ bandwidth_status: null })];
+
+    render(<MainScreen />);
+    await waitFor(() => expect(screen.getByTestId('participant-latency')).toBeInTheDocument());
+
+    expect(screen.queryByText(/帯域/)).not.toBeInTheDocument();
+  });
+
+  it.each(['insufficient', 'marginal'] as const)(
+    '%s と知らせたあとで受信が途絶えたとき、パケットが届いていないと出し、直前の帯域の知らせを消すこと',
+    async (before) => {
+      current = inRoom();
+      statusLinks = [linkToAki({ bandwidth_status: before })];
+
+      render(<MainScreen />);
+      await screen.findByText(/帯域/);
+      statusLinks = [linkToAki({ bandwidth_status: 'no_signal' })];
+
+      expect(await screen.findByText('相手からパケットが届いていません')).toBeInTheDocument();
+      expect(screen.queryByText(/帯域/)).not.toBeInTheDocument();
+    }
+  );
+});
+
 describe('MainScreen の新しい版の知らせ', () => {
   it('自分で入れ替えられない配布形態が新しい版を見つけているとき、その版を入れ直すよう知らせること', async () => {
     newerRelease = '1.2.3';
@@ -817,6 +960,32 @@ describe('MainScreen の新しい版の知らせ', () => {
     await waitFor(() => expect(callsTo('session_get').length).toBeGreaterThan(0));
     expect(callsTo('update_notice_get')).toHaveLength(0);
     expect(screen.queryByText(/is out/)).not.toBeInTheDocument();
+  });
+});
+
+describe('MainScreen の設定を初期値に戻した知らせ', () => {
+  it('設定ファイルを読み切れず別名で残したとき、その名前を添えて知らせること', async () => {
+    setAsideFile = 'config.toml.bak';
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('settings-reset-notice')).toHaveTextContent('kept as config.toml.bak');
+  });
+
+  it('設定ファイルをすべて読めたとき、知らせは出さないこと', async () => {
+    render(<MainScreen />);
+
+    await waitFor(() => expect(callsTo('config_get_set_aside_file')).toHaveLength(1));
+    expect(screen.queryByTestId('settings-reset-notice')).not.toBeInTheDocument();
+  });
+
+  it('手伝っている画面のとき、尋ねないこと', async () => {
+    setAsideFile = 'config.toml.bak';
+
+    render(<MainScreen helper={{ name: 'Aki' }} />);
+
+    await waitFor(() => expect(callsTo('session_get').length).toBeGreaterThan(0));
+    expect(callsTo('config_get_set_aside_file')).toHaveLength(0);
   });
 });
 
@@ -1068,13 +1237,13 @@ describe('MainScreen の招待リンク', () => {
   async function withConnection() {
     render(<MainScreen />);
     await screen.findByTestId('connection-panel-create-room');
-    await waitFor(() => expect(openUrl.handler).not.toBeNull());
+    await waitFor(() => expect(listeners.has('invite-link:arrived')).toBe(true));
   }
 
   it('招待リンクが届いたとき、そのコードをミュートで入る指定を付けて session_join を呼ぶこと', async () => {
     await withConnection();
 
-    act(() => openUrl.handler!(['jamuru://join/abc234xyz']));
+    openLink('jamuru://join/abc234xyz');
 
     await waitFor(() =>
       expect(callsTo('session_join').map((c) => c.args)).toEqual([
@@ -1086,7 +1255,7 @@ describe('MainScreen の招待リンク', () => {
   it('コードが壊れた招待リンクが届いたとき、エラーを出して参加しないこと', async () => {
     await withConnection();
 
-    act(() => openUrl.handler!(['jamuru://join/nope']));
+    openLink('jamuru://join/nope');
 
     expect(await screen.findByTestId('connection-panel-error')).toHaveTextContent(
       `${i18n.t('error.invite.invalidLink.title')}: ${i18n.t('error.invite.invalidLink.message')}`
@@ -1094,30 +1263,127 @@ describe('MainScreen の招待リンク', () => {
     expect(callsTo('session_join')).toHaveLength(0);
   });
 
-  it('サーバーへの接続が失敗したあとに壊れた招待リンクが届いたとき、招待リンクの見出しの下に接続の失敗の文を出さないこと', async () => {
+  it('失敗したあとに壊れた招待リンクが届いたとき、招待リンクのエラーに前の失敗の文を混ぜないこと', async () => {
     await withConnection();
-    const deliver = openUrl.handler!;
-    announce(
-      snapshot({ revision: 2, phase: 'error', connection_id: null, error: 'Connect failed: HTTP error: 530' })
-    );
-    expect(await screen.findByTestId('connection-panel-server-error-detail')).toHaveTextContent('530');
+    announce(snapshot({ revision: 2, phase: 'error', error: 'Connect failed: HTTP error: 530' }));
+    const failure = (await screen.findByTestId('connection-panel-error')).textContent!;
 
-    act(() => deliver(['jamuru://join/nope']));
+    openLink('jamuru://join/nope');
 
-    expect(screen.getByTestId('connection-panel-server-error')).toHaveTextContent(
-      i18n.t('error.invite.invalidLink.title')
+    await waitFor(() =>
+      expect(screen.getByTestId('connection-panel-error')).toHaveTextContent(
+        i18n.t('error.invite.invalidLink.title')
+      )
     );
-    expect(screen.queryByTestId('connection-panel-server-error-detail')).toBeNull();
+    expect(screen.getByTestId('connection-panel-error')).not.toHaveTextContent(failure);
   });
 
-  it('サーバーに繋がっていないとき、リンクの受け取りを登録しないこと', async () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const joins = () => callsTo('session_join').map((c) => c.args);
+  const ownMute = async () => {
+    const strips = await screen.findAllByTestId('channel-strip');
+    return within(strips[0]).getByTestId('channel-mute');
+  };
+
+  it('サーバーに繋がっていないとき、リンクを受け取らずに待たせること', async () => {
     current = snapshot({ phase: 'connecting_server', connection_id: null });
+    waitingLink = ['jamuru://join/abc234xyz'];
 
     render(<MainScreen />);
     await screen.findByTestId('connection-panel-loading');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
 
-    expect(openUrl.handler).toBeNull();
+    expect(callsTo('invite_link_take')).toHaveLength(0);
+    expect(joins()).toHaveLength(0);
+  });
+
+  it('繋がる前にリンクが届いたとき、繋がったあとに 1 回だけ入ること', async () => {
+    current = snapshot({ phase: 'connecting_server', connection_id: null });
+    waitingLink = ['jamuru://join/abc234xyz'];
+    render(<MainScreen />);
+    await screen.findByTestId('connection-panel-loading');
+    await waitFor(() => expect(listeners.has('session:changed')).toBe(true));
+
+    announce(snapshot({ revision: 2 }));
+
+    await waitFor(() => expect(joins()).toEqual([{ code: 'ABC234XYZ', muted: true }]));
+    await settle();
+    expect(joins()).toHaveLength(1);
+  });
+
+  it('リンクで入ったあとに接続が切れて戻ったとき、入室の呼び出しが 1 回のままなこと', async () => {
+    waitingLink = ['jamuru://join/abc234xyz'];
+    render(<MainScreen />);
+    await waitFor(() => expect(joins()).toHaveLength(1));
+
+    announce(snapshot({ revision: 2, phase: 'connecting_server', connection_id: null }));
+    announce(snapshot({ revision: 3, connection_id: 2 }));
+    await settle();
+
+    expect(joins()).toHaveLength(1);
+  });
+
+  it('ルームの中で接続が切れて戻ったとき、ミュートの表示が変わらず、入室も呼ばれないこと', async () => {
+    waitingLink = ['jamuru://join/abc234xyz'];
+    render(<MainScreen />);
+    await waitFor(() => expect(joins()).toHaveLength(1));
+    announce(inRoom({ revision: 2 }));
+    fireEvent.click(await ownMute());
+    await waitFor(() => expect(callsTo('streaming_set_mute').map((c) => c.args)).toEqual([{ muted: false }]));
+
+    announce(inRoom({ revision: 3, connection_id: null, signaling_reconnect: 'reconnecting' }));
+    announce(inRoom({ revision: 4, connection_id: 2 }));
+    await settle();
+
+    expect(await ownMute()).toHaveAttribute('aria-pressed', 'false');
+    expect(joins()).toHaveLength(1);
+  });
+
+  it('ルームの中で招待リンクが届いたとき、開かなかった知らせを出し、退室しても入室しないこと', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+    await waitFor(() => expect(listeners.has('invite-link:arrived')).toBe(true));
+
+    openLink('jamuru://join/abc234xyz');
+
+    expect(await screen.findByText(i18n.t('notification.inviteLinkInRoom'))).toBeInTheDocument();
+    announce(snapshot({ revision: 2 }));
+    await settle();
+    expect(joins()).toHaveLength(0);
+  });
+
+  it('リンクからの入室に失敗したとき、ミュートの表示が元に戻ること', async () => {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'session_join') {
+        calls.push({ cmd, args });
+        throw new Error('room not found');
+      }
+      // The backend has put the mute back to what it was
+      if (cmd === 'streaming_status') return { ...((await answer(cmd, args)) as object), is_muted: false };
+      return answer(cmd, args);
+    });
+    waitingLink = ['jamuru://join/abc234xyz'];
+    render(<MainScreen />);
+    await waitFor(() => expect(joins()).toHaveLength(1));
+    await settle();
+
+    announce(inRoom({ revision: 2 }));
+
+    expect(await ownMute()).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('リンクの受け取りに失敗したとき、画面はそのまま使えること', async () => {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'invite_link_take') throw new Error('no runtime');
+      return answer(cmd, args);
+    });
+
+    render(<MainScreen />);
+
+    fireEvent.click(await screen.findByTestId('connection-panel-create-room'));
+    await waitFor(() => expect(callsTo('session_create')).toHaveLength(1));
   });
 });
 
@@ -1218,9 +1484,9 @@ describe('MainScreen の入室前の名前の確認', () => {
     savedConfig = { peer_name: 'Aki', ask_name_on_entry: true };
     render(<MainScreen />);
     await screen.findByTestId('connection-panel-create-room');
-    await waitFor(() => expect(openUrl.handler).not.toBeNull());
+    await waitFor(() => expect(listeners.has('invite-link:arrived')).toBe(true));
 
-    act(() => openUrl.handler!(['jamuru://join/abc234xyz']));
+    openLink('jamuru://join/abc234xyz');
     await screen.findByRole('dialog', { name: 'Enter your name' });
     expect(callsTo('session_join')).toHaveLength(0);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Join' }));
@@ -1632,5 +1898,188 @@ describe('MainScreen のチャット欄の描き直し', () => {
     messages = [message('m1'), message('m2')];
 
     expect(await screen.findByText('hello m2', {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+});
+
+describe('MainScreen のバージョン違いと拒否の理由', () => {
+  it('音声のバージョンが違う相手がいるとき、その参加者の行にだけ理由が出ること', async () => {
+    current = inRoom();
+    current.room!.participants = [
+      { id: 'b', name: 'Aki', features: [], audio_mismatch: 'they_must_update' },
+      { id: 'c', name: 'Bo', features: [], audio_mismatch: null },
+    ];
+
+    render(<MainScreen />);
+
+    const reason = await screen.findByTestId('participant-audio-mismatch');
+    expect(reason).toHaveTextContent(
+      i18n.t('session.participant.audioMismatch.theyMustUpdate')
+    );
+    expect(reason.closest('[data-testid="participant"]')).toHaveTextContent('Aki');
+    expect(
+      screen.queryByText(i18n.t('session.audioMismatch.youMustUpdate'))
+    ).not.toBeInTheDocument();
+  });
+
+  it('自分のバージョンが古くて音声をやり取りできない相手がいるとき、行の理由に加えて更新を促す通知が出ること', async () => {
+    current = inRoom();
+    current.room!.participants = [
+      { id: 'b', name: 'Aki', features: [], audio_mismatch: 'you_must_update' },
+    ];
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('participant-audio-mismatch')).toHaveTextContent(
+      i18n.t('session.participant.audioMismatch.youMustUpdate')
+    );
+    expect(screen.getByText(i18n.t('session.audioMismatch.youMustUpdate'))).toBeInTheDocument();
+  });
+
+  it('入室が update_required で断られたとき、サーバーの文面でなく更新が必要だという文言を出すこと', async () => {
+    current = snapshot({
+      phase: 'error',
+      error: 'Signaling server refused',
+      error_code: 'update_required',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(new RegExp(i18n.t('error.update.required.message')))
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Signaling server refused/)).not.toBeInTheDocument();
+  });
+
+  it('知らないコードで断られたとき、汎用の文言にサーバーの文面を添えて出すこと', async () => {
+    current = snapshot({
+      phase: 'error',
+      error: 'Something the server says',
+      error_code: 'unknown',
+    });
+
+    render(<MainScreen />);
+
+    const shown = await screen.findByText(/Something the server says/);
+    expect(shown).toHaveTextContent(i18n.t('error.generic.title'));
+  });
+
+  it('在室中に update_required で入り直せないとき、音声が止まっていないことと更新の手順を出すこと', async () => {
+    statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Update required',
+      signaling_reconnect_error_code: 'update_required',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(i18n.t('session.signalingReconnect.updateRequired'))
+    ).toBeInTheDocument();
+    expect(i18n.t('session.signalingReconnect.updateRequired')).toMatch(/Audio is still running/);
+  });
+
+  it('在室中にルームが無くなって入り直せないとき、ルームを作り直すよう出すこと', async () => {
+    statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Room not found',
+      signaling_reconnect_error_code: 'room_not_found',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(i18n.t('session.signalingReconnect.roomGone'))
+    ).toBeInTheDocument();
+  });
+
+  it('在室中に満室で入り直せないとき、理由をサーバーの文面でなく画面の言葉で出すこと', async () => {
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Room is full (server words)',
+      signaling_reconnect_error_code: 'room_full',
+    });
+    statusLinks = [];
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(
+        i18n.t('session.signalingReconnect.failed', { reason: i18n.t('error.room.full.title') })
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('在室中に入り直せず音声のつながりも無いとき、音声が止まっていないとは言わないこと', async () => {
+    statusLinks = [];
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Update required',
+      signaling_reconnect_error_code: 'update_required',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(i18n.t('session.signalingReconnect.updateRequiredNoAudio'))
+    ).toBeInTheDocument();
+    expect(
+      i18n.t('session.signalingReconnect.updateRequiredNoAudio')
+    ).not.toMatch(/Audio is still running/);
+  });
+
+  it('音声のバージョンが違う相手がいるとき、その相手のミキサーのチャンネルは出さないこと', async () => {
+    current = inRoom();
+    current.room!.participants = [
+      { id: 'b', name: 'Aki', features: [], audio_mismatch: 'they_must_update' },
+      { id: 'c', name: 'Bo', features: [], audio_mismatch: null },
+    ];
+
+    render(<MainScreen />);
+
+    await screen.findByTestId('participant-audio-mismatch');
+    const ids = screen
+      .getAllByTestId('channel-strip')
+      .map((strip) => strip.getAttribute('data-channel-id'));
+    expect(ids).toEqual(['local', 'c']);
+  });
+
+  it.each(['room_not_found', 'update_required', 'invalid_message'] as const)(
+    'もう一度試しても通らない理由 (%s) で入り直せないとき、再接続のボタンを出さないこと',
+    async (code) => {
+      current = inRoom({
+        connection_id: null,
+        signaling_reconnect: 'failed',
+        signaling_reconnect_error: 'refused',
+        signaling_reconnect_error_code: code,
+      });
+
+      render(<MainScreen />);
+
+      await screen.findByTestId('participant');
+      expect(
+        screen.queryByRole('button', { name: i18n.t('session.reconnect.retry') })
+      ).not.toBeInTheDocument();
+    }
+  );
+
+  it('時間をおけば通る理由で入り直せないとき、再接続のボタンを出すこと', async () => {
+    current = inRoom({
+      connection_id: null,
+      signaling_reconnect: 'failed',
+      signaling_reconnect_error: 'Server is busy',
+      signaling_reconnect_error_code: 'server_busy',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByRole('button', { name: i18n.t('session.reconnect.retry') })
+    ).toBeInTheDocument();
   });
 });

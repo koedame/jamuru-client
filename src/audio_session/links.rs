@@ -505,13 +505,25 @@ mod tests {
                 AudioPreset::HighQuality.jitter_buffer_frames(),
             )
             .expect("the link starts");
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        const WHILE_CHECKED: f32 = 0.1;
+        const SINCE: f32 = 0.5;
+        for _ in 0..30 {
+            capture(&link, WHILE_CHECKED).await;
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         assert!(
             senders_of(std::slice::from_ref(&link)).is_empty(),
             "nobody has answered, so the link is not up"
         );
 
+        let heard = Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
+        let record = heard.clone();
         let mut ben = Connection::on(&their_mux).expect("their link");
+        ben.set_audio_callback(move |_, payload, _| {
+            let mut samples = [0.0f32; 256];
+            let count = crate::audio::decode_packed(&payload, &mut samples).expect("our packet");
+            record.lock().unwrap().extend(&samples[..count]);
+        });
         ben.verify_peer(&theirs, &our_key).expect("our key");
         ben.connect(our_addr).await.expect("they answer");
         let LinkStage::Checking(checking) = &mut link.stage else {
@@ -529,6 +541,26 @@ mod tests {
             1,
             "the link is sent to once its check has ended"
         );
+        for _ in 0..500 {
+            capture(&link, SINCE).await;
+            if !heard.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let heard = heard.lock().unwrap();
+        assert!(!heard.is_empty(), "the audio captured since reaches them");
+        assert!(
+            heard.iter().all(|sample| (sample - SINCE).abs() < 1e-3),
+            "audio captured while the link was checked reached them"
+        );
+    }
+
+    async fn capture(link: &Link, level: f32) {
+        for sender in senders_of(std::slice::from_ref(link)).iter() {
+            let _ = sender.lock().await.send_audio(&[level; 64], 0).await;
+        }
     }
 
     /// The delay told to the peer counts packets, not frames: a frame too big for one packet

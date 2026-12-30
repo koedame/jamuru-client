@@ -366,7 +366,7 @@ impl Store {
     }
 
     fn find(&self) -> Found {
-        let text = match fs::read_to_string(self.path(TRIAL)) {
+        let text = match read_while_replaced(&self.path(TRIAL)) {
             Ok(text) => text,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Found::Missing,
             Err(e) => return Found::Unreadable(e),
@@ -399,7 +399,7 @@ impl Store {
     }
 
     fn decision(&self, id: &str) -> Option<Decision> {
-        fs::read_to_string(self.path(&format!("{}{}", DECISION, id)))
+        read_while_replaced(&self.path(&format!("{}{}", DECISION, id)))
             .ok()
             .and_then(|word| Decision::from_word(&word))
     }
@@ -510,7 +510,7 @@ impl Store {
 
     /// The versions given up on, the latest last.
     fn rejected(&self) -> Vec<String> {
-        fs::read_to_string(self.path(REJECTED))
+        read_while_replaced(&self.path(REJECTED))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
@@ -564,7 +564,7 @@ impl Store {
     /// Whether the app began to install `version` by itself less than
     /// `within` ago.
     pub(crate) fn tried_by_itself_lately(&self, version: &str, within: Duration) -> bool {
-        let Some(noted) = fs::read_to_string(self.path(BY_ITSELF))
+        let Some(noted) = read_while_replaced(&self.path(BY_ITSELF))
             .ok()
             .and_then(|text| serde_json::from_str::<ByItself>(&text).ok())
         else {
@@ -579,7 +579,7 @@ impl Store {
 
     /// The count kept in `name`; none is 0.
     fn count(&self, name: &str) -> u32 {
-        fs::read_to_string(self.path(name))
+        read_while_replaced(&self.path(name))
             .ok()
             .and_then(|text| text.trim().parse::<u32>().ok())
             .unwrap_or(0)
@@ -598,7 +598,7 @@ impl Store {
     fn watched_by(&self, id: &str, within: Duration) -> io::Result<()> {
         let began = Instant::now();
         loop {
-            if fs::read_to_string(self.path(WATCHING)).is_ok_and(|watching| watching == id)
+            if read_while_replaced(&self.path(WATCHING)).is_ok_and(|watching| watching == id)
                 || !self.is_trial(id)
             {
                 return Ok(());
@@ -659,6 +659,27 @@ fn staged(path: &Path) -> PathBuf {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     PathBuf::from(name)
+}
+
+const REPLACING_TAKES_AT_MOST: Duration = Duration::from_millis(500);
+
+fn read_while_replaced(path: &Path) -> io::Result<String> {
+    retry_while_denied(REPLACING_TAKES_AT_MOST, || fs::read_to_string(path))
+}
+
+fn retry_while_denied<T>(
+    within: Duration,
+    mut read: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let began = Instant::now();
+    loop {
+        match read() {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && began.elapsed() < within => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            settled => return settled,
+        }
+    }
 }
 
 /// Writes `bytes` to `path` so that a reader finds the old content or the new,
@@ -1410,7 +1431,7 @@ fn roll_back(
         return Watched::GaveUp;
     }
     if store.held(CANDIDATE_LOCK) {
-        let pid = fs::read_to_string(store.path(STARTED))
+        let pid = read_while_replaced(&store.path(STARTED))
             .ok()
             .and_then(|text| text.trim().parse::<u32>().ok());
         match pid {
@@ -2477,6 +2498,51 @@ mod tests {
                 boot(&trial, None, "0.3.0", false, handed_over, false),
                 Boot::Close { reject: false }
             );
+        }
+    }
+
+    // --- reading while another process writes ---
+
+    #[test]
+    fn when_a_file_is_denied_only_while_it_is_replaced_the_read_waits_for_it() {
+        let mut denials = 3;
+        let read = retry_while_denied(Duration::from_secs(5), || {
+            if denials > 0 {
+                denials -= 1;
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            Ok("trial")
+        });
+        assert_eq!(read.unwrap(), "trial");
+    }
+
+    #[test]
+    fn when_a_file_stays_denied_the_read_gives_up_and_says_so() {
+        let read = retry_while_denied(Duration::from_millis(30), || {
+            Err::<(), _>(io::Error::from(io::ErrorKind::PermissionDenied))
+        });
+        assert_eq!(read.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn when_a_file_is_replaced_again_and_again_every_read_finds_it_whole() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("trial");
+        write_whole(&path, b"whole", false).unwrap();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = std::thread::spawn({
+            let (path, done) = (path.clone(), done.clone());
+            move || {
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = write_whole(&path, b"whole", false);
+                }
+            }
+        });
+        let reads: Vec<_> = (0..2000).map(|_| read_while_replaced(&path)).collect();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        writer.join().unwrap();
+        for read in reads {
+            assert_eq!(read.unwrap(), "whole");
         }
     }
 

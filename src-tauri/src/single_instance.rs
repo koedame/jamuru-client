@@ -35,7 +35,7 @@ pub fn plugin() -> Option<tauri::plugin::TauriPlugin<Wry>> {
         .then(|| tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
 }
 
-/// The link itself reaches the page through the deep-link plugin; this only
+/// The link itself reaches the page through `links`; this only
 /// brings the window the person is looking for to the front: the main window,
 /// or the one shown while the app updates before it opens.
 fn show_main_window(app: &AppHandle) {

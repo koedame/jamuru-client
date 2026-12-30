@@ -16,7 +16,7 @@ use super::playout::{
     PlayoutStats, WriteOutcome, ADAPT_INTERVAL, WIDEST_PACKET_SAMPLES,
 };
 use super::preset::AudioPreset;
-use super::resampler::{AudioResampler, FastResampler, ResamplerError};
+use super::resampler::{AudioResampler, CaptureResampler, FastResampler, ResamplerError};
 use super::seam::Seam;
 use super::stretch::{StretchStats, Stretcher};
 
@@ -271,9 +271,12 @@ impl ReceivePath {
             Ok(mut guard) => match guard.as_mut() {
                 Some(resampler) => match resampler.process(decoded) {
                     Ok(converted) if !converted.is_empty() => self.store(sequence, &converted),
-                    // The resampler buffers until it has a full chunk; nothing
-                    // ready is not an error.
-                    Ok(_) => true,
+                    // Nothing to store for this packet's turn, which will
+                    // have to be concealed
+                    Ok(_) => {
+                        self.flight.note(Kind::Unconverted, 0);
+                        false
+                    }
                     Err(e) => {
                         tracing::warn!("Resampling failed, playing unconverted: {}", e);
                         self.store(sequence, decoded)
@@ -564,7 +567,9 @@ impl ReceivePath {
         match FastResampler::with_channels(
             peer_rate,
             self.sample_rate,
-            self.frame_size as usize,
+            // Not our buffer size: a packet shorter than the chunk would
+            // only be gathered, leaving its own turn with nothing to play
+            CaptureResampler::CHUNK_FRAMES,
             WIRE_CHANNELS,
         ) {
             Ok(resampler) => {
@@ -966,6 +971,89 @@ mod tests {
             path.follow_peer_rate(48000),
             PeerRateChange::Passthrough
         ));
+    }
+
+    /// Plays five seconds of a peer's audio, none of it lost, through a path at
+    /// `rate` and `buffer`, reading as much as a device of that rate plays in
+    /// the same time. Returns how many frames had to be concealed.
+    fn concealed_from_a_peer(rate: u32, buffer: u32, peer_rate: u32, peer_buffer: u32) -> u64 {
+        let path = ReceivePath::new(CodecType::Pcm, rate, buffer, 4).expect("PCM is always there");
+        path.follow_peer_rate(peer_rate);
+        // 256 frames go as two packets of 128
+        let packet_frames = peer_buffer.min(128);
+        let packet = packet_frames as usize * WIRE_CHANNELS;
+        let per_buffer = peer_buffer / packet_frames;
+        let payload = pcm(&vec![0.1; packet]);
+        let mut out = vec![0.0; path.widest_frame_samples()];
+        // Time is counted in units in which both clocks are whole numbers
+        let (arrival_step, read_step) = (
+            u64::from(peer_buffer) * u64::from(rate),
+            u64::from(peer_rate),
+        );
+        let mut read_until = 0;
+        let mut sequence = 0;
+        for buffers in 0..u64::from(5 * peer_rate / peer_buffer) {
+            let arrives = buffers * arrival_step;
+            while read_until < arrives {
+                let read = path.read_into(&mut out);
+                let frames = match read.samples / WIRE_CHANNELS {
+                    0 => u64::from(buffer),
+                    frames => frames as u64,
+                };
+                read_until += frames * read_step;
+            }
+            for _ in 0..per_buffer {
+                path.receive(sequence, &payload);
+                sequence += 1;
+            }
+        }
+        path.stats().frames_concealed
+    }
+
+    #[test]
+    fn when_a_converted_packet_comes_to_nothing_it_is_refused_and_recorded() {
+        let path = ReceivePath::new(CodecType::Pcm, 48000, 64, 0).expect("PCM is always available");
+        path.follow_peer_rate(44100);
+
+        // Fewer frames than the converter takes at a time
+        let stored = path.receive(0, &pcm(&[0.1; 4 * WIRE_CHANNELS]));
+
+        assert!(!stored);
+        assert_eq!(path.flight().count(Kind::Unconverted), 1);
+    }
+
+    #[test]
+    fn when_nothing_from_a_peer_at_any_rate_and_buffer_size_is_lost_nothing_is_concealed() {
+        use crate::config::{VALID_BUFFER_SIZES, VALID_SAMPLE_RATES};
+
+        // A thread for each rate we can run at: this is the slowest test here
+        let concealed: Vec<_> = std::thread::scope(|scope| {
+            let threads = VALID_SAMPLE_RATES.map(|rate| {
+                scope.spawn(move || {
+                    let mut concealed = Vec::new();
+                    for buffer in VALID_BUFFER_SIZES {
+                        for peer_rate in VALID_SAMPLE_RATES {
+                            for peer_buffer in VALID_BUFFER_SIZES {
+                                let count =
+                                    concealed_from_a_peer(rate, buffer, peer_rate, peer_buffer);
+                                if count != 0 {
+                                    concealed.push((rate, buffer, peer_rate, peer_buffer, count));
+                                }
+                            }
+                        }
+                    }
+                    concealed
+                })
+            });
+            threads
+                .into_iter()
+                .flat_map(|thread| thread.join().expect("no combination panics"))
+                .collect()
+        });
+        assert!(
+            concealed.is_empty(),
+            "(rate, buffer, peer's rate, peer's buffer, concealed): {concealed:?}"
+        );
     }
 
     /// The whole route a stereo peer's audio takes to the output: through the

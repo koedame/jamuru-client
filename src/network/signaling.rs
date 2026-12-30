@@ -22,6 +22,7 @@ use super::error::{NetworkError, SignalingFailure};
 use super::link_facts::{route_preference, CandidateOrigin, CandidateOrigins};
 use super::port_mapping::{self, PortMapping, PortMappingError, UpnpResult};
 use super::transport::IpFamilies;
+use crate::protocol::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
 use crate::telemetry::{AppStart, AudioEnv};
 
 /// The four `X-Device-*` handshake headers proving `identity` to a server,
@@ -175,6 +176,39 @@ pub struct PeerInfo {
     /// [`crate::network::LinkIdentity::public_key`] gives it. The server relays what the
     /// peer told it. A participant who told it none is not listed.
     pub link_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioVersions>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioVersions {
+    pub version: u32,
+    pub min_version: u32,
+}
+
+impl AudioVersions {
+    pub const OURS: Self = Self {
+        version: PROTOCOL_VERSION as u32,
+        min_version: MIN_PROTOCOL_VERSION as u32,
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioMismatch {
+    TheyMustUpdate,
+    YouMustUpdate,
+}
+
+pub fn audio_mismatch(ours: AudioVersions, theirs: Option<AudioVersions>) -> Option<AudioMismatch> {
+    let theirs = theirs?;
+    if theirs.version < ours.min_version {
+        Some(AudioMismatch::TheyMustUpdate)
+    } else if ours.version < theirs.min_version {
+        Some(AudioMismatch::YouMustUpdate)
+    } else {
+        None
+    }
 }
 
 impl PeerInfo {
@@ -360,6 +394,8 @@ pub enum SignalingMessage {
         /// The public key this app signs its key exchanges with for as long as it is in the
         /// room, told to the others in its [`PeerInfo`].
         link_key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio: Option<AudioVersions>,
     },
     JoinRoom {
         room_id: String,
@@ -373,6 +409,8 @@ pub enum SignalingMessage {
         client_info: Option<ClientInfo>,
         /// As [`SignalingMessage::CreateRoom`]'s.
         link_key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio: Option<AudioVersions>,
     },
     LeaveRoom,
     /// Update peer connection information with multiple candidates
@@ -425,6 +463,8 @@ pub enum SignalingMessage {
     },
     Error {
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
     },
 
     // Chat messages
@@ -1452,6 +1492,7 @@ mod tests {
     fn an_app_that_announces_no_features_sends_no_features_field() {
         let json = serde_json::to_value(SignalingMessage::JoinRoom {
             link_key: KEY.to_string(),
+            audio: None,
             room_id: "ABC234XYZ".to_string(),
             password: None,
             peer_name: "Bob".to_string(),
@@ -1463,6 +1504,7 @@ mod tests {
 
         let json = serde_json::to_value(SignalingMessage::CreateRoom {
             link_key: KEY.to_string(),
+            audio: None,
             room_name: "Jam".to_string(),
             password: None,
             peer_name: "Alice".to_string(),
@@ -1505,6 +1547,7 @@ mod tests {
     fn the_app_information_is_sent_in_the_entering_message_and_left_out_when_there_is_none() {
         let json = serde_json::to_value(SignalingMessage::JoinRoom {
             link_key: KEY.to_string(),
+            audio: None,
             room_id: "ABC234XYZ".to_string(),
             password: None,
             peer_name: "Bob".to_string(),
@@ -1524,6 +1567,7 @@ mod tests {
 
         let json = serde_json::to_value(SignalingMessage::CreateRoom {
             link_key: KEY.to_string(),
+            audio: None,
             room_name: "Jam".to_string(),
             password: None,
             peer_name: "Alice".to_string(),
@@ -1601,6 +1645,7 @@ mod tests {
     fn a_participant_as_the_others_receive_it_has_no_app_information() {
         let peer = PeerInfo {
             link_key: KEY.to_string(),
+            audio: None,
             id: Uuid::nil(),
             name: "Alice".to_string(),
             candidates: vec![],
@@ -1639,6 +1684,63 @@ mod tests {
         };
         assert!(!listed("[]").takes_peer_messages());
         assert!(listed(r#"["something_else","peer_message"]"#).takes_peer_messages());
+    }
+
+    fn versions(version: u32, min_version: u32) -> AudioVersions {
+        AudioVersions {
+            version,
+            min_version,
+        }
+    }
+
+    #[test]
+    fn audio_versions_that_do_not_meet_say_who_has_to_update() {
+        assert_eq!(
+            audio_mismatch(versions(3, 3), Some(versions(2, 2))),
+            Some(AudioMismatch::TheyMustUpdate)
+        );
+        assert_eq!(
+            audio_mismatch(versions(3, 3), Some(versions(4, 4))),
+            Some(AudioMismatch::YouMustUpdate)
+        );
+        assert_eq!(audio_mismatch(versions(3, 3), Some(versions(3, 3))), None);
+        assert_eq!(audio_mismatch(versions(3, 3), Some(versions(4, 3))), None);
+        assert_eq!(audio_mismatch(versions(4, 3), Some(versions(3, 3))), None);
+    }
+
+    #[test]
+    fn a_participant_who_said_no_audio_versions_is_not_held_to_any() {
+        assert_eq!(audio_mismatch(AudioVersions::OURS, None), None);
+    }
+
+    #[test]
+    fn a_participant_without_audio_versions_or_with_more_about_them_is_still_read() {
+        let listed = |audio: &str| -> PeerInfo {
+            serde_json::from_str(&format!(
+                r#"{{"id":"{ID}","name":"Peer","candidates":[],"joined_at":0,"features":[],{audio}"link_key":"{KEY}"}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(listed("").audio, None);
+        assert_eq!(
+            listed(r#""audio":{"version":4,"min_version":3,"codec":"new"},"#).audio,
+            Some(versions(4, 3))
+        );
+    }
+
+    #[test]
+    fn an_entry_without_audio_versions_leaves_them_out_of_the_message() {
+        let json = serde_json::to_value(SignalingMessage::JoinRoom {
+            room_id: "r1".to_string(),
+            password: None,
+            peer_name: "Aki".to_string(),
+            features: Vec::new(),
+            client_info: None,
+            link_key: KEY.to_string(),
+            audio: None,
+        })
+        .unwrap();
+        assert!(!object(json["data"].clone()).contains_key("audio"));
     }
 
     fn object(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
@@ -1708,6 +1810,7 @@ mod tests {
             features: vec![],
             client_info: None,
             link_key: KEY.parse().unwrap(),
+            audio: None,
         })
         .unwrap();
         assert_eq!(join["data"]["link_key"], KEY);
@@ -1718,6 +1821,7 @@ mod tests {
             features: vec![],
             client_info: None,
             link_key: KEY.parse().unwrap(),
+            audio: None,
         })
         .unwrap();
         assert_eq!(create["data"]["link_key"], KEY);
@@ -1790,6 +1894,7 @@ mod tests {
     fn test_signaling_message_serialize() {
         let msg = SignalingMessage::CreateRoom {
             link_key: KEY.to_string(),
+            audio: None,
             room_name: "Test Room".to_string(),
             password: None,
             peer_name: "Alice".to_string(),
@@ -1980,6 +2085,7 @@ mod tests {
     fn when_the_interfaces_are_listed_overlay_first_the_lan_candidate_is_still_probed_first() {
         let mut peer = PeerInfo {
             link_key: KEY.to_string(),
+            audio: None,
             id: Uuid::nil(),
             name: "peer".into(),
             candidates: vec![
@@ -2017,6 +2123,7 @@ mod tests {
     fn peer_with(addrs: &[&str]) -> PeerInfo {
         PeerInfo {
             link_key: KEY.to_string(),
+            audio: None,
             id: Uuid::nil(),
             name: "peer".into(),
             candidates: addrs
@@ -2117,6 +2224,7 @@ mod tests {
     fn test_peer_info_with_candidates() {
         let peer = PeerInfo {
             link_key: KEY.to_string(),
+            audio: None,
             id: uuid::Uuid::new_v4(),
             name: "TestPeer".to_string(),
             candidates: vec![AddressCandidate::host(

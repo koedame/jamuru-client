@@ -29,3 +29,26 @@ describe('ConnectionPanel connection check link', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('ConnectionPanel join button', () => {
+  const type = (code: string) =>
+    fireEvent.change(screen.getByTestId('connection-panel-invite-code'), {
+      target: { value: code },
+    });
+
+  it('the code is one character short, joining is not offered', () => {
+    render(<ConnectionPanel onJoinRoom={vi.fn()} />);
+
+    type('ABC234XY');
+
+    expect(screen.getByTestId('connection-panel-join')).toBeDisabled();
+  });
+
+  it('the code is nine characters long, joining is offered', () => {
+    render(<ConnectionPanel onJoinRoom={vi.fn()} />);
+
+    type('ABC234XYZ');
+
+    expect(screen.getByTestId('connection-panel-join')).toBeEnabled();
+  });
+});
