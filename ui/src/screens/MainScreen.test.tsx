@@ -1155,7 +1155,7 @@ describe('MainScreen のエラーの知らせ', () => {
 
 describe('MainScreen の参加のエラー', () => {
   it('サーバーに繋がっていてルームが満員のとき、入力欄の下に満員と出し、サーバーのエラーは出さないこと', async () => {
-    current = snapshot({ phase: 'error', error: 'Room is full' });
+    current = snapshot({ phase: 'error', error: 'Room is full', error_code: 'room_full' });
 
     render(<MainScreen />);
 
@@ -1192,7 +1192,7 @@ describe('MainScreen のルームが見つからないエラー', () => {
   });
 
   it('サーバーに繋がっていてルームが存在しないとき、入力欄の下にルームが見つからないと出すこと', async () => {
-    current = snapshot({ phase: 'error', error: 'Room not found' });
+    current = snapshot({ phase: 'error', error: 'Room not found', error_code: 'room_not_found' });
 
     render(<MainScreen />);
 
