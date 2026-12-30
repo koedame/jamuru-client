@@ -106,6 +106,10 @@
         "mono": "Mono",
         "stereo": "Stereo",
         "measuring": "Measuring..."
+      },
+      "audioMismatch": {
+        "theyMustUpdate": "Their version is too old · no audio",
+        "youMustUpdate": "Your version is too old · no audio"
       }
     },
     "testRoom": {
@@ -126,7 +130,11 @@
     "signalingReconnect": {
       "inProgress": "Reconnecting to the server...",
       "failed": "Couldn't reconnect to the server: {{reason}}",
-      "failedAudioGoesOn": "Couldn't reconnect to the server: {{reason}}. Your audio with the others has not stopped"
+      "failedAudioGoesOn": "Couldn't reconnect to the server: {{reason}}. Your audio with the others has not stopped",
+      "updateRequired": "Couldn't reconnect to the server: this version of jamuru needs an update. Audio is still running. Leave the room, then update to the latest version.",
+      "updateRequiredNoAudio": "Couldn't reconnect to the server: this version of jamuru needs an update. Leave the room, then update to the latest version.",
+      "roomGone": "The room no longer exists, so reconnecting isn't possible. Audio is still running. To invite someone new, leave and create a new room.",
+      "roomGoneNoAudio": "The room no longer exists, so reconnecting isn't possible. Leave and create a new room."
     },
     "notConnected": {
       "reason": "Not connected to the server yet"
@@ -136,6 +144,9 @@
     },
     "checkConnection": {
       "button": "Check your connection and devices"
+    },
+    "audioMismatch": {
+      "youMustUpdate": "This version of jamuru is too old to exchange audio with some participants. Leave the room and update to the latest version."
     }
   },
   "audio": {
@@ -738,6 +749,10 @@
       "installing": {
         "title": "Updating",
         "message": "A new version is being installed. You can't enter a room until it finishes."
+      },
+      "required": {
+        "title": "Update required",
+        "message": "This version of jamuru can no longer connect to the server. Update to the latest version."
       }
     },
     "connection": {
@@ -790,12 +805,27 @@
     },
     "generic": {
       "title": "An Error Occurred",
-      "message": "Please wait a moment and try again."
+      "message": "Please wait a moment and try again.",
+      "serverReply": "Please wait a moment and try again. (The server said: {{reply}})"
     },
     "action": {
       "retry": "Retry",
       "changeDevice": "Change Device",
       "openSettings": "Open Settings"
+    },
+    "server": {
+      "invalidMessage": {
+        "title": "The app and the server don't match",
+        "message": "The server couldn't accept what this app sent. Update to the latest version."
+      },
+      "busy": {
+        "title": "The server is busy",
+        "message": "Try again in a little while."
+      },
+      "rateLimited": {
+        "title": "Today's limit reached",
+        "message": "This network has reached the limit for today. Try again tomorrow."
+      }
     }
   },
   "warning": {

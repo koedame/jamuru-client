@@ -105,6 +105,7 @@ fn participant(addresses: [SocketAddr; 2], link_key: &str) -> PeerInfo {
         joined_at: 0,
         features: vec![],
         link_key: link_key.to_string(),
+        audio: None,
     }
 }
 

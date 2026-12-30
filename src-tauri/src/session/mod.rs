@@ -21,7 +21,8 @@ use jamjam::network::room_session::Snapshot;
 use jamjam::network::roster::LinkHealth;
 use jamjam::network::settings_help::HelpEvent;
 use jamjam::network::{
-    server_clock_offset_secs, Entered, LinkClaim, NetworkError, RoomInfo, CLOCK_SKEW_NOTICE_SECS,
+    server_clock_offset_secs, Entered, EntryFailure, LinkClaim, NetworkError, RoomInfo,
+    CLOCK_SKEW_NOTICE_SECS,
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use uuid::Uuid;
@@ -57,7 +58,7 @@ const ROOM_NAME: &str = "My Room";
 /// The session, managed by Tauri.
 pub struct SessionState {
     session: Arc<RoomSession>,
-    /// Held while the person enters a room, so that one entry is over before the next starts
+    /// Held while the person enters or leaves a room, so that one is over before the next starts
     turn: tokio::sync::Mutex<()>,
     entrance: Arc<Mutex<Entrance>>,
 }
@@ -245,6 +246,14 @@ pub async fn session_leave(app: AppHandle) -> Result<Snapshot, String> {
 
 async fn leave_on_request<R: Runtime>(app: &AppHandle<R>) -> Result<Snapshot, String> {
     crate::terms::require_accepted(app)?;
+    let session = app.state::<SessionState>();
+    // Only from a room. With the connection lost, this is how the person ends the attempts to
+    // get it back, and an entry that is still waiting for an answer must not hold that up.
+    let _turn = if in_room(app) {
+        Some(session.turn.lock().await)
+    } else {
+        None
+    };
     driver(app).leave().await
 }
 
@@ -290,7 +299,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
         signaling::signaling_list_rooms(conn, self.app.state()).await
     }
 
-    async fn create_room(&self, conn: u32, peer_name: &str) -> Result<Entered, String> {
+    async fn create_room(&self, conn: u32, peer_name: &str) -> Result<Entered, EntryFailure> {
         let app = &self.app;
         signaling::signaling_create_room(
             conn,
@@ -303,7 +312,12 @@ impl<R: Runtime> Backend for AppBackend<R> {
         .await
     }
 
-    async fn join_room(&self, conn: u32, code: &str, peer_name: &str) -> Result<Entered, String> {
+    async fn join_room(
+        &self,
+        conn: u32,
+        code: &str,
+        peer_name: &str,
+    ) -> Result<Entered, EntryFailure> {
         let app = &self.app;
         signaling::signaling_join_room(
             conn,
@@ -1308,6 +1322,7 @@ mod tests {
             joined_at: 0,
             features: vec![],
             link_key: jamjam::network::LinkIdentity::generate().public_key(),
+            audio: None,
         };
         format!(
             r#"{{"type":"PeerUpdated","data":{{"peer":{}}}}}"#,
@@ -1609,6 +1624,22 @@ mod tests {
         enter_room(app.handle(), muted, driver.join(code.to_string()))
             .await
             .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn a_muted_join_asked_while_the_room_is_still_being_left_enters_muted() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+
+        let (left, entered) = tokio::join!(
+            leave_on_request(app.handle()),
+            enter(&app, true, "ABC234XYZ")
+        );
+
+        left.unwrap();
+        entered.unwrap();
+        assert!(mute_and_volume(&app).await.0);
     }
 
     #[tokio::test]

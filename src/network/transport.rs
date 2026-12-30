@@ -2,14 +2,15 @@
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, trace};
+use tracing::{debug, error, info, trace, warn};
 
-use crate::protocol::Packet;
+use crate::protocol::{Packet, PacketType, HEADER_SIZE, PROTOCOL_VERSION};
 
 use super::error::NetworkError;
 use super::udp_mux::Lane;
@@ -151,6 +152,16 @@ pub struct UdpTransport {
     /// ([`super::UdpMux`]): what this transport's peer sends arrives here
     /// instead of being read off the socket.
     lane: Option<Lane>,
+    warned_of_another_version: AtomicBool,
+}
+
+const STUN_MAGIC_COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
+
+fn version_of_another_apps_packet(datagram: &[u8]) -> Option<u8> {
+    let header = datagram.get(..HEADER_SIZE)?;
+    let version = header[0];
+    let is_packet = PacketType::try_from(header[1]).is_ok() && header[4..8] != STUN_MAGIC_COOKIE;
+    (version != PROTOCOL_VERSION && is_packet).then_some(version)
 }
 
 /// The IP families a socket can send to and receive from
@@ -295,6 +306,7 @@ impl UdpTransport {
             socket: Arc::new(socket),
             local_addr,
             lane: None,
+            warned_of_another_version: AtomicBool::new(false),
         })
     }
 
@@ -304,6 +316,7 @@ impl UdpTransport {
             socket,
             local_addr,
             lane: Some(lane),
+            warned_of_another_version: AtomicBool::new(false),
         }
     }
 
@@ -391,10 +404,27 @@ impl UdpTransport {
             }
         };
 
-        let packet = Packet::from_bytes(&buf).ok_or(NetworkError::InvalidPacket)?;
+        let Some(packet) = Packet::from_bytes(&buf) else {
+            self.note_another_version(&buf, addr);
+            return Err(NetworkError::InvalidPacket);
+        };
         trace!("Received {} bytes from {}", buf.len(), addr);
 
         Ok((packet, addr))
+    }
+
+    fn note_another_version(&self, datagram: &[u8], from: SocketAddr) -> bool {
+        let Some(version) = version_of_another_apps_packet(datagram) else {
+            return false;
+        };
+        let first = !self.warned_of_another_version.swap(true, Ordering::Relaxed);
+        if first {
+            warn!(
+                "Dropping packets of version {} from {}: this app reads version {}",
+                version, from, PROTOCOL_VERSION
+            );
+        }
+        first
     }
 
     /// Receive raw bytes (for connectivity probing without packet parsing)
@@ -556,6 +586,23 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_packet_of_another_version_is_said_once_and_nothing_else_is() {
+        let transport = UdpTransport::bind("127.0.0.1:0").await.unwrap();
+        let from = transport.local_addr();
+        let ours = Packet::audio(1, 100, vec![1, 2, 3, 4]).to_bytes();
+        let mut theirs = ours.clone();
+        theirs[0] = PROTOCOL_VERSION + 1;
+        let mut stun = theirs.clone();
+        stun[4..8].copy_from_slice(&STUN_MAGIC_COOKIE);
+
+        assert!(!transport.note_another_version(&ours, from));
+        assert!(!transport.note_another_version(&stun, from));
+        assert!(!transport.note_another_version(&[PROTOCOL_VERSION + 1], from));
+        assert!(transport.note_another_version(&theirs, from));
+        assert!(!transport.note_another_version(&theirs, from));
+    }
 
     #[tokio::test]
     async fn test_transport_bind() {

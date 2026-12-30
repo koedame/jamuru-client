@@ -59,14 +59,8 @@ jobs:
       - name: Audit the vendored crates as their crates.io releases
         run: ./scripts/audit-vendored.sh
 
-      # RUSTSEC-2026-0724 is ignored for the app only. The app gets zbus 5 from
-      # tauri-plugin-single-instance, which has no release on zbus 6 for Tauri 2.
-      # The lock file holds zbus 5.19.1, which carries the fix, but the advisory
-      # database lists only 6.9.0 and later as patched. The core library requires
-      # zbus 6.9 in its Cargo.toml. Drop the flag when the database lists 5.19.1
-      # or the plugin moves to zbus 6.
       - name: Audit the app
-        run: cargo audit --file src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
+        run: cargo audit --file src-tauri/Cargo.lock
 
       - name: Audit the e2e crate
         run: cargo audit --file tests/e2e/Cargo.lock

@@ -40,6 +40,7 @@ import {
   getErrorCategory,
   formatCategoryForDisplay,
   formatErrorForDisplay,
+  formatRefusalForDisplay,
   type ErrorCategory,
 } from "../lib/errorMessages";
 import { readOpenedLink } from "../lib/deepLink";
@@ -91,6 +92,7 @@ import {
   type PeerLinkStatus,
   type DeviceProblem,
   type StreamingStatus,
+  type RefusalCode,
 } from "../lib/tauri";
 import {
   linkTrouble,
@@ -149,6 +151,7 @@ type Entry = { kind: "create" } | { kind: "join"; code: string; muted?: boolean 
 /** A participant's strip until the backend has told of it. */
 const DEFAULT_PEER_STRIP: MixerPeerStrip = { volume: 80, pan: 0, muted: false };
 const DEFAULT_LOCAL_STRIP = { volume: 80, pan: 0 };
+const FINAL_REFUSALS: RefusalCode[] = ["room_not_found", "update_required", "invalid_message"];
 
 /** `mixer` with `patch` applied to a participant's strip, if they have one. */
 function withPeer(
@@ -856,7 +859,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
 
     // Peer channels
     if (phase === "connected") {
-      participants.forEach((peer) => {
+      participants.filter((peer) => !peer.audio_mismatch).forEach((peer) => {
         const peerState = mixer?.peers[peer.id] ?? DEFAULT_PEER_STRIP;
         // Their own audio settings and their own level, from the
         // link to them
@@ -901,8 +904,46 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   const sessionError = linkError === null && phase === "error" ? (session?.error ?? "") : null;
   const describeFailure = () => {
     if (linkError !== null) return formatCategoryForDisplay(linkError, t);
-    if (sessionError !== null) return formatErrorForDisplay(sessionError, t, i18n.language);
+    if (sessionError !== null) {
+      return session?.error_code
+        ? formatRefusalForDisplay(session.error_code, sessionError, t)
+        : formatErrorForDisplay(sessionError, t, i18n.language);
+    }
     return null;
+  };
+
+  const reconnectCode = session?.signaling_reconnect_error_code;
+  const reconnectCannotSucceed = reconnectCode != null && FINAL_REFUSALS.includes(reconnectCode);
+
+  const describeReconnectFailure = (): string => {
+    const code = reconnectCode;
+    const serverMessage = session?.signaling_reconnect_error ?? "";
+    // The audio runs between the apps, not through the server
+    const audioGoesOn = links.some((link) => link.connection_state === "connected");
+    if (code === "update_required") {
+      return t(
+        audioGoesOn
+          ? "session.signalingReconnect.updateRequired"
+          : "session.signalingReconnect.updateRequiredNoAudio"
+      );
+    }
+    if (code === "room_not_found") {
+      return t(
+        audioGoesOn
+          ? "session.signalingReconnect.roomGone"
+          : "session.signalingReconnect.roomGoneNoAudio"
+      );
+    }
+    const reason =
+      code && code !== "unknown"
+        ? formatRefusalForDisplay(code, serverMessage, t).title
+        : serverMessage;
+    return t(
+      audioGoesOn
+        ? "session.signalingReconnect.failedAudioGoesOn"
+        : "session.signalingReconnect.failed",
+      { reason }
+    );
   };
 
   // Get error message for ConnectionPanel
@@ -1046,7 +1087,8 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
                   // The link to them: its latency while it is up, and
                   // otherwise how it is doing
                   const link = links.find((l) => l.peer_id === participant.id);
-                  const trouble = linkTrouble(link);
+                  const mismatch = participant.audio_mismatch ?? null;
+                  const trouble = mismatch ? null : linkTrouble(link);
                   const latency = measuredLatency(link);
                   const isSlowest = slowest === participant.id;
                   return (
@@ -1055,7 +1097,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
                     className="participant"
                     data-testid="participant"
                     data-peer-id={participant.id}
-                    data-link={trouble ?? "connected"}
+                    data-link={mismatch ? "none" : (trouble ?? "connected")}
                     data-departed={participant.departed ? "true" : undefined}
                   >
                     <button
@@ -1063,6 +1105,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
                       className="participant__summary"
                       data-testid="participant-toggle"
                       aria-haspopup="dialog"
+                      disabled={mismatch !== null}
                       onClick={() => setDetailPeerId(participant.id)}
                     >
                       <span className="participant__info">
@@ -1106,6 +1149,18 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
                         </span>
                       )}
                     </button>
+                    {mismatch && (
+                      <p
+                        className="participant__mismatch"
+                        data-testid="participant-audio-mismatch"
+                      >
+                        {t(
+                          mismatch === "you_must_update"
+                            ? "session.participant.audioMismatch.youMustUpdate"
+                            : "session.participant.audioMismatch.theyMustUpdate"
+                        )}
+                      </p>
+                    )}
                     {link && (
                       <DropoutNotice dropout={link.dropout} unstable={link.unstable} variant="row" />
                     )}
@@ -1241,28 +1296,24 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
               </button>
             </div>
           )}
+          {participants.some((p) => p.audio_mismatch === "you_must_update") && (
+            <Toast type="warning" message={t("session.audioMismatch.youMustUpdate")} />
+          )}
           {session?.signaling_reconnect === "reconnecting" && (
             <Toast type="warning" message={t("session.signalingReconnect.inProgress")} />
           )}
           {session?.signaling_reconnect === "failed" && (
             <div className="toast-stack__row">
-              <Toast
-                type="error"
-                message={t(
-                  // The audio runs between the apps, not through the server
-                  links.some((link) => link.connection_state === "connected")
-                    ? "session.signalingReconnect.failedAudioGoesOn"
-                    : "session.signalingReconnect.failed",
-                  { reason: session.signaling_reconnect_error ?? "" }
-                )}
-              />
-              <button
-                type="button"
-                className="main-footer__reconnect"
-                onClick={handleReconnectSignaling}
-              >
-                {t("session.reconnect.retry")}
-              </button>
+              <Toast type="error" message={describeReconnectFailure()} />
+              {!reconnectCannotSucceed && (
+                <button
+                  type="button"
+                  className="main-footer__reconnect"
+                  onClick={handleReconnectSignaling}
+                >
+                  {t("session.reconnect.retry")}
+                </button>
+              )}
             </div>
           )}
         </ToastStack>

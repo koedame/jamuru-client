@@ -142,8 +142,9 @@ fn set_sample_rate(
             )
         };
         coreaudio::Error::from_os_status(status)?;
+        let written = data_size as usize / mem::size_of::<AudioValueRange>();
         unsafe {
-            ranges.set_len(n_ranges);
+            ranges.set_len(written.min(n_ranges));
         }
 
         // Now that we have the available ranges, pick the one matching the desired rate.
@@ -559,7 +560,8 @@ impl Device {
             );
             check_os_status(status)?;
 
-            ranges.set_len(n_ranges);
+            let written = data_size as usize / mem::size_of::<AudioValueRange>();
+            ranges.set_len(written.min(n_ranges));
 
             #[allow(non_upper_case_globals)]
             match scope {

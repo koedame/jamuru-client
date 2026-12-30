@@ -80,6 +80,7 @@ impl FakeSignaling {
                         joined_at: 0,
                         features: Vec::new(),
                         link_key: link_key.clone(),
+                        audio: None,
                     }
                 })
                 .collect(),
@@ -266,6 +267,7 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
                 else {
                     let _ = tx.send(SignalingMessage::Error {
                         message: "no such room".to_string(),
+                        code: Some("room_not_found".to_string()),
                     });
                     continue;
                 };
@@ -369,6 +371,7 @@ fn new_peer(id: Uuid, name: String, link_key: String, features: Vec<String>) -> 
         joined_at: 0,
         features,
         link_key,
+        audio: None,
     }
 }
 

@@ -12,7 +12,9 @@ use std::net::SocketAddr;
 use uuid::Uuid;
 
 use super::encryption::LinkClaim;
-use super::{CandidateOrigins, ConnectionState, PeerInfo, MAX_PEERS_PER_ROOM};
+use super::{
+    audio_mismatch, AudioVersions, CandidateOrigins, ConnectionState, PeerInfo, MAX_PEERS_PER_ROOM,
+};
 
 /// How the audio link to one participant is doing, as far as deciding what to
 /// do about it goes
@@ -275,6 +277,7 @@ impl Roster {
         let mut audio = vec![Audio::Advertise, Audio::Open];
         audio.extend(ended);
         audio.extend(relinked);
+        audio.extend(self.end_incompatible());
         audio.extend(self.open_links());
         audio
     }
@@ -301,7 +304,12 @@ impl Roster {
             None => return Vec::new(),
         }
         if self.links.iter().any(|link| link.peer == id) {
-            return self.follow(id);
+            let ended = self.end_incompatible();
+            return if ended.is_empty() {
+                self.follow(id)
+            } else {
+                ended
+            };
         }
         let mut audio = self.carry_over();
         audio.extend(self.open_links());
@@ -363,7 +371,24 @@ impl Roster {
                 audio.push(Audio::Relink { from, to });
             }
         }
+        audio.extend(self.end_incompatible());
         audio
+    }
+
+    fn is_incompatible(peer: &PeerInfo) -> bool {
+        audio_mismatch(AudioVersions::OURS, peer.audio).is_some()
+    }
+
+    fn end_incompatible(&mut self) -> Vec<Audio> {
+        let ended: Vec<Uuid> = self
+            .peers
+            .iter()
+            .filter(|peer| Self::is_incompatible(peer))
+            .map(|peer| peer.id)
+            .filter(|id| self.links.iter().any(|link| link.peer == *id))
+            .collect();
+        self.links.retain(|link| !ended.contains(&link.peer));
+        ended.into_iter().map(|peer| Audio::End { peer }).collect()
     }
 
     /// How the link to `peer` is doing now. Something is done about it only
@@ -481,6 +506,9 @@ impl Roster {
             if self.links.iter().any(|link| link.peer == peer.id) {
                 continue;
             }
+            if Self::is_incompatible(peer) {
+                continue;
+            }
             let candidates = peer.get_sorted_candidates();
             if candidates.is_empty() {
                 continue;
@@ -593,6 +621,7 @@ mod tests {
             joined_at: 0,
             features: vec![],
             link_key: key(id),
+            audio: None,
         }
     }
 
@@ -1731,5 +1760,77 @@ mod tests {
             vec![Audio::Advertise, Audio::Open, start(66, "192.0.2.2:5000")]
         );
         assert_eq!(roster.departed(), vec![(id(2), "Ben".to_string())]);
+    }
+
+    #[test]
+    fn someone_whose_audio_versions_do_not_meet_ours_stays_listed_without_an_audio_link() {
+        let mut roster = Roster::default();
+        let older = PeerInfo {
+            audio: Some(AudioVersions {
+                version: 2,
+                min_version: 2,
+            }),
+            ..peer(2, Some("192.0.2.2:5000"))
+        };
+        let same = PeerInfo {
+            audio: Some(AudioVersions::OURS),
+            ..peer(3, Some("192.0.2.3:6000"))
+        };
+
+        let audio = roster.entered(me(), vec![older, same]);
+
+        assert_eq!(
+            audio,
+            [Audio::Advertise, Audio::Open, start(3, "192.0.2.3:6000")]
+        );
+        assert_eq!(roster.peers().len(), 2);
+    }
+
+    fn incompatible(id: u128, name: &str, addr: &str) -> PeerInfo {
+        PeerInfo {
+            audio: Some(AudioVersions {
+                version: 2,
+                min_version: 2,
+            }),
+            ..named(id, name, Some(addr))
+        }
+    }
+
+    #[test]
+    fn someone_claims_to_be_a_newcomer_whose_audio_versions_do_not_meet_ours_ends_their_link() {
+        let mut roster = hearing(&[2]);
+        roster.left(id(2));
+        roster.joined(incompatible(3, "peer-2", "192.0.2.2:5000"));
+
+        let audio = roster.claimed(id(2), says(3));
+
+        assert_eq!(audio.last(), Some(&end(3)));
+        assert!(roster.linked().is_empty());
+    }
+
+    #[test]
+    fn entering_again_finds_a_heard_peer_back_with_audio_versions_that_do_not_meet_ours_ends_their_link(
+    ) {
+        let mut roster = hearing(&[2]);
+        roster.claimed(id(2), says(3));
+
+        let audio = roster.entered_again(
+            id(11),
+            vec![incompatible(3, "peer-2", "192.0.2.2:5000")],
+            &[(id(2), LinkHealth::Heard)],
+        );
+
+        assert_eq!(audio.last(), Some(&end(3)));
+        assert!(roster.linked().is_empty());
+    }
+
+    #[test]
+    fn a_linked_peer_publishes_audio_versions_that_do_not_meet_ours_ends_the_link_to_them() {
+        let mut roster = hearing(&[2]);
+
+        let audio = roster.updated(incompatible(2, "peer-2", "192.0.2.2:5000"));
+
+        assert_eq!(audio, vec![end(2)]);
+        assert!(roster.linked().is_empty());
     }
 }
