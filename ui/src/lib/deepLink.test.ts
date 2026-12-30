@@ -9,14 +9,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
-// The plugin talks to the Tauri runtime, which does not exist under vitest.
-vi.mock('@tauri-apps/plugin-deep-link', () => ({
-  getCurrent: vi.fn(async () => null),
-  onOpenUrl: vi.fn(async () => () => {}),
-}));
-
-import { parseInviteUrl, registerInviteLinkHandler } from './deepLink';
-import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
+import { parseInviteUrl, readOpenedLink } from './deepLink';
 
 describe('parseInviteUrl', () => {
   it('extracts the code from a well-formed link', () => {
@@ -54,76 +47,37 @@ describe('parseInviteUrl', () => {
   });
 });
 
-describe('registerInviteLinkHandler', () => {
-  it('handles a link that started the app before listening for more', async () => {
-    vi.mocked(getCurrent).mockResolvedValueOnce(['jamuru://join/ABC234XYZ']);
-    const onCode = vi.fn();
-    const onInvalidLink = vi.fn();
-
-    await registerInviteLinkHandler(onCode, onInvalidLink);
-
-    expect(onCode).toHaveBeenCalledWith('ABC234XYZ');
-    expect(onInvalidLink).not.toHaveBeenCalled();
-    expect(onOpenUrl).toHaveBeenCalled();
+describe('readOpenedLink', () => {
+  it('reads the code of an invite link', () => {
+    expect(readOpenedLink(['jamuru://join/ABC234XYZ'])).toEqual({ kind: 'invite', code: 'ABC234XYZ' });
   });
 
-  it('ignores a launch URL that is not an invite link', async () => {
-    vi.mocked(getCurrent).mockResolvedValueOnce(['jamuru://something-else']);
-    const onCode = vi.fn();
-    const onInvalidLink = vi.fn();
-
-    await registerInviteLinkHandler(onCode, onInvalidLink);
-
-    expect(onCode).not.toHaveBeenCalled();
-    expect(onInvalidLink).not.toHaveBeenCalled();
+  it('finds nothing when no link is waiting', () => {
+    expect(readOpenedLink([])).toBeNull();
   });
 
-  it('reports a launch URL with the invite scheme but a malformed code', async () => {
-    vi.mocked(getCurrent).mockResolvedValueOnce(['jamuru://join/ABC-123']);
-    const onCode = vi.fn();
-    const onInvalidLink = vi.fn();
-
-    await registerInviteLinkHandler(onCode, onInvalidLink);
-
-    expect(onCode).not.toHaveBeenCalled();
-    expect(onInvalidLink).toHaveBeenCalledTimes(1);
+  it('ignores a URL that is not an invite link', () => {
+    expect(readOpenedLink(['jamuru://something-else'])).toBeNull();
   });
 
-  it('logs a malformed invite link, the link itself stays out of the log', async () => {
+  it('reports a URL with the invite scheme but a malformed code', () => {
+    expect(readOpenedLink(['jamuru://join/ABC-123'])).toEqual({ kind: 'invalid' });
+  });
+
+  it('logs a malformed invite link, the link itself stays out of the log', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.mocked(getCurrent).mockResolvedValueOnce(['jamuru://join/ABC-123']);
 
-    await registerInviteLinkHandler(vi.fn(), vi.fn());
+    readOpenedLink(['jamuru://join/ABC-123']);
 
     expect(warn).toHaveBeenCalled();
     expect(warn.mock.calls.flat().join(' ')).not.toContain('ABC-123');
     warn.mockRestore();
   });
 
-  it('joins only the first invite link in a batch', async () => {
-    vi.mocked(getCurrent).mockResolvedValueOnce([
-      'jamuru://join/ABC234XYZ',
-      'jamuru://join/ZYXW98765',
-    ]);
-    const onCode = vi.fn();
-    const onInvalidLink = vi.fn();
-
-    await registerInviteLinkHandler(onCode, onInvalidLink);
-
-    expect(onCode).toHaveBeenCalledTimes(1);
-    expect(onCode).toHaveBeenCalledWith('ABC234XYZ');
-    expect(onInvalidLink).not.toHaveBeenCalled();
-  });
-
-  it('still registers a listener when reading the launch URL fails', async () => {
-    // Deep links are a convenience; failing to read one must not stop the app.
-    vi.mocked(getCurrent).mockRejectedValueOnce(new Error('no runtime'));
-    const onCode = vi.fn();
-    const onInvalidLink = vi.fn();
-
-    await expect(
-      registerInviteLinkHandler(onCode, onInvalidLink)
-    ).resolves.toBeInstanceOf(Function);
-    expect(onOpenUrl).toHaveBeenCalled();
+  it('opens only the first invite link in a batch', () => {
+    expect(readOpenedLink(['jamuru://join/ABC234XYZ', 'jamuru://join/ZYXW98765'])).toEqual({
+      kind: 'invite',
+      code: 'ABC234XYZ',
+    });
   });
 });

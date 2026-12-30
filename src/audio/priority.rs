@@ -92,11 +92,15 @@ pub(crate) fn set_current_thread_realtime_priority(_role: &str) {
 ///
 /// Tried in turn, until one gives the thread priority over the ordinary ones:
 /// 1. `SCHED_FIFO` directly. Needs a hard `RLIMIT_RTPRIO` above 0 (an audio group set up for it,
-///    a container started with the limit raised); the soft limit is raised to it first. Threads started from this one inherit it.
+///    a container started with the limit raised); the soft limit is raised to it first.
 /// 2. The real-time service of the desktop, rtkit (`rtkit`), which is how PipeWire and
-///    PulseAudio get theirs on a stock desktop. What it gives is not inherited by threads
-///    started later, so each audio thread asks for itself.
+///    PulseAudio get theirs on a stock desktop.
 /// 3. A lower nice value, directly and then through rtkit. Not real-time, but better than none.
+///
+/// Real-time priority is not inherited by the threads this one starts (`SCHED_RESET_ON_FORK`), so
+/// each audio thread asks for itself. The others look up and open devices, which can take a slow
+/// machine a second of CPU time without blocking, and the kernel kills a process that has a
+/// real-time thread run for longer than `RLIMIT_RTTIME`.
 #[cfg(target_os = "linux")]
 pub(crate) fn set_current_thread_realtime_priority(role: &str) {
     let tid = current_thread_id();
@@ -185,7 +189,7 @@ fn current_thread_id() -> libc::pid_t {
 fn has_real_time_policy(tid: libc::pid_t) -> bool {
     // SAFETY: only reads the policy of a thread
     let policy = unsafe { libc::sched_getscheduler(tid) };
-    // SCHED_RESET_ON_FORK, which rtkit adds, is a flag on top of the policy
+    // SCHED_RESET_ON_FORK is a flag on top of the policy
     policy >= 0
         && matches!(
             policy & !libc::SCHED_RESET_ON_FORK,
@@ -253,7 +257,7 @@ fn set_fifo(tid: libc::pid_t) -> Result<(), String> {
     let result = unsafe {
         let mut param: libc::sched_param = std::mem::zeroed();
         param.sched_priority = REALTIME_PRIORITY;
-        libc::sched_setscheduler(tid, libc::SCHED_FIFO, &param)
+        libc::sched_setscheduler(tid, libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK, &param)
     };
     if result == 0 {
         Ok(())
@@ -445,5 +449,30 @@ mod tests {
     #[test]
     fn soft_limit_already_allows_it_then_soft_is_left_alone() {
         assert_eq!(soft_rtprio_to_raise_to(95, 95), None);
+    }
+
+    #[test]
+    fn a_real_time_thread_looks_up_a_device_then_the_lookup_runs_at_normal_priority() {
+        let asked = std::thread::spawn(|| {
+            set_fifo(current_thread_id())?;
+            let lookup = crate::audio::bounded("device lookup", RTKIT_WAIT, || {
+                has_real_time_policy(current_thread_id())
+            });
+            Ok::<_, String>((
+                has_real_time_policy(current_thread_id()),
+                lookup.map_err(|e| e.to_string())?,
+            ))
+        });
+
+        match asked.join().unwrap() {
+            Ok((asking, lookup)) => {
+                assert!(asking, "the thread that asked for it is real-time");
+                assert!(!lookup, "the thread it started is not");
+            }
+            Err(why) => assert!(
+                std::env::var_os("EXPECT_REAL_TIME").is_none(),
+                "real-time priority was refused: {why}"
+            ),
+        }
     }
 }

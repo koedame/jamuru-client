@@ -187,11 +187,7 @@ fn the_webview_is_granted_only_the_plugin_commands_the_ui_calls() {
     granted.sort();
     assert_eq!(
         granted,
-        vec![
-            "core:event:allow-listen",
-            "core:event:allow-unlisten",
-            "deep-link:allow-get-current",
-        ]
+        vec!["core:event:allow-listen", "core:event:allow-unlisten"]
     );
 }
 

@@ -1,8 +1,8 @@
 /**
- * Invite link handling
+ * Invite link parsing
  *
- * The OS hands `jamuru://join/<code>` to the app via the deep-link plugin. The
- * scheme is declared in `src-tauri/tauri.conf.json` under `plugins.deep-link`.
+ * The backend keeps the link the OS hands over (`src-tauri/src/links.rs`) and
+ * gives it to the screen once (`inviteLinkTake`).
  *
  * Parsing mirrors `parse_invite_url` in `src/network/signaling.rs`: same scheme,
  * same action, same alphabet and lengths (`./inviteCode`). Both reject rather
@@ -10,7 +10,6 @@
  * reaching the server as "room not found".
  */
 
-import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isValidInviteCode } from './inviteCode';
 
 const INVITE_URL_PREFIX = 'jamuru://join/';
@@ -37,46 +36,26 @@ export function parseInviteUrl(url: string): string | null {
   return isValidInviteCode(upper) ? upper : null;
 }
 
+/** What an opened link asks for: the room of `code`, or nothing that can be followed. */
+export type OpenedLink = { kind: 'invite'; code: string } | { kind: 'invalid' };
+
 /**
- * Call `onCode` for an invite link, both at launch and while running. Calls
- * `onInvalidLink` instead when a URL has the invite scheme and action but a
- * malformed code, so the caller can tell the user rather than dropping it
- * silently.
- *
- * Returns a cleanup function. Launch URLs are checked first, because a cold
- * start from a clicked link delivers the URL before any listener exists.
+ * The invite link among `urls`, or null if there is none. One link opens one
+ * room: only the first is read. The link stays out of the log, malformed or
+ * not: it lets whoever reads the file join the room.
  */
-export async function registerInviteLinkHandler(
-  onCode: (code: string) => void,
-  onInvalidLink: () => void
-): Promise<() => void> {
-  const handleUrls = (urls: string[] | null) => {
-    for (const url of urls ?? []) {
-      const code = parseInviteUrl(url);
-      if (code) {
-        // The code itself stays out of the log: it lets whoever reads the file join the room.
-        console.info('Received an invite link');
-        onCode(code);
-        // One link opens one room; ignore anything else in the same batch.
-        return;
-      }
-      if (url.trim().startsWith(INVITE_URL_PREFIX)) {
-        // Neither does a malformed one: it is most often a real code with a typo.
-        console.warn('Ignoring an invite link with a malformed code');
-        onInvalidLink();
-        return;
-      }
-      console.warn('Ignoring a URL that is not an invite link');
+export function readOpenedLink(urls: string[]): OpenedLink | null {
+  for (const url of urls) {
+    const code = parseInviteUrl(url);
+    if (code) {
+      console.info('Received an invite link');
+      return { kind: 'invite', code };
     }
-  };
-
-  // A link that started the app is waiting here rather than in the listener.
-  try {
-    handleUrls(await getCurrent());
-  } catch (e) {
-    // Not fatal: the app runs without deep links, they are a convenience.
-    console.warn('Could not read the launch URL:', e);
+    if (url.trim().startsWith(INVITE_URL_PREFIX)) {
+      console.warn('Ignoring an invite link with a malformed code');
+      return { kind: 'invalid' };
+    }
+    console.warn('Ignoring a URL that is not an invite link');
   }
-
-  return onOpenUrl(handleUrls);
+  return null;
 }

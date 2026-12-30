@@ -165,7 +165,7 @@
       "sessionEnded": "ルームを出たため、録音を終えました",
       "sizeLimit": "ファイルが上限の大きさになったため、録音を終えました",
       "writeFailed": "ディスクに書けなくなったため、録音を終えました",
-      "dropped": "書き込みが追いつかず、音の一部が欠けています"
+      "dropped": "音の一部が欠けています（書き込みの遅れ、または機器の切り替え）"
     }
   },
   "alignment": {
@@ -619,6 +619,16 @@
     "poor": "悪い"
   },
   "error": {
+    "update": {
+      "installing": {
+        "title": "アップデート中です",
+        "message": "新しいバージョンを入れています。終わるまでルームに入れません。"
+      },
+      "required": {
+        "title": "アプリの更新が必要です",
+        "message": "このバージョンの jamuru では、サーバーに接続できません。最新版に更新してください。"
+      }
+    },
     "connection": {
       "clockSkew": {
         "title": "PC の時計がずれています",
@@ -675,12 +685,6 @@
     "action": {
       "retry": "再試行"
     },
-    "update": {
-      "required": {
-        "title": "アプリの更新が必要です",
-        "message": "このバージョンの jamuru では、サーバーに接続できません。最新版に更新してください。"
-      }
-    },
     "server": {
       "invalidMessage": {
         "title": "アプリとサーバーのバージョンが合っていません",
@@ -697,6 +701,8 @@
     }
   },
   "notification": {
+    "settingsReset": "読めなかった設定は初期値に戻しました。元の設定ファイルは {{file}} として残しています",
+    "inviteLinkInRoom": "ルームにいるため、招待リンクを開きませんでした。退室してから、もう一度リンクを開いてください",
     "delayAdjusted": "通信の揺れに合わせて受信バッファを {{ms}} ms に調整しました",
     "newerRelease": "新しいバージョン {{version}} が出ています。入れ直してください",
     "deviceProblem": {

@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import '../../styles/tokens.css';
 import { ConnectionIndicator, type ConnectionStatus } from './ConnectionIndicator';
 
 // Mock i18next
@@ -235,6 +236,39 @@ describe('ConnectionIndicator', () => {
       expect(container.firstChild).toHaveClass(
         `connection-indicator--quality-${quality}`
       );
+    });
+
+    const iconColour = (container: HTMLElement) =>
+      getComputedStyle(container.querySelector('.connection-indicator__icon')!).color;
+    const statusColour = (status: string) => {
+      const { container } = render(
+        <span style={{ color: `var(--color-status-${status})` }} />
+      );
+      return getComputedStyle(container.firstElementChild!).color;
+    };
+
+    it.each([
+      ['good', 'connected'],
+      ['fair', 'unstable'],
+      ['poor', 'error'],
+    ] as const)('colours the icon of a connected link of %s quality as %s', (quality, colour) => {
+      const { container } = render(<ConnectionIndicator status="connected" quality={quality} />);
+
+      expect(iconColour(container)).toBe(statusColour(colour));
+    });
+
+    it('gives the three quality bands three different colours', () => {
+      const colours = bands.map((quality) =>
+        iconColour(render(<ConnectionIndicator status="connected" quality={quality} />).container)
+      );
+
+      expect(new Set(colours).size).toBe(3);
+    });
+
+    it('keeps the colour of a lost link when its last measured quality was good', () => {
+      const { container } = render(<ConnectionIndicator status="error" quality="good" />);
+
+      expect(iconColour(container)).toBe(statusColour('error'));
     });
 
     it('emits no quality class when there is no measurement yet', () => {

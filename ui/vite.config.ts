@@ -8,8 +8,9 @@ export default defineConfig({
     globals: true,
     environment: "jsdom",
     setupFiles: ["./src/setupTests.ts"],
-    // Vitest leaves CSS empty; the token catalog's test reads tokens.css itself.
-    css: { include: [/tokens\.css/] },
+    // Vitest leaves CSS empty; the token catalog's test reads tokens.css itself, and the
+    // connection indicator's test looks at the colour its rules end up giving.
+    css: { include: [/tokens\.css/, /ConnectionIndicator\.css/] },
   },
   // Vite options tailored for Tauri development
   clearScreen: false,

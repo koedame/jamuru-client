@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use uuid::Uuid;
 
@@ -123,11 +123,12 @@ impl LinkReport {
 pub struct Shared {
     /// Whether the audio thread runs. Cleared by it as the very last thing it does.
     pub is_active: Arc<AtomicBool>,
+    /// The flag that tells the latest session to stop, until that session has cleared up after
+    /// itself. A thread that is slow to end can outlive its session, so this is how it tells
+    /// whether what is published here is still its own.
+    current_session: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     /// Whether the microphone is muted
     pub is_muted: Arc<AtomicBool>,
-    /// The mute the next session starts with: what the room was entered with, or what the
-    /// person chose since while no session ran
-    pub muted_at_start: Arc<AtomicBool>,
     /// Whether local monitoring is on
     pub is_monitoring: Arc<AtomicBool>,
     /// Current input audio level (0-100, RMS normalized)
@@ -204,8 +205,8 @@ impl Shared {
     pub fn new() -> Self {
         Self {
             is_active: Arc::new(AtomicBool::new(false)),
+            current_session: Arc::new(Mutex::new(None)),
             is_muted: Arc::new(AtomicBool::new(false)),
-            muted_at_start: Arc::new(AtomicBool::new(false)),
             is_monitoring: Arc::new(AtomicBool::new(false)),
             input_level: Arc::new(AtomicU32::new(0)),
             output_level: Arc::new(AtomicU32::new(0)),
@@ -237,10 +238,10 @@ impl Shared {
     }
 
     /// Puts the readings and the controls of a session back to where a new one starts. The
-    /// faders of the participants are the mixer's, which sets them as they change.
+    /// mute and the master volume are left alone: they last as long as the room, which may
+    /// see its audio started over. The faders of the participants are the mixer's, which sets
+    /// them as they change.
     pub fn start_over(&self) {
-        self.is_muted
-            .store(self.muted_at_start.load(Ordering::SeqCst), Ordering::SeqCst);
         // Off at the start of every session: with speakers, a monitored microphone can feed
         // back, so hearing yourself is something the user asks for.
         self.is_monitoring.store(false, Ordering::SeqCst);
@@ -269,10 +270,64 @@ impl Shared {
         if let Ok(mut ended) = self.ended.write() {
             ended.clear();
         }
-        // The master volume goes back to unity gain
-        self.master_volume.store(100, Ordering::SeqCst);
         if let Ok(mut problems) = self.device_problems.write() {
             problems.clear();
+        }
+    }
+
+    /// Makes a new session the one that runs, and returns the flag that tells it to stop. One
+    /// that has not ended yet is told to stop, and what it left here is cleared for it.
+    pub(crate) fn begin_session(&self) -> Arc<AtomicBool> {
+        let mut current = self.current_session();
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(previous) = current.replace(stop.clone()) {
+            previous.store(true, Ordering::SeqCst);
+            self.clear_session();
+        }
+        self.is_active.store(true, Ordering::SeqCst);
+        stop
+    }
+
+    /// Tells the latest session to stop. Unlike [`Command::Stop`](super::Command::Stop), this
+    /// reaches it while it is still waiting for a device, or for the person to answer the
+    /// system's question about the microphone.
+    pub fn stop_session(&self) {
+        if let Some(stop) = self.current_session().as_ref() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether no session has begun since the one `stop` was made for
+    pub(crate) fn is_current_session(&self, stop: &Arc<AtomicBool>) -> bool {
+        self.current_session()
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, stop))
+    }
+
+    /// The last thing a session does: clears what it published, unless a newer one has begun
+    pub(crate) fn end_session(&self, stop: &Arc<AtomicBool>) {
+        let mut current = self.current_session();
+        if current
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, stop))
+        {
+            self.clear_session();
+            self.is_active.store(false, Ordering::SeqCst);
+            *current = None;
+        }
+    }
+
+    fn current_session(&self) -> std::sync::MutexGuard<'_, Option<Arc<AtomicBool>>> {
+        self.current_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What ends with a session: what was heard in the room, and the links
+    fn clear_session(&self) {
+        self.recorder.session_ended();
+        if let Ok(mut links) = self.links.write() {
+            links.clear();
         }
     }
 
@@ -305,6 +360,10 @@ impl Shared {
         }
         let mut gains = self.peer_gains.write().unwrap_or_else(|e| e.into_inner());
         gains.remove(&from);
+        if let Some(chosen) = gains.get(&to) {
+            gain.set_volume(chosen.volume());
+            gain.set_pan(chosen.pan());
+        }
         gains.insert(to, gain);
         let mut buffers = self.peer_buffers.write().unwrap_or_else(|e| e.into_inner());
         if let Some(buffer) = buffers.remove(&from) {

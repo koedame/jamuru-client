@@ -23,6 +23,7 @@ export type ErrorCategory =
   | "room.password"
   | "room.notFound"
   | "invite.invalidLink"
+  | "update.installing"
   | "update.required"
   | "server.invalidMessage"
   | "server.busy"
@@ -64,6 +65,8 @@ const ERROR_PATTERNS: Array<[RegExp, ErrorCategory]> = [
   [/connection\s*(reset|lost)/i, "connection.lost"],
   [/network\s*(is\s*)?(unreachable|down)/i, "connection.lost"],
   [/disconnected/i, "connection.lost"],
+
+  [/update is being installed/i, "update.installing"],
 
   // Room errors
   [/invalid\s*(invite\s*)?code/i, "room.notFound"],

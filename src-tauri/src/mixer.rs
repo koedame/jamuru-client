@@ -162,6 +162,27 @@ impl MixerState {
         snapshot
     }
 
+    pub fn carry<R: Runtime>(&self, app: &AppHandle<R>, from: &str, to: &str) {
+        let mut moved = None;
+        self.change(app, |inner| {
+            moved = inner.peers.remove(from);
+            if let Some(strip) = moved {
+                inner.peers.insert(to.to_string(), strip);
+            }
+            moved.is_some()
+        });
+        if let Some(strip) = moved {
+            apply_peer(app, to, strip);
+        }
+        if let (Some(audio), Ok(from), Ok(to)) = (
+            app.try_state::<StreamingState>(),
+            Uuid::parse_str(from),
+            Uuid::parse_str(to),
+        ) {
+            audio.carry_peer_buffer(from, to);
+        }
+    }
+
     /// Gives each of `ids` a strip and drops the strips of anyone else: a
     /// participant who is new stands at the default, and one who left leaves
     /// nothing behind - on the audio engine either.
@@ -192,16 +213,16 @@ impl MixerState {
 /// Sets `audio` to the microphone's strip and to `peer`'s, a participant an
 /// audio link is about to be opened to. They are heard with the faders where
 /// they stand.
-pub async fn set_on_audio<R: Runtime>(app: &AppHandle<R>, peer: &str) {
+pub fn set_on_audio<R: Runtime>(app: &AppHandle<R>, peer: &str) {
     let mixer = app.state::<MixerState>();
-    apply_local(app, mixer.local()).await;
+    apply_local(app, mixer.local());
     apply_peer(app, peer, mixer.peer(peer));
 }
 
-async fn apply_local<R: Runtime>(app: &AppHandle<R>, strip: Strip) {
+fn apply_local<R: Runtime>(app: &AppHandle<R>, strip: Strip) {
     let audio = app.state::<StreamingState>();
-    audio.set_local_volume(gain_percent(strip.volume)).await;
-    audio.set_local_pan(strip.pan).await;
+    audio.set_local_volume(gain_percent(strip.volume));
+    audio.set_local_pan(strip.pan);
 }
 
 /// Sets how `peer` is played. Heard on the next frame when there is an audio
@@ -222,7 +243,7 @@ async fn set_local<R: Runtime>(app: &AppHandle<R>, edit: impl FnOnce(&mut Strip)
         edit(&mut inner.local);
         inner.local != before
     });
-    apply_local(app, snapshot.local).await;
+    apply_local(app, snapshot.local);
     snapshot
 }
 
@@ -492,6 +513,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_muted_participant_comes_back_under_a_new_id_stays_muted_on_the_screen_and_the_audio()
+    {
+        let app = app();
+        let handle = app.handle().clone();
+        let mixer = app.state::<MixerState>();
+        let audio = app.state::<StreamingState>();
+        mixer.keep_only(&handle, &ids(&[BEN]));
+        set_peer(&handle, BEN, |strip| {
+            strip.volume = 40;
+            strip.muted = true;
+        })
+        .await
+        .unwrap();
+        let (ben, cho) = (Uuid::parse_str(BEN).unwrap(), Uuid::parse_str(CHO).unwrap());
+        let link = audio.shared().gain_of(ben);
+        let buffer = audio.shared().buffer_of(ben);
+
+        mixer.carry(&handle, BEN, CHO);
+        mixer.keep_only(&handle, &ids(&[CHO]));
+        assert_eq!(link.volume(), 0);
+        set_on_audio(&handle, CHO);
+        audio.shared().rename_peer(ben, cho, link.clone());
+
+        let strip = mixer.snapshot().peers[CHO];
+        assert_eq!((strip.volume, strip.muted), (40, true));
+        assert_eq!(link.volume(), 0);
+        assert_eq!(heard_at(&app, CHO), Some((0, 0)));
+        assert!(std::sync::Arc::ptr_eq(
+            &audio.shared().buffer_of(cho),
+            &buffer
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_fader_is_moved_before_the_audio_has_taken_the_new_id_is_what_is_heard() {
+        let app = app();
+        let handle = app.handle().clone();
+        let mixer = app.state::<MixerState>();
+        let audio = app.state::<StreamingState>();
+        mixer.keep_only(&handle, &ids(&[BEN]));
+        let (ben, cho) = (Uuid::parse_str(BEN).unwrap(), Uuid::parse_str(CHO).unwrap());
+        let link = audio.shared().gain_of(ben);
+        mixer.carry(&handle, BEN, CHO);
+        mixer.keep_only(&handle, &ids(&[CHO]));
+
+        set_peer(&handle, CHO, |strip| strip.volume = 40)
+            .await
+            .unwrap();
+        audio.shared().rename_peer(ben, cho, link.clone());
+
+        assert_eq!(link.volume(), 50);
+        assert_eq!(heard_at(&app, CHO), Some((50, 0)));
+    }
+
+    #[tokio::test]
     async fn a_link_is_opened_with_the_faders_where_they_stand_muted_being_silence() {
         let app = app();
         let handle = app.handle().clone();
@@ -505,14 +581,14 @@ mod tests {
         .await
         .unwrap();
 
-        set_on_audio(&handle, BEN).await;
+        set_on_audio(&handle, BEN);
         assert_eq!(heard_at(&app, BEN), Some((50, -30)));
         assert_eq!(app.state::<StreamingState>().local_gain().0, 125);
 
         set_peer(&handle, BEN, |strip| strip.muted = true)
             .await
             .unwrap();
-        set_on_audio(&handle, BEN).await;
+        set_on_audio(&handle, BEN);
         assert_eq!(heard_at(&app, BEN), Some((0, -30)));
     }
 }

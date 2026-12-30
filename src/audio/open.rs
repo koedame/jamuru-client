@@ -4,7 +4,7 @@
 //! Shared by the app and the CLI, which open their devices the same way. Everything
 //! that runs on an audio callback allocates nothing and never waits.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -72,7 +72,7 @@ pub struct DeviceProblem {
 pub fn note_device_problem(
     problems: &RwLock<Vec<DeviceProblem>>,
     side: DeviceSide,
-    device: Option<&AudioDeviceId>,
+    name: Option<String>,
     sample_rate: u32,
     error: &AudioError,
 ) {
@@ -81,24 +81,20 @@ pub fn note_device_problem(
         AudioError::UnsupportedConfig(_) => DeviceTrouble::UnsupportedFormat,
         _ => DeviceTrouble::Failed,
     };
-    note_trouble(problems, side, device, sample_rate, trouble);
+    note_trouble(problems, side, name, sample_rate, trouble);
 }
 
-/// Records `trouble` with the `side` device, replacing what was recorded for
-/// that side
-pub fn note_trouble(
-    problems: &RwLock<Vec<DeviceProblem>>,
-    side: DeviceSide,
-    device: Option<&AudioDeviceId>,
-    sample_rate: u32,
-    trouble: DeviceTrouble,
-) {
+/// The name of the `side` device `device` (`None`: the system default), when
+/// the system's list has one for it. Listing asks the driver, which can take
+/// as long as [`LIST_TIMEOUT`](super::LIST_TIMEOUT), so a running session only
+/// does this off its own thread (`audio::slot`).
+pub fn device_name(side: DeviceSide, device: Option<&AudioDeviceId>) -> Option<String> {
     let listed = match side {
         DeviceSide::Input => input_devices(),
         DeviceSide::Output => output_devices(),
     }
     .unwrap_or_default();
-    let name = device
+    device
         .and_then(|id| listed.iter().find(|d| d.id == *id))
         .or_else(|| {
             listed
@@ -106,7 +102,18 @@ pub fn note_trouble(
                 .find(|d| d.is_default)
                 .filter(|_| device.is_none())
         })
-        .map(|d| d.name.clone());
+        .map(|d| d.name.clone())
+}
+
+/// Records `trouble` with the `side` device, called `name`, replacing what was
+/// recorded for that side
+pub fn note_trouble(
+    problems: &RwLock<Vec<DeviceProblem>>,
+    side: DeviceSide,
+    name: Option<String>,
+    sample_rate: u32,
+    trouble: DeviceTrouble,
+) {
     if let Ok(mut problems) = problems.write() {
         problems.retain(|p| p.side != side);
         problems.push(DeviceProblem {
@@ -125,6 +132,9 @@ pub const MIC_ANSWER_WAIT: Duration = Duration::from_secs(60);
 /// Whether the input may be opened now, asking the system about the
 /// microphone first and telling the screen what is being waited for.
 ///
+/// `stop` set means the session is over: the input stays closed whatever the
+/// answer, and `problems`, which a newer session may own, is left alone.
+///
 /// `false` means the input stays closed and `problems` says why: the person
 /// has not answered within `wait` (it stays on screen as pending), or the
 /// system does not let the app use the microphone. The output does not
@@ -134,13 +144,20 @@ pub fn microphone_allows_input(
     problems: &RwLock<Vec<DeviceProblem>>,
     sample_rate: u32,
     wait: Duration,
+    stop: &AtomicBool,
 ) -> bool {
+    if stop.load(Ordering::SeqCst) {
+        return false;
+    }
     let mut access = mic.status();
     let asked = access == MicAccess::Undecided;
     if asked {
         tracing::info!("Waiting for the answer to the system's microphone question");
         note_permission(problems, DeviceTrouble::PermissionPending, sample_rate);
-        access = mic.ask(wait);
+        access = mic.ask(wait, stop);
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
     }
     match access {
         MicAccess::Granted => {
@@ -521,7 +538,8 @@ pub fn capture_or_silence(
         Ok(ring) => ring,
         Err(e) => {
             tracing::warn!("The session goes on without input: {}", e);
-            note_device_problem(device_problems, DeviceSide::Input, device, sample_rate, &e);
+            let name = device_name(DeviceSide::Input, device);
+            note_device_problem(device_problems, DeviceSide::Input, name, sample_rate, &e);
             CaptureRing::silent(wanted_channels as usize)
         }
     }
@@ -621,6 +639,8 @@ mod tests {
         status: MicAccess,
         answer: MicAccess,
         asked: std::sync::atomic::AtomicBool,
+        /// The person leaves the room while the question is up, then answers it
+        leaves_while_asked: bool,
     }
 
     impl FakeMic {
@@ -629,6 +649,7 @@ mod tests {
                 status,
                 answer,
                 asked: std::sync::atomic::AtomicBool::new(false),
+                leaves_while_asked: false,
             }
         }
 
@@ -642,8 +663,11 @@ mod tests {
             self.status
         }
 
-        fn ask(&self, _wait: Duration) -> MicAccess {
+        fn ask(&self, _wait: Duration, stop: &AtomicBool) -> MicAccess {
             self.asked.store(true, Ordering::SeqCst);
+            if self.leaves_while_asked {
+                stop.store(true, Ordering::SeqCst);
+            }
             self.answer
         }
     }
@@ -662,7 +686,13 @@ mod tests {
         let mic = FakeMic::new(MicAccess::Granted, MicAccess::Granted);
         let problems = RwLock::new(Vec::new());
 
-        let allowed = microphone_allows_input(&mic, &problems, 48000, Duration::from_secs(1));
+        let allowed = microphone_allows_input(
+            &mic,
+            &problems,
+            48000,
+            Duration::from_secs(1),
+            &AtomicBool::new(false),
+        );
 
         assert!(allowed);
         assert!(!mic.was_asked());
@@ -674,7 +704,13 @@ mod tests {
         let mic = FakeMic::new(MicAccess::Undecided, MicAccess::Granted);
         let problems = RwLock::new(Vec::new());
 
-        let allowed = microphone_allows_input(&mic, &problems, 48000, Duration::from_secs(1));
+        let allowed = microphone_allows_input(
+            &mic,
+            &problems,
+            48000,
+            Duration::from_secs(1),
+            &AtomicBool::new(false),
+        );
 
         assert!(allowed);
         assert!(mic.was_asked());
@@ -682,11 +718,32 @@ mod tests {
     }
 
     #[test]
+    fn when_the_person_leaves_while_the_question_is_up_the_input_is_not_opened_even_if_allowed() {
+        let mic = FakeMic {
+            leaves_while_asked: true,
+            ..FakeMic::new(MicAccess::Undecided, MicAccess::Granted)
+        };
+        let problems = RwLock::new(Vec::new());
+        let stop = AtomicBool::new(false);
+
+        let allowed =
+            microphone_allows_input(&mic, &problems, 48000, Duration::from_secs(1), &stop);
+
+        assert!(!allowed);
+    }
+
+    #[test]
     fn when_the_person_declines_the_question_the_input_stays_closed_and_the_screen_says_so() {
         let mic = FakeMic::new(MicAccess::Undecided, MicAccess::Refused);
         let problems = RwLock::new(Vec::new());
 
-        let allowed = microphone_allows_input(&mic, &problems, 48000, Duration::from_secs(1));
+        let allowed = microphone_allows_input(
+            &mic,
+            &problems,
+            48000,
+            Duration::from_secs(1),
+            &AtomicBool::new(false),
+        );
 
         assert!(!allowed);
         assert_eq!(
@@ -700,7 +757,13 @@ mod tests {
         let mic = FakeMic::new(MicAccess::Refused, MicAccess::Refused);
         let problems = RwLock::new(Vec::new());
 
-        let allowed = microphone_allows_input(&mic, &problems, 48000, Duration::from_secs(1));
+        let allowed = microphone_allows_input(
+            &mic,
+            &problems,
+            48000,
+            Duration::from_secs(1),
+            &AtomicBool::new(false),
+        );
 
         assert!(!allowed);
         assert!(!mic.was_asked());
@@ -715,7 +778,13 @@ mod tests {
         let mic = FakeMic::new(MicAccess::Undecided, MicAccess::Undecided);
         let problems = RwLock::new(Vec::new());
 
-        let allowed = microphone_allows_input(&mic, &problems, 48000, Duration::from_millis(10));
+        let allowed = microphone_allows_input(
+            &mic,
+            &problems,
+            48000,
+            Duration::from_millis(10),
+            &AtomicBool::new(false),
+        );
 
         assert!(!allowed);
         assert_eq!(
@@ -730,7 +799,13 @@ mod tests {
         let problems = RwLock::new(Vec::new());
         note_permission(&problems, DeviceTrouble::PermissionPending, 48000);
 
-        let allowed = microphone_allows_input(&mic, &problems, 48000, Duration::from_secs(1));
+        let allowed = microphone_allows_input(
+            &mic,
+            &problems,
+            48000,
+            Duration::from_secs(1),
+            &AtomicBool::new(false),
+        );
 
         assert!(allowed);
         assert_eq!(input_trouble(&problems), None);
