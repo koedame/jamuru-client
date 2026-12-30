@@ -428,6 +428,33 @@ jobs:
       - name: Run tests (opus-codec feature, line_trial)
         run: cargo test --test line_trial --features opus-codec
 
+  armv7-audio:
+    name: Audio streams on 32-bit ARM (${{ matrix.runner }} libasound)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the cross compiler, the armhf ALSA and qemu
+        run: |
+          scripts/install-armhf-cross-deps.sh
+          sudo apt-get install -y --no-install-recommends qemu-user
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: armv7-unknown-linux-gnueabihf
+
+      - name: Open audio streams and read their timestamps under qemu
+        run: scripts/check-armv7-audio.sh
+
   # The command-line tool for ARM Linux, 32-bit and 64-bit, and for 64-bit Windows.
   # Built on every change so a dependency that stops building there is caught
   # here, not on the day of a release.

@@ -8,6 +8,8 @@ below:
 - [Lost wake-ups](#lost-wake-ups) in the ALSA host (`cpal/src/host/alsa/mod.rs`).
 - [Lengths reported by the system](#lengths-reported-by-the-system) in the CoreAudio and PipeWire
   hosts.
+- [Timestamps on 32-bit ARM](#timestamps-on-32-bit-arm) in the ALSA host
+  (`cpal/src/host/alsa/htstamp.rs`).
 
 ## Lost wake-ups
 
@@ -40,6 +42,29 @@ Three reads trusted a length that can be larger than what was actually written.
 - `cpal/src/host/pipewire/stream.rs` built the input buffer from the chunk size the server reports.
   It is now limited to the mapped buffer. The app does not build the `pipewire` feature.
 
+## Timestamps on 32-bit ARM
+
+### Why
+
+On 32-bit Linux a libasound built with a 64-bit `time_t` (Debian 13, Ubuntu 24.04) writes 16 bytes
+for a timestamp where one built with a 32-bit `time_t` (Debian 12, Ubuntu 22.04) writes 8. Both use
+the same library name. The getters of the `alsa` crate hand them the 8 bytes of `libc::timespec`, so
+on the former the app crashed with a segmentation fault as soon as a stream opened.
+
+`alsa` 0.12.1 picks the size from the headers it is built with. That does not help here: the app is
+built on Ubuntu 22.04 and also runs on systems with the newer library.
+
+### What changed
+
+- `htstamp.rs` hands libasound 16 bytes filled with a marker and reads the layout from what was
+  written: a marker left in the third word means the 8-byte form.
+- The host keeps its timestamps as nanoseconds, not as `libc::timespec`.
+- It reaches the status behind `alsa::pcm::Status` by casting the reference, which relies on that
+  type holding nothing but the status.
+
+`tests/alsa_timestamp_test.rs` opens streams on the `null` device;
+`scripts/check-armv7-audio.sh` runs it as a 32-bit ARM program against either library.
+
 ## Changing the copy
 
 `tests/vendored_cpal_test.rs` pins a hash of every file in `cpal/` except its `Cargo.lock`, which a
@@ -53,7 +78,8 @@ version; the Audit workflow runs it.
 ## When to remove it
 
 Remove `cpal/`, the two `[patch.crates-io]` entries and the audit step when a cpal release covers
-both changes above. The lost wake-ups also stop mattering once every distribution the app supports
-ships PipeWire 1.2.0 or later (or the fix backported). A version update of cpal has to bring along
-whatever the release does not cover: a patch whose version no longer matches is silently unused,
-which `tests/vendored_cpal_test.rs` catches.
+the changes above (the timestamps also for a program built on the older system). The lost wake-ups
+also stop mattering once every distribution the app supports ships PipeWire 1.2.0 or later (or the
+fix backported). A version update of cpal has to bring along whatever the release does not cover: a
+patch whose version no longer matches is silently unused, which `tests/vendored_cpal_test.rs`
+catches.
