@@ -23,6 +23,7 @@ pub const MAX_LOG_BYTES: usize = 512 * 1024;
 /// of the `settings` string caps in `telemetry/settings.rs`).
 pub const MAX_COMMENT_CHARS: usize = 2000;
 
+const OMITTED_NOTICE: &str = "...(先頭を省略 / start omitted)\n";
 const REPORT_PATH: &str = "/api/v1/problem-reports";
 const SEND_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -98,7 +99,7 @@ fn tail(text: &str, max: usize) -> String {
     while !text.is_char_boundary(start) {
         start += 1;
     }
-    format!("...(先頭を省略 / start omitted)\n{}", &text[start..])
+    format!("{OMITTED_NOTICE}{}", &text[start..])
 }
 
 /// `comment` cut to at most [`MAX_COMMENT_CHARS`] Unicode scalar values.
@@ -128,6 +129,10 @@ fn read_log<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
 #[tauri::command]
 pub fn report_problem_preview(app: AppHandle) -> Result<String, String> {
     read_log(&app)
+}
+
+fn screen_log(log: &str) -> String {
+    tail(&redact_secrets(log), MAX_LOG_BYTES + OMITTED_NOTICE.len())
 }
 
 /// The request body. `log` goes out as given, so a log shown on the screen
@@ -184,7 +189,7 @@ pub async fn report_problem_send(
     comment: String,
     log: String,
 ) -> Result<(), String> {
-    send_report(&app, &comment, &log).await
+    send_report(&app, &comment, &screen_log(&log)).await
 }
 
 #[cfg(test)]
@@ -306,12 +311,25 @@ mod tests {
 
     #[test]
     fn a_log_shown_with_its_start_cut_off_is_sent_exactly_as_shown() {
-        let shown = tail(&"あ".repeat(MAX_LOG_BYTES), MAX_LOG_BYTES);
+        let shown = tail(
+            &redact_secrets(&format!("token=abc {}", "a".repeat(MAX_LOG_BYTES))),
+            MAX_LOG_BYTES,
+        );
 
-        let json = report_json("0.1.0", "", &shown).unwrap();
+        let json = report_json("0.1.0", "", &screen_log(&shown)).unwrap();
 
         let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
         assert_eq!(value["log"].as_str(), Some(shown.as_str()));
+    }
+
+    #[test]
+    fn a_log_the_screen_did_not_get_from_the_preview_is_masked_and_cut() {
+        let handed = format!("{}password=hunter2", "a".repeat(2 * MAX_LOG_BYTES));
+
+        let result = screen_log(&handed);
+
+        assert!(!result.contains("hunter2"));
+        assert!(result.len() <= MAX_LOG_BYTES + 2 * OMITTED_NOTICE.len());
     }
 
     #[tokio::test]
