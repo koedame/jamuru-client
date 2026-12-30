@@ -1246,9 +1246,10 @@ async fn open_room(
         },
         Err(e) => Err(e),
     };
-    if let Err(e) = entered {
+    if let Err(message) = entered {
+        let code = driver.snapshot().error_code;
         close_room(&backend, &driver).await;
-        anyhow::bail!(e);
+        return Err(anyhow::Error::msg(EntryFailure { code, message }));
     }
     Ok(driver)
 }

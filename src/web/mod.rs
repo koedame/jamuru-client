@@ -301,10 +301,15 @@ fn refused_response(refused: Refused) -> Response<Full<Bytes>> {
         Refused::InRoom => refusal(StatusCode::CONFLICT, "in_room", None),
         Refused::NotInRoom => refusal(StatusCode::CONFLICT, "not_in_room", None),
         Refused::Failed(message) => refusal(StatusCode::BAD_GATEWAY, "failed", Some(&message)),
+        Refused::ByServer(code, message) => refusal(StatusCode::BAD_GATEWAY, code, Some(&message)),
     }
 }
 
-fn refusal(status: StatusCode, error: &str, message: Option<&str>) -> Response<Full<Bytes>> {
+fn refusal(
+    status: StatusCode,
+    error: impl serde::Serialize,
+    message: Option<&str>,
+) -> Response<Full<Bytes>> {
     reply(status, &json!({ "error": error, "message": message }))
 }
 

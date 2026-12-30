@@ -9,7 +9,7 @@ use jamjam::audio_session::{Command, Shared};
 use jamjam::config::TERMS_VERSION;
 use jamjam::network::room_driver::Driver;
 use jamjam::network::room_session::{Reconnect, Snapshot};
-use jamjam::network::{LinkHealth, RoomEntry};
+use jamjam::network::{AudioMismatch, EntryFailure, LinkHealth, RefusalCode, RoomEntry};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -38,6 +38,7 @@ pub enum Refused {
     InRoom,
     NotInRoom,
     Failed(String),
+    ByServer(RefusalCode, String),
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -118,6 +119,7 @@ struct RoomState {
     invite_code: String,
     reconnecting: bool,
     reconnect_failed: bool,
+    reconnect_refusal: Option<RefusalCode>,
     participants: Vec<ParticipantState>,
     input_level: u32,
     muted: bool,
@@ -134,6 +136,7 @@ struct ParticipantState {
     id: String,
     name: String,
     link: &'static str,
+    audio_mismatch: Option<AudioMismatch>,
     roundtrip_ms: Option<f32>,
     volume: u32,
 }
@@ -167,6 +170,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn failed(e: impl std::fmt::Display) -> Refused {
     Refused::Failed(e.to_string())
+}
+
+fn refused_entry(failure: anyhow::Error) -> Refused {
+    let message = format!("{failure:#}");
+    match failure
+        .downcast_ref::<EntryFailure>()
+        .and_then(|entry| entry.code)
+    {
+        Some(code) => Refused::ByServer(code, message),
+        None => Refused::Failed(message),
+    }
 }
 
 fn display_name(name: &str) -> Result<String, Refused> {
@@ -252,7 +266,7 @@ impl Station {
         *lock(&self.step) = Some(step);
         let entered = self.open(name, entry).await;
         *lock(&self.step) = None;
-        let room = entered.map_err(|e| Refused::Failed(format!("{e:#}")))?;
+        let room = entered.map_err(refused_entry)?;
         self.left_alone.store(false, Ordering::SeqCst);
         *lock(&self.room) = Some(Arc::new(room));
         Ok(())
@@ -460,6 +474,7 @@ fn room_state(room: &Room) -> Option<RoomState> {
             Some(ParticipantState {
                 name: Untrusted(&participant.name).to_string(),
                 link: link_name(report.map(|(_, report)| report.health())),
+                audio_mismatch: participant.audio_mismatch,
                 roundtrip_ms,
                 volume: shared.gain_of(id).volume(),
                 id: participant.id,
@@ -472,6 +487,7 @@ fn room_state(room: &Room) -> Option<RoomState> {
         invite_code,
         reconnecting: snapshot.signaling_reconnect == Reconnect::Reconnecting,
         reconnect_failed: snapshot.signaling_reconnect == Reconnect::Failed,
+        reconnect_refusal: snapshot.signaling_reconnect_error_code,
         participants,
         input_level: shared.input_level.load(Ordering::SeqCst),
         muted: shared.is_muted.load(Ordering::SeqCst),

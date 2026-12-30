@@ -61,6 +61,24 @@ const TEXTS = {
     unreachableInRoom: "機器につながりません。ルームに入ったままなら、機器は音を送り続けています。",
     failed: (message) => `できませんでした: ${message}`,
     busy: "機器がほかの操作をしています。",
+    refusal: {
+      room_not_found: "ルームが見つかりません。招待コードを確認してください。",
+      invalid_password: "パスワードのかかったルームには、この機器から入れません。",
+      room_full: "ルームが満員です。",
+      server_busy: "サーバーが混み合っています。しばらくしてから、もう一度試してください。",
+      rate_limited: "今日の利用が上限に達しました。このネットワークからは、明日もう一度試してください。",
+      update_required: "この機器の jamuru が古く、サーバーに接続できません。最新版に更新してください。",
+      invalid_message: "サーバーが、この機器の送った内容を受け取れませんでした。最新版に更新してください。",
+    },
+    cannotReconnect: {
+      room_not_found: "ルームがなくなったため、つなぎ直せません。退室して、ルームを作り直してください。",
+      update_required: "この機器の jamuru が古く、つなぎ直せません。退室して、最新版に更新してください。",
+      invalid_message: "この機器の jamuru が古く、つなぎ直せません。退室して、最新版に更新してください。",
+    },
+    mismatch: {
+      they_must_update: "相手のバージョンが古く、音声をやり取りできません",
+      you_must_update: "この機器の jamuru が古く、音声をやり取りできません",
+    },
   },
   en: {
     subtitle: "Box controls",
@@ -122,6 +140,24 @@ const TEXTS = {
     unreachableInRoom: "Cannot reach the box. If it is still in the room, it is still sending sound.",
     failed: (message) => `That did not work: ${message}`,
     busy: "The box is busy with another step.",
+    refusal: {
+      room_not_found: "Room not found. Check the invite code.",
+      invalid_password: "The box cannot enter a room that has a password.",
+      room_full: "The room is full.",
+      server_busy: "The server is busy. Try again in a little while.",
+      rate_limited: "Today's limit is reached. Try again from this network tomorrow.",
+      update_required: "jamuru on the box is too old to connect to the server. Update to the latest version.",
+      invalid_message: "The server could not accept what the box sent. Update to the latest version.",
+    },
+    cannotReconnect: {
+      room_not_found: "The room no longer exists. Leave and create a new one.",
+      update_required: "jamuru on the box is too old to reconnect. Leave, then update to the latest version.",
+      invalid_message: "jamuru on the box is too old to reconnect. Leave, then update to the latest version.",
+    },
+    mismatch: {
+      they_must_update: "Their version is too old, so you cannot hear each other",
+      you_must_update: "jamuru on the box is too old, so you cannot hear each other",
+    },
   },
 };
 
@@ -176,7 +212,7 @@ function explain(error) {
   if (error.code === "code") return text.codeWrong;
   if (error.code === "too_soon") return text.tooSoon;
   if (error.code === "busy") return text.busy;
-  if (error.code) return text.failed(error.message);
+  if (error.code) return text.refusal[error.code] || text.failed(error.message);
   return wasInRoom ? text.unreachableInRoom : text.unreachable;
 }
 
@@ -311,16 +347,17 @@ function drawRoom(state) {
   $("room-code").textContent = room.invite_code;
   $("alone").hidden = room.alone_seconds_left === null;
   if (room.alone_seconds_left !== null) $("alone").textContent = text.alone(clock(room.alone_seconds_left));
+  const final = text.cannotReconnect[room.reconnect_refusal];
   const lost = !room.in_room
     ? text.removed
     : room.reconnect_failed
-      ? text.reconnectFailed
+      ? final || text.reconnectFailed
       : room.reconnecting
         ? text.reconnecting
         : "";
   $("server-lost").textContent = lost;
   $("server-lost").hidden = !lost;
-  $("reconnect").hidden = !room.reconnect_failed;
+  $("reconnect").hidden = !room.reconnect_failed || Boolean(final);
   $("device-problem").textContent = text.noDevice;
   $("device-problem").hidden = !room.audio_stopped && room.device_problems.length === 0;
 
@@ -360,7 +397,7 @@ function participantRow(participant) {
   label.append(caption, output, range);
   item.append(name, state, label);
   $("participant-list").append(item);
-  return { item, name, state, caption, output, range };
+  return { item, name, state, label, caption, output, range };
 }
 
 function drawParticipants(participants) {
@@ -376,8 +413,10 @@ function drawParticipants(participants) {
     const row = rows.get(participant.id);
     const delay = participant.roundtrip_ms === null ? "" : ` · ${text.roundtrip(Math.round(participant.roundtrip_ms))}`;
     row.name.textContent = participant.name;
-    row.state.textContent = `${text.link[participant.link]}${delay}`;
-    row.state.dataset.link = participant.link;
+    const mismatch = text.mismatch[participant.audio_mismatch];
+    row.state.textContent = mismatch || `${text.link[participant.link]}${delay}`;
+    row.state.dataset.link = mismatch ? "lost" : participant.link;
+    row.label.hidden = Boolean(mismatch);
     row.caption.textContent = text.volumeOf(participant.name);
     setRange(row.range, row.output, participant.volume);
   }

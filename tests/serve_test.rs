@@ -361,3 +361,37 @@ async fn ほかの参加者の名前と通信先を端末に残さないこと()
         "{printed:#?}"
     );
 }
+
+#[tokio::test]
+async fn サーバーに入室を断られたとき断られた理由を画面へ返すこと() {
+    let _alone = one_audio_session_at_a_time().await;
+    let server = FakeSignaling::start();
+    let jamuru = TheBox::start(&server);
+    jamuru.agree().await;
+
+    let (status, answer) = jamuru
+        .post("join", json!({ "name": "box", "code": "NOSUCHONE" }))
+        .await;
+
+    assert_eq!(status, 502, "{answer}");
+    assert_eq!(answer["error"], "room_not_found");
+}
+
+#[tokio::test]
+async fn 音声の版が合わない参加者がいるときどちらが古いかを画面へ渡すこと() {
+    let _alone = one_audio_session_at_a_time().await;
+    let server = FakeSignaling::start_with_outdated_resident("old friend");
+    let jamuru = TheBox::start(&server);
+    jamuru.agree().await;
+
+    jamuru
+        .done("join", json!({ "name": "box", "code": "ABC234XYZ" }))
+        .await;
+
+    let state = jamuru.get("state").await;
+    assert_eq!(state["room"]["participants"][0]["name"], "old friend");
+    assert_eq!(
+        state["room"]["participants"][0]["audio_mismatch"],
+        "they_must_update"
+    );
+}
