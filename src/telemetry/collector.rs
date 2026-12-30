@@ -174,19 +174,10 @@ impl UsageReporter {
         let Some(install_id) = state.install_id.clone() else {
             return;
         };
-        let (launch_id, app_version) =
-            from_launch.unwrap_or((self.launch_id(), self.app_version()));
         let record = Record {
-            v: SCHEMA_VERSION,
-            ts: format_ts(Utc::now()),
             seq: state.seq,
-            install_id,
-            launch_id: launch_id.to_string(),
             session_id: state.session.as_ref().map(|s| s.id.clone()),
-            app_version: app_version.to_string(),
-            os: std::env::consts::OS.to_string(),
-            arch: std::env::consts::ARCH.to_string(),
-            body,
+            ..self.new_record(install_id, body, from_launch)
         };
         state.seq += 1;
         state.pending.push(record);
@@ -194,6 +185,28 @@ impl UsageReporter {
         // in holding more than one send's worth: the oldest goes first.
         let excess = state.pending.len().saturating_sub(MAX_BATCH_LINES);
         state.pending.drain(..excess);
+    }
+
+    fn new_record(
+        &self,
+        install_id: String,
+        body: EventBody,
+        from_launch: Option<(&str, &str)>,
+    ) -> Record {
+        let (launch_id, app_version) =
+            from_launch.unwrap_or((self.launch_id(), self.app_version()));
+        Record {
+            v: SCHEMA_VERSION,
+            ts: format_ts(Utc::now()),
+            seq: 0,
+            install_id,
+            launch_id: launch_id.to_string(),
+            session_id: None,
+            app_version: app_version.to_string(),
+            os: std::env::consts::OS.to_string(),
+            arch: std::env::consts::ARCH.to_string(),
+            body,
+        }
     }
 
     /// Records an error. The same error in the same session before the next
@@ -345,26 +358,21 @@ impl UsageReporter {
         self.push(EventBody::Hang(hang), Some((launch_id, app_version)));
     }
 
-    /// Sends `hang` as one `hang` event on its own, using an install ID made
-    /// and discarded just for this send. For the case reporting itself is
-    /// off: the user agreed to send this one report, which must not turn
-    /// `usage_reporting` on or leave an ID behind afterwards.
+    /// Sends `hang` as one `hang` event on its own, under an install ID made
+    /// for this send and never stored. The user agreed to send this one
+    /// report, so the reporter is left as it is: neither on nor off changes,
+    /// and nothing else waiting goes with it.
     pub async fn send_one_off_hang(&self, hang: Hang, launch_id: &str, app_version: &str) {
         if self.inner.dir.is_none() {
             return;
         }
-        let was_enabled = self.is_enabled();
-        if !was_enabled {
-            self.set_enabled(true);
-            if !self.is_enabled() {
-                return;
-            }
-        }
-        self.push(EventBody::Hang(hang), Some((launch_id, app_version)));
-        self.flush().await;
-        if !was_enabled {
-            self.set_enabled(false);
-        }
+        let record = self.new_record(
+            random_id(),
+            EventBody::Hang(hang),
+            Some((launch_id, app_version)),
+        );
+        let body = batch(&[record]);
+        let _ = self.inner.transport.send(body.into_bytes()).await;
     }
 
     /// Sends what is waiting: at most [`MAX_BATCH_LINES`] lines and

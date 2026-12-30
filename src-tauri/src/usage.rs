@@ -183,7 +183,7 @@ impl UsageState {
     /// the WebView version, which only the app knows.
     pub async fn client_info(&self, config: &AppConfig) -> ClientInfo {
         let app_version = self.reporter.app_version().to_string();
-        let share_devices = self.reporter.is_enabled();
+        let share_devices = config.usage_reporting_on();
         let config = config.clone();
         let read = self.read_audio_env.clone();
         let machine = app_start_of(&config);
@@ -847,6 +847,22 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct HeldTransport {
+        started: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    impl Transport for HeldTransport {
+        fn send(&self, _body: Vec<u8>) -> jamjam::telemetry::Delivery<'_> {
+            Box::pin(async {
+                self.started.notify_one();
+                self.release.notified().await;
+                true
+            })
+        }
+    }
+
     #[test]
     fn when_the_flush_never_yields_app_exiting_still_returns_within_the_timeout() {
         let dir = tempfile::tempdir().unwrap();
@@ -990,6 +1006,7 @@ mod tests {
         let usage = reading_devices_with(&app, named_microphone_reader());
         let config = AppConfig {
             input_device_id: Some("coreaudio:Taro's AirPods".to_string()),
+            usage_reporting: Some(false),
             ..AppConfig::default()
         };
 
@@ -999,6 +1016,41 @@ mod tests {
         assert!(!text.contains("AirPods"), "{text}");
         assert!(info.audio.input.is_none() && info.audio.input_id.is_none());
         assert_eq!(info.app_version, "test");
+    }
+
+    #[tokio::test]
+    async fn when_a_one_off_report_is_being_sent_the_room_entry_info_carries_no_device_name_or_id()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let transport = Arc::new(HeldTransport::default());
+        let reporter = UsageReporter::new(
+            Some(dir.path().to_path_buf()),
+            "test",
+            transport.clone(),
+            false,
+        );
+        let mut usage = UsageState::with_reporter(reporter.clone());
+        usage.read_audio_env = named_microphone_reader();
+        let sending = tokio::spawn(async move {
+            let hang = Hang {
+                stage: HangStage::AppExit,
+                stalled_ms: Some(6000),
+            };
+            reporter.send_one_off_hang(hang, "launch", "test").await;
+        });
+        transport.started.notified().await;
+        let config = AppConfig {
+            input_device_id: Some("coreaudio:Taro's AirPods".to_string()),
+            usage_reporting: Some(false),
+            ..AppConfig::default()
+        };
+
+        let info = usage.client_info(&config).await;
+
+        let text = serde_json::to_string(&info).unwrap();
+        assert!(!text.contains("AirPods"), "{text}");
+        transport.release.notify_one();
+        sending.await.unwrap();
     }
 
     #[tokio::test]

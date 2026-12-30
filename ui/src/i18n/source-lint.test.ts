@@ -32,6 +32,12 @@ const runtimeSources = Object.entries(rawSources).filter(
   ([path]) => !/\.(stories|test)\.tsx?$/.test(path)
 );
 
+const rawBundles = import.meta.glob('../../locales/*.json', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+
 const JAPANESE = /[぀-ヿ㐀-鿿]/;
 
 /**
@@ -408,5 +414,11 @@ describe('i18n source lint', () => {
     it('ignores English outside JSX', () => {
       expect(texts('const label = "Balanced"; foo("Close");')).toEqual([]);
     });
+  });
+});
+
+describe('翻訳の束', () => {
+  it.each(Object.entries(rawBundles))('%s を読み込んだとき、書いたキーが 1 つも捨てられないこと', (_path, text) => {
+    expect(`${JSON.stringify(JSON.parse(text), null, 2)}\n`).toBe(text);
   });
 });

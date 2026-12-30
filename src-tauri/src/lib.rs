@@ -30,6 +30,7 @@ mod e2e_control;
 mod help_link;
 mod help_presence;
 mod help_record;
+mod links;
 mod logging;
 mod menu;
 mod mixer;
@@ -161,6 +162,7 @@ pub fn run() {
     #[cfg(feature = "update-drill")]
     update_drill::at(update_drill::Stage::Started, &version);
 
+    let restarted = links::take_restarted();
     let mut builder = tauri::Builder::default();
     // Before every other plugin: a second copy exits while they start.
     if let Some(plugin) = single_instance::plugin() {
@@ -267,6 +269,12 @@ pub fn run() {
     // What a portal over the relay hears (a helper, and the debug portal of a
     // beta build) comes through this.
     rpc::events::install(app.handle());
+
+    links::install(
+        app.handle(),
+        // The installer of an update, too, starts the app with the arguments it had.
+        restarted || matches!(began, updater::startup::Began::Trying(_)),
+    );
 
     logging::log_startup(app.handle(), &log_spec);
     updater::startup::log_began(&began);

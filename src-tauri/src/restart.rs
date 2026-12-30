@@ -46,6 +46,7 @@ pub(crate) async fn restart<R: Runtime>(app: &AppHandle<R>) {
         .try_state::<UsageState>()
         .map(|usage| usage.reporter().clone());
     after(GRACE, move || start_new_instance(&handle, reporter));
+    crate::links::restarting();
     tracing::info!("Restarting");
     app.restart()
 }
