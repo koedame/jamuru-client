@@ -11,6 +11,7 @@ import {
   type AlignmentChange,
   type AlignmentStatus,
 } from "../../lib/tauri";
+import { pollEvery } from "../../lib/polling";
 
 /** How often the delays are read while a session is up */
 export const ALIGNMENT_POLL_MS = 1000;
@@ -45,10 +46,10 @@ export function useRoomAlignment(active: boolean): RoomAlignment {
         .then((next) => alive && setStatus(next))
         .catch((e) => console.error("Failed to get how the voices are lined up:", e));
     void read();
-    const interval = setInterval(() => void read(), ALIGNMENT_POLL_MS);
+    const stop = pollEvery(ALIGNMENT_POLL_MS, read);
     return () => {
       alive = false;
-      clearInterval(interval);
+      stop();
     };
   }, [active]);
 
