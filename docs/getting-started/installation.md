@@ -44,15 +44,15 @@ cask が指すのは [GitHub Releases](https://github.com/koedame/jamuru-client/
 
 新しい正式版が出ると、jamuru が自分で入れ替えます。操作は要りません。
 
-- 起動すると、画面を開く前に新しい版が出ていないかを GitHub から確かめます。あれば、ダウンロードして署名を確かめ、入れて、新しい版で開き直します。そのあとも 6 時間おきに確かめます。
-- 確かめるのに時間がかかったときと、新しい版を入れるときは、小さな窓に進み具合が出ます。急ぐときは「待たずに開く」を押すと、更新をやめてすぐ開きます（入れ始めたあとは、終わるまで待ちます）。招待リンクから開いたときは、確かめずにすぐ開きます。
-- **入れた版がうまく起動しなかったときは、前の版に戻ります。** 入れる前に前の版を写して残しておき、新しい版の画面が出て落ち着くまで見届けます。起動しない・すぐ落ちる・固まる、のどれでも、前の版を元どおりに戻して開き直し、その版は自分では入れ直しません（メニューや設定の「アップデートを確認」から頼めば入れます）。
+- 起動すると、画面を開く前に新しいバージョンが出ていないかを GitHub から確かめます。あれば、ダウンロードして署名を確かめ、入れて、新しいバージョンで開き直します。そのあとも 6 時間おきに確かめます。
+- 確かめるのに時間がかかったときと、新しいバージョンを入れるときは、小さな窓に進み具合が出ます。急ぐときは「待たずに開く」を押すと、更新をやめてすぐ開きます（入れ始めたあとは、終わるまで待ちます）。招待リンクから開いたときは、確かめずにすぐ開きます。
+- **入れたバージョンがうまく起動しなかったときは、前のバージョンに戻ります。** 入れる前に前のバージョンを写して残しておき、新しいバージョンの画面が出て落ち着くまで見届けます。起動しない・すぐ落ちる・固まる、のどれでも、前のバージョンを元どおりに戻して開き直し、そのバージョンは自分では入れ直しません（メニューや設定の「アップデートを確認」からなら入れられます）。
 - **セッションの途中では入れません。** セッションを抜けたあとに入れます。入れているあいだにルームに入ったときは、再起動は退室まで待ちます（設定の「アップデートを確認」から入れた場合も同じです）。Windows では入れると同時にアプリが終了するので、入れ終わるまでルームに入れません。
-- ベータ版も自動更新されます。次のベータ版が出るとそれに、同じ版の正式版が出たときは正式版に更新されます。beta.17 までのベータ版は自動更新の取得先が正しくなかったので、一度だけ `brew upgrade --cask jamuru@beta` などで入れ替えてください。
-- 自動更新に対応するのは、Windows の `.exe`（`-setup.exe`）、macOS、Linux の AppImage です。Windows の `.msi`（全ユーザー向けで、管理者権限なしには入れ替えられません）と Linux の `.deb` は自動更新しません。この 2 つは、新しい版が出ていないかだけを確かめ、出ていれば画面の上に「新しい版が出ています。入れ直してください」と出します。出たら、新しい版を入れ直してください（`.msi` は管理者権限で）。
+- ベータ版も自動更新されます。次のベータ版が出るとそれに、同じバージョンの正式版が出たときは正式版に更新されます。beta.17 までのベータ版は自動更新の取得先が正しくなかったので、一度だけ `brew upgrade --cask jamuru@beta` などで入れ替えてください。
+- 自動更新に対応するのは、Windows の `.exe`（`-setup.exe`）、macOS、Linux の AppImage です。Windows の `.msi`（全ユーザー向けで、管理者権限なしには入れ替えられません）と Linux の `.deb` は自動更新しません。この 2 つは、新しいバージョンが出ていないかだけを確かめ、出ていれば画面の上に「新しいバージョンが出ています。入れ直してください」と出します。出たら、新しいバージョンを入れ直してください（`.msi` は管理者権限で）。
 - 自分でビルドしたアプリは、自動更新しません。
 
-自動更新を待たずに確かめたいときは、メニューの「アップデートを確認…」（macOS は jamuru メニュー、Windows と Linux は「ヘルプ」）か、設定の「アプリについて」の「アップデートを確認」を押します。実行中の版も、設定の「アプリについて」で見られます。新しい版が見つかったら「更新して再起動」で入れられます（自動更新に対応する形で入れたときだけ）。ルームの中にいるあいだは、音が切れるので入れられません。`auto_update = false` にしていても確認できます。
+自動更新を待たずに確かめたいときは、メニューの「アップデートを確認…」（macOS は jamuru メニュー、Windows と Linux は「ヘルプ」）か、設定の「アプリについて」の「アップデートを確認」を押します。実行中のバージョンも、設定の「アプリについて」で見られます。新しいバージョンが見つかったら「更新して再起動」で入れられます（自動更新に対応する形で入れたときだけ）。ルームの中にいるあいだは、音が切れるので入れられません。`auto_update = false` にしていても確認できます。
 
 止めるときは、設定ファイル `config.toml` に次の 1 行を足します。設定画面には出しません。
 
@@ -62,9 +62,9 @@ auto_update = false
 
 `config.toml` の場所は [トラブルシューティング](./troubleshooting.md) を参照してください。
 
-#### 旧名 jamjam の版から更新した場合
+#### 旧名 jamjam のバージョンから更新した場合
 
-アプリの名前を jamjam から jamuru に変えたため、設定の置き場も `jamjam` から `jamuru` のフォルダに変わりました。旧名の版の設定・端末の鍵・同意の記録は引き継がれないので、更新後の最初の起動で同意の画面がもう一度出て、端末の ID も新しくなります。旧名のフォルダは使われなくなります。不要なら削除して構いません。
+アプリの名前を jamjam から jamuru に変えたため、設定の置き場も `jamjam` から `jamuru` のフォルダに変わりました。旧名のバージョンの設定・端末の鍵・同意の記録は引き継がれないので、更新後の最初の起動で同意の画面がもう一度出て、端末の ID も新しくなります。旧名のフォルダは使われなくなります。不要なら削除して構いません。
 
 - Linux: `~/.config/jamjam`
 - macOS: `~/Library/Application Support/jamjam`
@@ -100,7 +100,7 @@ Windows Defender SmartScreen の警告が表示された場合:
 2. PowerShell で同じフォルダに移り、checksum を確かめる（`True` と出れば一致）: `(Get-FileHash .\jamuru-cli-windows-x64.zip).Hash -eq (Get-Content .\jamuru-cli-windows-x64.zip.sha256).Split(' ')[0]`
 3. 展開して実行: `Expand-Archive .\jamuru-cli-windows-x64.zip -DestinationPath . ; .\jamuru-cli-windows-x64\jamuru.exe --help`
 
-署名はなく、自動更新もしません。新しい版が出たら、同じ手順で入れ直してください。
+署名はなく、自動更新もしません。新しいバージョンが出たら、同じ手順で入れ直してください。
 
 #### macOS での起動方法
 
@@ -128,12 +128,12 @@ chmod +x jamuru_*.AppImage
 
 NanoPi R3S のような 64bit ARM（aarch64 / arm64）の Linux 向けには、x86_64 と同じ形のアプリと、画面のないコマンドラインの `jamuru` を配っています。メモリは 2GB 以上を目安にしてください（アプリの画面は WebKitGTK を使うため、コマンドラインより多く使います）。
 
-- アプリ: [GitHub Releases](https://github.com/koedame/jamuru-client/releases) の `jamuru_<版>_aarch64.AppImage`（自動更新する）または `jamuru_<版>_arm64.deb`（自動更新しない）。起動の手順は上の「Linux での起動方法」と同じです
-- コマンドライン: `jamuru-cli-linux-aarch64.tar.gz` と `jamuru-cli-linux-aarch64.tar.gz.sha256` をダウンロードし、同じフォルダで `sha256sum -c jamuru-cli-linux-aarch64.tar.gz.sha256` を確かめてから、`tar xzf jamuru-cli-linux-aarch64.tar.gz && ./jamuru-cli-linux-aarch64/jamuru --help` で動かします。署名はなく、自動更新もしません。新しい版が出たら、同じ手順で入れ直してください
+- アプリ: [GitHub Releases](https://github.com/koedame/jamuru-client/releases) の `jamuru_<バージョン>_aarch64.AppImage`（自動更新する）または `jamuru_<バージョン>_arm64.deb`（自動更新しない）。起動の手順は上の「Linux での起動方法」と同じです
+- コマンドライン: `jamuru-cli-linux-aarch64.tar.gz` と `jamuru-cli-linux-aarch64.tar.gz.sha256` をダウンロードし、同じフォルダで `sha256sum -c jamuru-cli-linux-aarch64.tar.gz.sha256` を確かめてから、`tar xzf jamuru-cli-linux-aarch64.tar.gz && ./jamuru-cli-linux-aarch64/jamuru --help` で動かします。署名はなく、自動更新もしません。新しいバージョンが出たら、同じ手順で入れ直してください
 
 どちらも glibc 2.35 以降（Ubuntu 22.04・Debian 12 相当以降）が要ります。音は ALSA で扱うので、コマンドラインには `libasound2` が要ります（Debian・Ubuntu 系は `sudo apt install libasound2`）。R3S には HDMI も音声端子もないため、音を出し入れするには USB のオーディオインターフェースを使ってください。
 
-音の処理を優先して走らせるため、アプリは `rtkit` に実時間の優先度を頼みます。デスクトップ向けの Linux には入っています。最小構成の Debian・Armbian では入っていないことがあり、その場合は通常の優先度で動くので、途切れが出るときは `sudo apt install rtkit` で入れてください。`.deb` は `rtkit` を推奨パッケージとして指定しているので、`apt` で入れれば一緒に入ります（`--no-install-recommends` を付けたときは除く）。
+音の処理を優先して走らせるため、アプリは `rtkit` に実時間の優先度を要求します。デスクトップ向けの Linux には入っています。最小構成の Debian・Armbian では入っていないことがあり、その場合は通常の優先度で動くので、途切れが出るときは `sudo apt install rtkit` で入れてください。`.deb` は `rtkit` を推奨パッケージとして指定しているので、`apt` で入れれば一緒に入ります（`--no-install-recommends` を付けたときは除く）。
 
 #### 32bit ARM の Linux
 
@@ -147,7 +147,7 @@ NanoPi R3S のような 64bit ARM（aarch64 / arm64）の Linux 向けには、x
 2. 同じフォルダで checksum を確かめる: `sha256sum -c jamuru-cli-linux-armv7.tar.gz.sha256`
 3. 展開して実行: `tar xzf jamuru-cli-linux-armv7.tar.gz && ./jamuru-cli-linux-armv7/jamuru --help`
 
-コマンドラインの `jamuru` は、音を ALSA で扱うので、`libasound2` が入っている必要があります（Debian・Ubuntu 系は `sudo apt install libasound2`）。glibc 2.35 以降（Ubuntu 22.04・Debian 12 相当以降）が要ります。署名はなく、自動更新もしません。新しい版が出たら、同じ手順で入れ直してください。
+コマンドラインの `jamuru` は、音を ALSA で扱うので、`libasound2` が入っている必要があります（Debian・Ubuntu 系は `sudo apt install libasound2`）。glibc 2.35 以降（Ubuntu 22.04・Debian 12 相当以降）が要ります。署名はなく、自動更新もしません。新しいバージョンが出たら、同じ手順で入れ直してください。
 
 ## 次のステップ
 
