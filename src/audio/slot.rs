@@ -51,7 +51,10 @@ pub struct DeviceSlot<T> {
     /// and of every stream opened after it
     heartbeat: Heartbeat,
     guard: StallGuard,
-    storm: XrunStorm,
+    /// `None` until the stream is first asked about: the count of xruns is
+    /// the whole process's, and the ones from an earlier room are not held
+    /// against this stream
+    storm: Option<XrunStorm>,
     /// Whether a stream is open for the guard to watch
     streaming: bool,
     /// An open has just finished: the next [`watch`](Self::watch) starts the
@@ -95,7 +98,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
             opening: None,
             device,
             guard: StallGuard::new(STALL_AFTER, MAX_REOPENS, Instant::now()),
-            storm: XrunStorm::new(0, Instant::now()),
+            storm: None,
             streaming: true,
             just_opened: false,
         }
@@ -144,10 +147,14 @@ impl<T: Send + 'static> DeviceSlot<T> {
 
     pub fn stop_playback_in_xrun_storm(&mut self, now: Instant, total: u64) -> bool {
         if self.opening.is_some() || !self.streaming {
-            self.storm.restart(total, now);
+            self.storm = Some(XrunStorm::new(total, now));
             return false;
         }
-        if !self.storm.check(total, now) {
+        if !self
+            .storm
+            .get_or_insert_with(|| XrunStorm::new(total, now))
+            .check(total, now)
+        {
             return false;
         }
         if let Some(engine) = self.engine.as_mut() {
@@ -428,6 +435,27 @@ mod tests {
         assert!(!slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(100), 10));
         assert!(slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(200), 500));
         assert!(!slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(300), 1500));
+    }
+
+    /// The count of xruns is the whole process's, so a slot made after many
+    /// of them, in an earlier room, must not take them for its own storm
+    #[test]
+    fn when_a_slot_is_made_after_many_xruns_its_stream_is_not_in_a_storm() {
+        let mut slot = slot();
+        let t0 = Instant::now();
+
+        assert!(!slot.stop_playback_in_xrun_storm(after(t0, 1), 5000));
+        assert!(!slot.stop_playback_in_xrun_storm(after(t0, 500), 5050));
+    }
+
+    #[test]
+    fn when_a_slot_made_after_many_xruns_has_a_storm_its_stream_is_stopped() {
+        let mut slot = slot();
+        let t0 = Instant::now();
+
+        assert!(!slot.stop_playback_in_xrun_storm(after(t0, 1), 5000));
+        assert!(slot.stop_playback_in_xrun_storm(after(t0, 300), 5100));
+        assert!(!slot.stop_playback_in_xrun_storm(after(t0, 400), 6000));
     }
 
     #[test]
