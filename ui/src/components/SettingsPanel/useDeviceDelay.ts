@@ -17,6 +17,7 @@ import {
   type DeviceDelayStatus,
 } from "../../lib/tauri";
 import type { DeviceDelayProps } from "./tabs/DeviceDelayField";
+import { pollEvery } from "../../lib/polling";
 
 const POLL_RUNNING_MS = 400;
 const POLL_IDLE_MS = 2000;
@@ -35,8 +36,7 @@ export function useDeviceDelay(canStart: boolean): DeviceDelayProps {
   const running = status?.running === true;
   useEffect(() => {
     read();
-    const timer = setInterval(read, running ? POLL_RUNNING_MS : POLL_IDLE_MS);
-    return () => clearInterval(timer);
+    return pollEvery(running ? POLL_RUNNING_MS : POLL_IDLE_MS, read);
   }, [read, running]);
   // The devices changed under the figure, or a run ended: read at once
   useWindowEvent<unknown>(AUDIO_SETTINGS_CHANGED, read);

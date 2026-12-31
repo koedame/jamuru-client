@@ -16,6 +16,7 @@ import {
 } from "../../lib/tauri";
 import { Toast } from "../Toast";
 import { endedKey } from "./RecordingPanel";
+import { pollEvery } from "../../lib/polling";
 
 /** How often the time and who records are read while a session is up */
 export const RECORDING_POLL_MS = 500;
@@ -92,8 +93,7 @@ export function useRoomRecording(active: boolean): RoomRecording {
     }
     wasActive.current = true;
     void read();
-    const interval = setInterval(() => void read(), RECORDING_POLL_MS);
-    return () => clearInterval(interval);
+    return pollEvery(RECORDING_POLL_MS, read);
   }, [active, read]);
 
   useEffect(() => {
