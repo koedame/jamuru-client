@@ -776,6 +776,12 @@ mod tests {
                         if incoming.is_none() { return; }
                         continue;
                     };
+                    if text.as_str() == jamjam::network::PING_TEXT {
+                        if ws.send(Message::Text(jamjam::network::PONG_TEXT.into())).await.is_err() {
+                            return;
+                        }
+                        continue;
+                    }
                     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
                     let kind = value["type"].as_str().unwrap_or_default().to_string();
                     let closing = {
@@ -831,6 +837,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_fake_server_that_is_pinged_answers_as_the_signaling_server_does() {
+        let server = FakeServer::start().await;
+        let signaling = format!(
+            "{}/v1/signaling",
+            server.url.replacen(TEST_HTTP_SCHEME, TEST_WS_SCHEME, 1)
+        );
+        let (mut ws, _) = tokio_tungstenite::connect_async(signaling).await.unwrap();
+
+        ws.send(Message::Text(jamjam::network::PING_TEXT.into()))
+            .await
+            .unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(30), ws.next()).await;
+
+        assert!(
+            matches!(&answer, Ok(Some(Ok(Message::Text(text)))) if text.as_str() == jamjam::network::PONG_TEXT),
+            "{answer:?}"
+        );
     }
 
     fn app_for(server: &FakeServer, dir: &tempfile::TempDir) -> tauri::App<MockRuntime> {
