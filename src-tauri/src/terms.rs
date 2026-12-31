@@ -175,13 +175,16 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// The version line that ends the terms: `制定: <日付>（版 N）`.
+    /// The version line that ends the terms: `制定: <日付>（バージョン N）`.
     fn version_in(text: &str) -> u32 {
         let line = text
             .lines()
             .find(|line| line.starts_with("制定:"))
             .expect("the terms end with a line giving the date and the version");
-        let rest = line.split("版 ").nth(1).expect("the line names a version");
+        let rest = line
+            .split("バージョン ")
+            .nth(1)
+            .expect("the line names a version");
         rest.trim_end_matches('）')
             .trim()
             .parse()
