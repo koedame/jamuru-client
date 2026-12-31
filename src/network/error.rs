@@ -47,6 +47,9 @@ pub enum NetworkError {
     #[error("Connection closed")]
     ConnectionClosed,
 
+    #[error("Left the room: another jamuru on this device joined it")]
+    Replaced,
+
     /// The key the peer gave the server to check its key exchange by is not a key
     #[error("The peer's key to check its key exchange by is not a key")]
     PeerKeyMissing,

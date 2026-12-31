@@ -35,6 +35,7 @@ export type RefusalCode =
   | "rate_limited"
   | "update_required"
   | "invalid_message"
+  | "replaced"
   | "unknown";
 
 /**

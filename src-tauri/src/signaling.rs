@@ -863,24 +863,41 @@ pub async fn signaling_toggle_reaction(
 #[serde(tag = "type")]
 pub enum SignalingEvent {
     /// A peer joined the room
-    PeerJoined { peer: PeerInfo },
+    PeerJoined {
+        peer: PeerInfo,
+    },
     /// A peer left the room
-    PeerLeft { peer_id: String },
+    PeerLeft {
+        peer_id: String,
+    },
     /// A peer's info was updated
-    PeerUpdated { peer: PeerInfo },
+    PeerUpdated {
+        peer: PeerInfo,
+    },
     /// A chat message was received
-    ChatMessageReceived { message: ChatMessage },
+    ChatMessageReceived {
+        message: ChatMessage,
+    },
     /// The connection dropped (network blip, proxy reset, server restart).
     /// `conn_id` is dead - the frontend must disconnect it and reconnect.
-    ConnectionLost { reason: String },
+    ConnectionLost {
+        reason: String,
+    },
+    Replaced,
     /// Something about helping with settings the UI shows
-    SettingsHelp { event: HelpEvent },
+    SettingsHelp {
+        event: HelpEvent,
+    },
     /// The help this app asked for was accepted: open the helper's end of the
     /// relay and the window the help is done in.
-    HelpLink { link: Link },
+    HelpLink {
+        link: Link,
+    },
     /// Something about asking a participant to buffer audio for longer, or being asked, that the
     /// UI shows
-    BufferRequest { event: BufferEvent },
+    BufferRequest {
+        event: BufferEvent,
+    },
 }
 
 /// Poll for signaling events (peer join/leave, chat messages)
@@ -1170,8 +1187,11 @@ pub async fn signaling_poll_events(
                     // Before the loss: the window stops reading the batch there.
                     events.extend(help_events(lock_help(&state).reset()));
                     events.extend(buffer_asks::end_all(&state, &streaming));
-                    events.push(SignalingEvent::ConnectionLost {
-                        reason: e.to_string(),
+                    events.push(match e {
+                        NetworkError::Replaced => SignalingEvent::Replaced,
+                        e => SignalingEvent::ConnectionLost {
+                            reason: e.to_string(),
+                        },
                     });
                 }
                 break;
@@ -1721,6 +1741,25 @@ mod tests {
         format!("{TEST_HTTP_SCHEME}{addr}")
     }
 
+    async fn spawn_replacing_server() -> String {
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut ws = answer_question_then_accept(listener).await;
+            ws.close(Some(CloseFrame {
+                code: CloseCode::Normal,
+                reason: jamjam::network::REPLACED_CLOSE_REASON.into(),
+            }))
+            .await
+            .unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        format!("{TEST_HTTP_SCHEME}{addr}")
+    }
+
     /// A server that sends `messages` right after the handshake and then keeps
     /// the connection open. Returns the server URL to give the client.
     async fn spawn_server_sending(messages: Vec<String>) -> String {
@@ -1876,6 +1915,34 @@ mod tests {
     /// through `signaling_poll_events`, or the frontend silently stops
     /// receiving events forever without reconnecting. Exercises the real
     /// command, not a reimplementation of it.
+    #[tokio::test]
+    async fn when_the_server_gives_the_seat_to_a_newer_connection_polling_reports_replaced() {
+        let url = spawn_replacing_server().await;
+        let identity = std::sync::Arc::new(jamjam::network::DeviceIdentity::generate());
+        let conn = SignalingClient::new(&url, identity)
+            .connect()
+            .await
+            .unwrap();
+        let app = app_with_connection(conn);
+        let state = app.state::<SignalingState>();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let events = signaling_poll_events(
+            1,
+            state.clone(),
+            app.state::<UsageState>(),
+            app.state::<StreamingState>(),
+        )
+        .await
+        .expect("signaling_poll_events should not itself error");
+
+        assert!(
+            matches!(events.as_slice(), [SignalingEvent::Replaced]),
+            "expected exactly one Replaced event, got {:?}",
+            events
+        );
+    }
+
     #[tokio::test]
     async fn a_connection_reset_without_a_close_frame_is_reported_as_connection_lost() {
         let url = spawn_reset_server().await;

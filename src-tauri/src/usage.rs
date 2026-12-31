@@ -586,7 +586,7 @@ pub fn signaling_connect_failure_code(error: &NetworkError) -> ErrorCode {
 /// stopped delivering: the server closing it is told apart from the rest.
 pub fn signaling_loss_code(error: &NetworkError) -> ErrorCode {
     match error {
-        NetworkError::ConnectionClosed => ErrorCode::WsClosed,
+        NetworkError::ConnectionClosed | NetworkError::Replaced => ErrorCode::WsClosed,
         _ => ErrorCode::Disconnected,
     }
 }

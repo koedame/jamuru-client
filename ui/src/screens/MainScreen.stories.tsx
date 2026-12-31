@@ -101,6 +101,18 @@ export const RefusedUpdateRequired: Story = {
   ],
 };
 
+export const ReplacedByAnotherConnection: Story = {
+  decorators: [
+    withSession(
+      snapshot({
+        phase: "error",
+        error: "Left the room: another jamuru on this device joined it",
+        error_code: "replaced",
+      })
+    ),
+  ],
+};
+
 export const ReconnectRefusedUpdateRequired: Story = {
   decorators: [
     withSession(

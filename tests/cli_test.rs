@@ -66,14 +66,32 @@ struct Running {
 }
 
 impl Running {
+    fn start_keeping_errors(home: &Path, args: &[&str]) -> Self {
+        Self::start_with_stderr(home, args, Stdio::piped())
+    }
+
+    fn errors(&mut self) -> String {
+        let mut said = String::new();
+        if let Some(mut stderr) = self.child.stderr.take() {
+            std::io::Read::read_to_string(&mut stderr, &mut said).expect("stderr is UTF-8");
+        }
+        said
+    }
+}
+
+impl Running {
     fn start(home: &Path, args: &[&str]) -> Self {
+        Self::start_with_stderr(home, args, Stdio::null())
+    }
+
+    fn start_with_stderr(home: &Path, args: &[&str], stderr: Stdio) -> Self {
         let mut child = Command::new(JAMURU)
             .args(args)
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(stderr)
             .spawn()
             .expect("the jamuru binary should start");
 
@@ -483,6 +501,55 @@ fn when_the_server_stops_answering_a_cli_in_a_room_it_connects_again_and_enters_
     creator
         .wait_for("Joined room:")
         .expect("the CLI should notice the silence and enter the room again");
+}
+
+#[test]
+fn a_cli_replaced_by_the_same_device_in_its_room_ends_saying_why_and_does_not_enter_again() {
+    let server = FakeSignaling::start();
+    let home = tempfile::tempdir().expect("temp HOME");
+    let mut first = Running::start_keeping_errors(
+        home.path(),
+        &["create-room", "--server", server.url(), "--chat-only"],
+    );
+    let code = first
+        .wait_for("Invite code:")
+        .expect("the room should be created")
+        .split_whitespace()
+        .last()
+        .expect("the line ends with the code")
+        .to_string();
+
+    let mut second = Running::start(
+        home.path(),
+        &[
+            "join-room",
+            "--server",
+            server.url(),
+            "--room",
+            &code,
+            "--chat-only",
+        ],
+    );
+
+    let status = first
+        .wait_for_exit(OUTPUT_TIMEOUT)
+        .expect("the replaced CLI should end by itself");
+    assert!(!status.success(), "ending this way is not a success");
+    let said = first.errors();
+    assert!(
+        said.contains("another jamuru on this device joined it"),
+        "it should say why it left, said: {said}"
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(
+        server.entering_messages().len(),
+        2,
+        "the replaced CLI should not enter the room again"
+    );
+    assert!(
+        second.wait_for_exit(Duration::ZERO).is_none(),
+        "the CLI that joined later should stay in the room"
+    );
 }
 
 /// The sound card is replaced by `--input-tone` and `--output-file`, so this

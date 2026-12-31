@@ -1950,6 +1950,21 @@ describe('MainScreen のバージョン違いと拒否の理由', () => {
     expect(screen.queryByText(/Signaling server refused/)).not.toBeInTheDocument();
   });
 
+  it('同じ端末の別の接続に置き換えられたとき、退室した理由を出し、ルームを作れること', async () => {
+    current = snapshot({
+      phase: 'error',
+      error: 'Left the room: another jamuru on this device joined it',
+      error_code: 'replaced',
+    });
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(new RegExp(i18n.t('error.room.replaced.message')))
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('connection-panel-create-room')).toBeEnabled();
+  });
+
   it('知らないコードで断られたとき、汎用の文言にサーバーの文面を添えて出すこと', async () => {
     current = snapshot({
       phase: 'error',

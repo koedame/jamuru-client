@@ -61,6 +61,7 @@ pub enum RoomEvent {
     /// The connection dropped (a network blip, a proxy reset, a server restart): it is dead
     /// either way
     ConnectionLost(String),
+    Replaced,
 }
 
 /// One thing the connection to the server brought: what the session follows, or something of
@@ -728,6 +729,23 @@ impl<B: Backend> Driver<B> {
         });
     }
 
+    fn give_up_the_room(&self, conn: u32) {
+        let Some(epoch) = self.lock().next_epoch_of(conn) else {
+            return;
+        };
+        let this = self.clone();
+        tokio::spawn(async move {
+            let _ = this.connect(epoch).await;
+            let _ = this.fail_unless_ended(
+                epoch,
+                EntryFailure {
+                    code: Some(RefusalCode::Replaced),
+                    message: NetworkError::Replaced.to_string(),
+                },
+            );
+        });
+    }
+
     /// Handles one batch of events, in order. False when `conn` is finished with and the events
     /// after the one that ended it are not to be read.
     async fn handle_events(&self, conn: u32, events: Vec<Polled<B::Other>>) -> bool {
@@ -750,6 +768,11 @@ impl<B: Backend> Driver<B> {
                     let _flow = self.session.flow.lock().await;
                     let audio = self.change_audio(|session| session.peer_left(conn, peer_id));
                     self.run_audio(conn, audio).await;
+                }
+                Polled::Room(RoomEvent::Replaced) => {
+                    tracing::warn!("{}", NetworkError::Replaced);
+                    self.give_up_the_room(conn);
+                    return false;
                 }
                 Polled::Room(RoomEvent::ConnectionLost(reason)) => {
                     // A network blip, a proxy reset or a server restart: the connection is dead
@@ -1149,6 +1172,30 @@ mod tests {
         assert!(snapshot.room.is_some());
         assert_eq!(driver.backend().asked("connect"), 2);
         assert_eq!(driver.backend().asked("disconnect"), 1);
+    }
+
+    #[tokio::test]
+    async fn the_seat_is_given_to_a_newer_connection_of_the_same_device_leaves_the_room_and_does_not_enter_it_again(
+    ) {
+        let driver = driver_over(FakeBackend::default());
+        driver.connect_afresh().await.unwrap();
+        driver.create().await.unwrap();
+
+        driver
+            .backend()
+            .polls
+            .lock()
+            .unwrap()
+            .push_back(vec![Polled::Room(RoomEvent::Replaced)]);
+        let snapshot = until(&driver, |s| s.phase == Phase::Error).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        assert_eq!(snapshot.error_code, Some(RefusalCode::Replaced));
+        assert!(snapshot.room.is_none());
+        assert_eq!(snapshot.connection_id, Some(2));
+        assert_eq!(driver.backend().asked("stop_audio"), 1);
+        assert_eq!(driver.backend().asked("join_room ABC234XYZ"), 0);
+        assert_eq!(driver.backend().asked("connect"), 2);
     }
 
     #[tokio::test]
