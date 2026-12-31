@@ -14,7 +14,7 @@ fn cpal_entries(lockfile: &str) -> Vec<String> {
 
 #[test]
 fn every_lockfile_builds_cpal_from_the_vendored_copy() {
-    for lockfile in ["Cargo.lock", "src-tauri/Cargo.lock"] {
+    for lockfile in ["Cargo.lock", "src-tauri/Cargo.lock", "tests/e2e/Cargo.lock"] {
         let entries = cpal_entries(lockfile);
 
         assert_eq!(entries.len(), 1, "{lockfile} should list cpal once");

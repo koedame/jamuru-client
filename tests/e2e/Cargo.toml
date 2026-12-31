@@ -69,3 +69,7 @@ full = ["loopback", "network-local", "gui"]
 [[bin]]
 name = "generate_fixtures"
 path = "src/bin/generate_fixtures.rs"
+
+# The library's copy of cpal, which the product is built with (see vendor/README.md)
+[patch.crates-io]
+cpal = { path = "../../vendor/cpal" }
