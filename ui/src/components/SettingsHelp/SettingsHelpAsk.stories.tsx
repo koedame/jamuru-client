@@ -53,7 +53,7 @@ export const Japanese: Story = {
       "パソコンの画面や jamuru 以外のものは見えません。",
       "いつでもあなたが止められます。",
     ],
-    chooseTitle: "誰に頼みますか？",
+    chooseTitle: "誰に依頼しますか？",
     noneText: "いま、設定を手伝える人がルームにいません。",
     candidates: [
       { id: "aki", name: "あき" },

@@ -26,3 +26,5 @@ export { AudioQualityBadge } from "./AudioQualityBadge";
 export type { AudioQualityBadgeProps } from "./AudioQualityBadge";
 
 export { usePeakHold } from "./usePeakHold";
+
+export { METER_INTERVAL_MS } from "./mixerScale";

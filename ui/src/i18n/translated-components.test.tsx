@@ -316,7 +316,7 @@ describe('components without hard-coded text', () => {
       expect(
         latinWords(container, [
           'RTT', 'CPU', 'NAT', 'IP', 'kHz', 'ms',
-          'ASIO', 'ALL', 'Windows', 'WiFi', 'IPv', 'VPN', 'MB',
+          'ASIO', 'ALL', 'Windows', 'Wi', 'Fi', 'IPv', 'VPN', 'MB',
           'UPnP', 'UDP', 'OS', 'ONU', 'jamuru',
           'ENODEV', 'signal', 'test', 'Mic', 'Speaker',
         ])
