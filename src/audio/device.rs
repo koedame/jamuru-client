@@ -300,8 +300,10 @@ pub(crate) fn open_sample_format(
 /// The period, in frames, to open `device` with when `requested` frames are
 /// wanted, at `channels` channels, `sample_rate` Hz and `format`.
 ///
-/// Only Linux moves it (see [`super::buffer_fit::period_the_device_takes`]):
-/// elsewhere the system takes a request it cannot meet as it is.
+/// Only Linux moves it: ALSA's `dmix` and `dsnoop` (the system default on a
+/// Linux without PipeWire or PulseAudio) run at the one period they were set up
+/// with, and `cpal` refuses to open them at any other. Elsewhere the system
+/// takes a request it cannot meet as it is.
 pub(crate) fn open_period(
     device: &cpal::Device,
     input: bool,
@@ -310,32 +312,15 @@ pub(crate) fn open_period(
     format: cpal::SampleFormat,
     requested: u32,
 ) -> u32 {
-    if !cfg!(target_os = "linux") {
-        return requested;
-    }
-    let offered = |config: cpal::SupportedStreamConfigRange| {
-        (config.channels() == channels
-            && config.sample_format() == format
-            && config.min_sample_rate() <= sample_rate
-            && sample_rate <= config.max_sample_rate())
-        .then(|| *config.buffer_size())
+    let config = cpal::StreamConfig {
+        channels,
+        sample_rate,
+        buffer_size: cpal::BufferSize::Default,
     };
-    let sizes: Vec<_> = if input {
-        device
-            .supported_input_configs()
-            .into_iter()
-            .flatten()
-            .filter_map(offered)
-            .collect()
-    } else {
-        device
-            .supported_output_configs()
-            .into_iter()
-            .flatten()
-            .filter_map(offered)
-            .collect()
+    let period = match period_range(device, input, config, format) {
+        Some((min, max)) => requested.clamp(min, max),
+        None => requested,
     };
-    let period = super::buffer_fit::period_the_device_takes(requested, sizes);
     if period != requested {
         tracing::info!(
             "The {} device does not take a period of {} frames, so it opens with {}",
@@ -345,6 +330,32 @@ pub(crate) fn open_period(
         );
     }
     period
+}
+
+/// The periods `device` takes at this rate, channel count and format, asked of
+/// ALSA itself: the ranges `cpal` lists cover every rate at once.
+#[cfg(target_os = "linux")]
+fn period_range(
+    device: &cpal::Device,
+    input: bool,
+    config: cpal::StreamConfig,
+    format: cpal::SampleFormat,
+) -> Option<(u32, u32)> {
+    #[allow(unreachable_patterns)]
+    match device.as_inner() {
+        cpal::platform::DeviceInner::Alsa(alsa) => alsa.period_size_range(input, config, format),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn period_range(
+    _: &cpal::Device,
+    _: bool,
+    _: cpal::StreamConfig,
+    _: cpal::SampleFormat,
+) -> Option<(u32, u32)> {
+    None
 }
 
 /// The sample rate to open `input` devices at: `wanted` when the device offers

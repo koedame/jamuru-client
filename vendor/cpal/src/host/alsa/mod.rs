@@ -381,6 +381,39 @@ pub struct Device {
 }
 
 impl Device {
+    /// The period sizes, in frames, the device takes when it is opened the way `config` and
+    /// `sample_format` say; `None` when it cannot be asked.
+    ///
+    /// `supported_*_configs` reports one range for all the rates a device converts to, so behind
+    /// a `plug` it is far wider than what any one rate takes: a `dmix` set up with 1024 frames at
+    /// 48 kHz is listed from 85 frames, the same stretch of time at 4 kHz.
+    pub fn period_size_range(
+        &self,
+        input: bool,
+        config: StreamConfig,
+        sample_format: SampleFormat,
+    ) -> Option<(FrameCount, FrameCount)> {
+        let direction = if input {
+            alsa::Direction::Capture
+        } else {
+            alsa::Direction::Playback
+        };
+        let pcm = open_pcm(&self.pcm_id, direction).ok()?;
+        let hw_params = init_hw_params(&pcm, config, sample_format).ok()?;
+        // The same bounds a stream is checked against when it is opened.
+        let (min, max) = hw_params_period_size_min_max(&hw_params)?;
+        let max = match hw_params.get_buffer_size_max() {
+            Ok(buffer) if buffer > 0 => max.min(buffer / DEFAULT_PERIODS),
+            _ => max,
+        };
+        let min = min.max(1);
+        if max < min {
+            return None;
+        }
+        let max = FrameCount::try_from(max).unwrap_or(FrameCount::MAX);
+        Some((min.try_into().ok()?, max))
+    }
+
     fn build_stream_inner(
         &self,
         conf: StreamConfig,
