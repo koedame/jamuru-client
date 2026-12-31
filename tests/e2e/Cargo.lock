@@ -1351,6 +1351,7 @@ name = "jamjam"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "alsa",
  "anyhow",
  "azo",
  "block2",

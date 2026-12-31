@@ -312,12 +312,7 @@ pub(crate) fn open_period(
     format: cpal::SampleFormat,
     requested: u32,
 ) -> u32 {
-    let config = cpal::StreamConfig {
-        channels,
-        sample_rate,
-        buffer_size: cpal::BufferSize::Default,
-    };
-    let period = match period_range(device, input, config, format) {
+    let period = match period_range(device, input, channels, sample_rate, format) {
         Some((min, max)) => requested.clamp(min, max),
         None => requested,
     };
@@ -333,17 +328,54 @@ pub(crate) fn open_period(
 }
 
 /// The periods `device` takes at this rate, channel count and format, asked of
-/// ALSA itself: the ranges `cpal` lists cover every rate at once.
+/// ALSA itself: the ranges `cpal` lists cover every rate the device converts to,
+/// so behind the `plug` in front of `dmix` they start at its fixed period
+/// counted at 4 kHz. The bounds are the ones `cpal` checks a stream against when
+/// it opens it, which includes room for two periods in the buffer.
 #[cfg(target_os = "linux")]
 fn period_range(
     device: &cpal::Device,
     input: bool,
-    config: cpal::StreamConfig,
+    channels: u16,
+    sample_rate: u32,
     format: cpal::SampleFormat,
 ) -> Option<(u32, u32)> {
-    #[allow(unreachable_patterns)]
-    match device.as_inner() {
-        cpal::platform::DeviceInner::Alsa(alsa) => alsa.period_size_range(input, config, format),
+    let direction = if input {
+        alsa::Direction::Capture
+    } else {
+        alsa::Direction::Playback
+    };
+    let pcm = alsa::PCM::new(device.id().ok()?.id(), direction, true).ok()?;
+    let params = alsa::pcm::HwParams::any(&pcm).ok()?;
+    params.set_access(alsa::pcm::Access::RWInterleaved).ok()?;
+    params.set_format(alsa_format(format)?).ok()?;
+    params.set_rate(sample_rate, alsa::ValueOr::Nearest).ok()?;
+    params.set_channels(u32::from(channels)).ok()?;
+    let min = params.get_period_size_min().ok()?.max(1);
+    let max = params.get_period_size_max().ok()?;
+    let max = match params.get_buffer_size_max() {
+        Ok(buffer) if buffer > 0 => max.min(buffer / 2),
+        _ => max,
+    };
+    if max < min {
+        return None;
+    }
+    Some((
+        u32::try_from(min).ok()?,
+        u32::try_from(max).unwrap_or(u32::MAX),
+    ))
+}
+
+/// The formats `sample_format::format_to_open` picks from, in the byte order of
+/// the machine.
+#[cfg(target_os = "linux")]
+fn alsa_format(format: cpal::SampleFormat) -> Option<alsa::pcm::Format> {
+    use alsa::pcm::Format;
+    match format {
+        cpal::SampleFormat::F32 => Some(Format::float()),
+        cpal::SampleFormat::I32 => Some(Format::s32()),
+        cpal::SampleFormat::I24 => Some(Format::s24()),
+        cpal::SampleFormat::I16 => Some(Format::s16()),
         _ => None,
     }
 }
@@ -352,7 +384,8 @@ fn period_range(
 fn period_range(
     _: &cpal::Device,
     _: bool,
-    _: cpal::StreamConfig,
+    _: u16,
+    _: u32,
     _: cpal::SampleFormat,
 ) -> Option<(u32, u32)> {
     None

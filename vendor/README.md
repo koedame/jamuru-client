@@ -8,7 +8,6 @@ below:
 - [Lost wake-ups](#lost-wake-ups) in the ALSA host (`cpal/src/host/alsa/mod.rs`).
 - [Lengths reported by the system](#lengths-reported-by-the-system) in the CoreAudio and PipeWire
   hosts.
-- [Period sizes at one rate](#period-sizes-at-one-rate) in the ALSA host.
 
 ## Lost wake-ups
 
@@ -41,14 +40,6 @@ Three reads trusted a length that can be larger than what was actually written.
 - `cpal/src/host/pipewire/stream.rs` built the input buffer from the chunk size the server reports.
   It is now limited to the mapped buffer. The app does not build the `pipewire` feature.
 
-## Period sizes at one rate
-
-`supported_input_configs` and `supported_output_configs` report one range of period sizes for all
-the rates a device converts to. ALSA's `dmix` and `dsnoop` run at one period, but behind the `plug`
-in front of them the listed range starts at that period counted at 4 kHz, so a size inside the range
-is still refused when the stream opens. `alsa::Device::period_size_range` asks for the range at the
-rate, channel count and format the stream will use.
-
 ## Changing the copy
 
 `tests/vendored_cpal_test.rs` pins a hash of every file in `cpal/` except its `Cargo.lock`, which a
@@ -62,7 +53,7 @@ version; the Audit workflow runs it.
 ## When to remove it
 
 Remove `cpal/`, the three `[patch.crates-io]` entries and the audit step when a cpal release covers
-the changes above. The lost wake-ups also stop mattering once every distribution the app supports
+both changes above. The lost wake-ups also stop mattering once every distribution the app supports
 ships PipeWire 1.2.0 or later (or the fix backported). A version update of cpal has to bring along
 whatever the release does not cover: a patch whose version no longer matches is silently unused,
 which `tests/vendored_cpal_test.rs` catches.
