@@ -216,7 +216,7 @@ function ChatPanelAdapterImpl({
 }
 
 /**
- * The connected screen redraws itself on every audio-status poll (100ms) while
+ * The connected screen redraws itself on every audio-status poll while
  * this column's props stay the same; memo keeps the whole history from being
  * redrawn each time.
  */
