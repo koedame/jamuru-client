@@ -1,3 +1,4 @@
+// Modified from cpal 0.18.2 by the jamuru project. See vendor/README.md for the changes.
 //! ALSA backend implementation.
 //!
 //! Default backend on Linux and BSD systems.
