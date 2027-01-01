@@ -787,7 +787,9 @@ fn cache_steps(yaml: &str) -> Vec<(String, String)> {
     for (at, line) in lines.iter().enumerate() {
         let Some(used) = line
             .trim_start_matches("- ")
-            .strip_prefix("uses: actions/cache")
+            .strip_prefix("uses:")
+            .map(|used| used.trim().trim_start_matches(['"', '\'']))
+            .and_then(|used| used.strip_prefix("actions/cache"))
         else {
             continue;
         };
@@ -796,7 +798,10 @@ fn cache_steps(yaml: &str) -> Vec<(String, String)> {
             .find(|&i| lines[i].starts_with("- "))
             .expect("a step around the cache action");
         let kind = used.split('@').next().unwrap_or_default();
-        steps.push((kind.to_string(), lines[start..at].join("\n")));
+        let end = (at + 1..lines.len())
+            .find(|&i| lines[i].starts_with("- "))
+            .unwrap_or(lines.len());
+        steps.push((kind.to_string(), lines[start..end].join("\n")));
     }
     steps
 }
@@ -810,8 +815,18 @@ fn only_a_run_on_develop_saves_the_shared_cargo_caches() {
         panic!("expected one step that saves and one that only restores: {steps:?}");
     };
     assert_eq!((saves.as_str(), restores.as_str()), ("", "/restore"));
-    assert!(on_develop.contains("if: github.ref == 'refs/heads/develop'"));
-    assert!(elsewhere.contains("if: github.ref != 'refs/heads/develop'"));
+    let has = |step: &str, wanted: &str| step.lines().any(|line| line == wanted);
+    assert!(has(on_develop, "if: github.ref == 'refs/heads/develop'"));
+    assert!(has(elsewhere, "if: github.ref != 'refs/heads/develop'"));
+    for field in ["path: ", "key: "] {
+        let value = |step: &str| {
+            step.lines()
+                .find_map(|line| line.strip_prefix(field))
+                .map(str::to_string)
+        };
+        assert!(value(on_develop).is_some(), "no {field}in {on_develop}");
+        assert_eq!(value(on_develop), value(elsewhere), "{field}differs");
+    }
 }
 
 #[test]
@@ -820,7 +835,14 @@ fn no_workflow_a_pull_request_starts_saves_a_cache_of_its_own() {
     for entry in std::fs::read_dir(repo_file(".github/workflows")).expect("the workflows") {
         let path = entry.expect("a workflow").path();
         let workflow = std::fs::read_to_string(&path).expect("a workflow");
-        if !workflow.lines().any(|l| l == "  pull_request:") {
+        let triggers: String = workflow
+            .lines()
+            .skip_while(|line| !line.starts_with("on:"))
+            .enumerate()
+            .take_while(|(at, line)| *at == 0 || line.is_empty() || line.starts_with([' ', '#']))
+            .map(|(_, line)| line.split('#').next().unwrap_or_default())
+            .collect();
+        if !triggers.contains("pull_request") {
             continue;
         }
         started_by_a_pull_request += 1;
@@ -834,7 +856,7 @@ fn no_workflow_a_pull_request_starts_saves_a_cache_of_its_own() {
         }
     }
     assert!(
-        started_by_a_pull_request >= 4,
+        started_by_a_pull_request >= 7,
         "found too few workflows started by a pull request"
     );
 }
