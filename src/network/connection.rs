@@ -3208,19 +3208,21 @@ mod tests {
     }
 
     /// What a candidate gets from a connection checking it, in order: whether each datagram is a
-    /// probe, the hop limit it came with, and how long after the first one it came
+    /// probe, the hop limit it came with, and how long after `check_started` it was read
     #[cfg(unix)]
-    fn arrivals_at(receiver: &HopLimitReceiver, count: usize) -> Vec<(bool, u32, Duration)> {
-        let mut first = None;
+    fn arrivals_at(
+        receiver: &HopLimitReceiver,
+        count: usize,
+        check_started: Instant,
+    ) -> Vec<(bool, u32, Duration)> {
         (0..count)
             .map(|_| {
                 let (bytes, hops) = receiver.recv().expect("a datagram comes");
-                let at = *first.get_or_insert_with(Instant::now);
                 let packet = Packet::from_bytes(&bytes).unwrap();
                 (
                     packet.unverified_route_probe().is_some(),
                     hops,
-                    at.elapsed(),
+                    check_started.elapsed(),
                 )
             })
             .collect()
@@ -3244,6 +3246,7 @@ mod tests {
             if advertised {
                 conn.advertised_just_now();
             }
+            let check_started = Instant::now();
             let checking = tokio::spawn(async move {
                 let _ = conn.connect_with_candidates(&addrs).await;
                 conn
@@ -3254,7 +3257,9 @@ mod tests {
                 .iter()
                 .map(|receiver| {
                     let receiver = receiver.clone();
-                    tokio::task::spawn_blocking(move || arrivals_at(&receiver, OPENING_PACKETS + 1))
+                    tokio::task::spawn_blocking(move || {
+                        arrivals_at(&receiver, OPENING_PACKETS + 1, check_started)
+                    })
                 })
                 .collect();
             for reading in reading {
