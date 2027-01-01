@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 
+#[cfg(target_os = "linux")]
 use cpal::traits::DeviceTrait;
 use serde::Serialize;
 

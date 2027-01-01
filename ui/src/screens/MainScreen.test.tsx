@@ -1147,7 +1147,7 @@ describe('MainScreen の遅延が大きいデバイスの知らせ', () => {
 
     expect(
       await screen.findByText(
-        'Your input has a long delay (about 21 ms). Choose one of these inputs in Settings to shorten it: Codec, Line In / HDMI, PCM 0'
+        'Your input has a long delay (about 21 ms). If another app is using this device, quit it, then leave the room and join again. You can also choose one of these inputs in Settings: Codec, Line In / HDMI, PCM 0'
       )
     ).toBeInTheDocument();
   });

@@ -738,8 +738,8 @@
       "input": "Your input has a long delay (about {{ms}} ms). If another app is using this device, quit it, then leave the room and join again",
       "output": "Your output has a long delay (about {{ms}} ms). If another app is using this device, quit it, then leave the room and join again",
       "alternatives": {
-        "input": "Your input has a long delay (about {{ms}} ms). Choose one of these inputs in Settings to shorten it: {{devices}}",
-        "output": "Your output has a long delay (about {{ms}} ms). Choose one of these outputs in Settings to shorten it: {{devices}}"
+        "input": "Your input has a long delay (about {{ms}} ms). If another app is using this device, quit it, then leave the room and join again. You can also choose one of these inputs in Settings: {{devices}}",
+        "output": "Your output has a long delay (about {{ms}} ms). If another app is using this device, quit it, then leave the room and join again. You can also choose one of these outputs in Settings: {{devices}}"
       }
     },
     "wasapiFallback": {
