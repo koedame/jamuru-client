@@ -258,57 +258,45 @@ pub fn choose_device<'a>(
     }
 }
 
-/// Channel counts `device` offers for input (`input`) or output at
-/// `sample_rate`. Empty when the device cannot say.
-pub(crate) fn offered_channel_counts(
-    device: &cpal::Device,
-    input: bool,
-    sample_rate: u32,
-) -> Vec<u16> {
-    let mut counts = Vec::new();
-    let mut note = |config: cpal::SupportedStreamConfigRange| {
-        if config.min_sample_rate() <= sample_rate && sample_rate <= config.max_sample_rate() {
-            counts.push(config.channels());
-        }
-    };
+pub(crate) type OfferedConfig = cpal::SupportedStreamConfigRange;
+
+pub(crate) fn offered_configs(device: &cpal::Device, input: bool) -> Vec<OfferedConfig> {
     if input {
         device
             .supported_input_configs()
             .into_iter()
             .flatten()
-            .for_each(&mut note);
+            .collect()
     } else {
         device
             .supported_output_configs()
             .into_iter()
             .flatten()
-            .for_each(&mut note);
+            .collect()
     }
-    counts
 }
 
-/// The sample format to open `device` with at `channels` channels and
+/// Channel counts among `offered` at `sample_rate`. Empty when the device could
+/// not say what it offers.
+pub(crate) fn offered_channel_counts(offered: &[OfferedConfig], sample_rate: u32) -> Vec<u16> {
+    offered
+        .iter()
+        .filter(|config| {
+            config.min_sample_rate() <= sample_rate && sample_rate <= config.max_sample_rate()
+        })
+        .map(|config| config.channels())
+        .collect()
+}
+
+/// The sample format to open a device with at `channels` channels and
 /// `sample_rate` Hz. `f32` when the device does not say what it offers.
 pub(crate) fn open_sample_format(
-    device: &cpal::Device,
-    input: bool,
+    offered: &[OfferedConfig],
     channels: u16,
     sample_rate: u32,
 ) -> cpal::SampleFormat {
-    let chosen = if input {
-        super::sample_format::format_to_open(
-            device.supported_input_configs().into_iter().flatten(),
-            channels,
-            sample_rate,
-        )
-    } else {
-        super::sample_format::format_to_open(
-            device.supported_output_configs().into_iter().flatten(),
-            channels,
-            sample_rate,
-        )
-    };
-    chosen.unwrap_or(cpal::SampleFormat::F32)
+    super::sample_format::format_to_open(offered.iter().cloned(), channels, sample_rate)
+        .unwrap_or(cpal::SampleFormat::F32)
 }
 
 /// The sample rate to open `input` devices at: `wanted` when the device offers
@@ -319,12 +307,8 @@ pub(crate) fn open_sample_format(
 /// Windows opens a capture stream in shared mode only in the format the
 /// system's sound settings give the device, which cheap interfaces often set
 /// to 44100 Hz, so the session's rate is not always one the device opens at.
-pub(crate) fn input_open_rate(device: &cpal::Device, wanted: u32, needed: usize) -> u32 {
-    rate_to_open(
-        device.supported_input_configs().into_iter().flatten(),
-        needed,
-        wanted,
-    )
+pub(crate) fn input_open_rate(offered: &[OfferedConfig], wanted: u32, needed: usize) -> u32 {
+    rate_to_open(offered.iter().cloned(), needed, wanted)
 }
 
 /// The sample rate to open `output` devices at: the rate the device runs at
@@ -336,17 +320,18 @@ pub(crate) fn input_open_rate(device: &cpal::Device, wanted: u32, needed: usize)
 /// microphone is in use) is fixed at 24000 Hz or so, never confirms the
 /// change, and the open fails after a second. The rate is also the device's
 /// for every other program, so it is left alone.
-pub(crate) fn output_open_rate(device: &cpal::Device, wanted: u32, needed: usize) -> u32 {
-    let current = device
-        .default_output_config()
-        .ok()
+pub(crate) fn output_open_rate(
+    device: &cpal::Device,
+    offered: &[OfferedConfig],
+    wanted: u32,
+    needed: usize,
+) -> u32 {
+    let current = cfg!(target_os = "macos")
+        .then(|| device.default_output_config().ok())
+        .flatten()
         .map(|config| config.sample_rate());
     pick_output_rate(
-        rate_to_open(
-            device.supported_output_configs().into_iter().flatten(),
-            needed,
-            wanted,
-        ),
+        rate_to_open(offered.iter().cloned(), needed, wanted),
         current,
         cfg!(target_os = "macos"),
     )

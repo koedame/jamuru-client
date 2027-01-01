@@ -17,8 +17,9 @@ use super::alsa_route::{
 };
 use super::channels::{pick_channels, place_stereo, smallest_channel_count, OutputRoute};
 use super::device::{
-    display_name, input_open_rate, listed_device, offered_channel_counts, open_sample_format,
-    output_open_rate, resolve_input_device, resolve_output_device, stable_device_id, AudioDeviceId,
+    display_name, input_open_rate, listed_device, offered_channel_counts, offered_configs,
+    open_sample_format, output_open_rate, resolve_input_device, resolve_output_device,
+    stable_device_id, AudioDeviceId, OfferedConfig,
 };
 use super::driver::{StreamHost, OPEN_TIMEOUT};
 use super::error::AudioError;
@@ -401,6 +402,7 @@ impl AudioEngine {
                 device,
                 id: opened_id,
                 direct,
+                shape,
             } = device_to_open(
                 resolve_input_device(wanted.as_ref())?,
                 wanted.as_ref(),
@@ -415,9 +417,9 @@ impl AudioEngine {
             );
             // A device that does not open at the session's rate is opened at
             // the rate it offers, and converted below
-            let device_rate = input_open_rate(&device, sample_rate, needed);
-            let device_channels = open_channel_count(&device, true, device_rate, needed) as usize;
-            let format = open_sample_format(&device, true, device_channels as u16, device_rate);
+            let device_rate = shape.rate;
+            let device_channels = shape.channels as usize;
+            let format = shape.format;
             let period = open_period(
                 &device,
                 true,
@@ -687,6 +689,7 @@ impl AudioEngine {
                 device,
                 id: opened_id,
                 direct,
+                shape,
             } = device_to_open(
                 resolve_output_device(wanted.as_ref())?,
                 wanted.as_ref(),
@@ -706,10 +709,9 @@ impl AudioEngine {
             );
             // A device that runs at another rate is opened at its own, and
             // the stereo the source makes is converted to it below
-            let device_rate = output_open_rate(&device, sample_rate, route.channels_needed());
-            let device_channels =
-                open_channel_count(&device, false, device_rate, route.channels_needed()) as usize;
-            let format = open_sample_format(&device, false, device_channels as u16, device_rate);
+            let device_rate = shape.rate;
+            let device_channels = shape.channels as usize;
+            let format = shape.format;
             let period = open_period(
                 &device,
                 false,
@@ -870,6 +872,28 @@ struct Opening {
     device: cpal::Device,
     id: Option<AudioDeviceId>,
     direct: bool,
+    shape: OpenShape,
+}
+
+struct OpenShape {
+    rate: u32,
+    channels: u16,
+    format: cpal::SampleFormat,
+}
+
+fn open_shape(device: &cpal::Device, input: bool, sample_rate: u32, needed: usize) -> OpenShape {
+    let offered = offered_configs(device, input);
+    let rate = if input {
+        input_open_rate(&offered, sample_rate, needed)
+    } else {
+        output_open_rate(device, &offered, sample_rate, needed)
+    };
+    let channels = open_channel_count(&offered, rate, needed);
+    OpenShape {
+        rate,
+        channels,
+        format: open_sample_format(&offered, channels, rate),
+    }
 }
 
 fn device_to_open(
@@ -881,29 +905,32 @@ fn device_to_open(
     frames_for: impl Fn(Option<&AudioDeviceId>) -> u32,
 ) -> Opening {
     let chosen_id = stable_device_id(&chosen).map(AudioDeviceId);
-    let as_chosen = |device| Opening {
+    let shape = open_shape(&chosen, input, sample_rate, needed);
+    let as_chosen = |device, shape| Opening {
         device,
         id: chosen_id.clone(),
         direct: false,
+        shape,
     };
     if !cfg!(target_os = "linux") {
-        return as_chosen(chosen);
+        return as_chosen(chosen, shape);
     }
     let frames = frames_for(wanted);
-    let chosen_range = opening_range(&chosen, input, sample_rate, needed);
+    let chosen_range = opening_range(&chosen, input, &shape);
     if period_taken(chosen_range, frames) <= frames {
-        return as_chosen(chosen);
+        return as_chosen(chosen, shape);
     }
     let Some((id, device)) = chosen_id
         .as_ref()
         .and_then(|id| direct_route(id, input))
         .and_then(|id| listed_device(&id).map(|device| (id, device)))
     else {
-        return as_chosen(chosen);
+        return as_chosen(chosen, shape);
     };
-    let direct_range = opening_range(&device, input, sample_rate, needed);
+    let direct_shape = open_shape(&device, input, sample_rate, needed);
+    let direct_range = opening_range(&device, input, &direct_shape);
     if !direct_is_shorter(chosen_range, frames, direct_range, frames_for(Some(&id))) {
-        return as_chosen(chosen);
+        return as_chosen(chosen, shape);
     }
     info!(
         "The {} device runs at a longer period than {} frames, so its card opens directly as {}",
@@ -915,23 +942,12 @@ fn device_to_open(
         device,
         id: Some(id),
         direct: true,
+        shape: direct_shape,
     }
 }
 
-fn opening_range(
-    device: &cpal::Device,
-    input: bool,
-    sample_rate: u32,
-    needed: usize,
-) -> Option<(u32, u32)> {
-    let rate = if input {
-        input_open_rate(device, sample_rate, needed)
-    } else {
-        output_open_rate(device, sample_rate, needed)
-    };
-    let channels = open_channel_count(device, input, rate, needed);
-    let format = open_sample_format(device, input, channels, rate);
-    period_range(device, input, channels, rate, format)
+fn opening_range(device: &cpal::Device, input: bool, shape: &OpenShape) -> Option<(u32, u32)> {
+    period_range(device, input, shape.channels, shape.rate, shape.format)
 }
 
 /// The format a device was opened in, and the session's
@@ -1095,8 +1111,8 @@ fn wasapi_fault_handler(
 /// The channel count to open `device` with to reach channel number `needed`:
 /// the smallest one it offers that does. A device that does not say what it
 /// offers is asked for `needed` and left to refuse.
-fn open_channel_count(device: &cpal::Device, input: bool, sample_rate: u32, needed: usize) -> u16 {
-    let offered = offered_channel_counts(device, input, sample_rate);
+fn open_channel_count(offered: &[OfferedConfig], sample_rate: u32, needed: usize) -> u16 {
+    let offered = offered_channel_counts(offered, sample_rate);
     smallest_channel_count(&offered, needed).unwrap_or(needed as u16)
 }
 
