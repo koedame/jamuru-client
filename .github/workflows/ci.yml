@@ -53,28 +53,22 @@ jobs:
           targets: x86_64-pc-windows-gnu
 
       - name: Cache cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-
+          name: cargo-registry
 
       - name: Cache cargo git
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/git
-          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-git-
+          name: cargo-git
 
       - name: Cache cargo target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: target
-          key: cargo-target-windows-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-target-windows-
+          name: cargo-target-windows
 
       - name: Run cargo check (Windows)
         run: cargo check --all-targets --target x86_64-pc-windows-gnu
@@ -105,31 +99,25 @@ jobs:
           toolchain: stable
 
       - name: Cache cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-
+          name: cargo-registry
 
       - name: Cache cargo git
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/git
-          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-git-
+          name: cargo-git
 
       # Not the key Lint uses: whichever of the two finishes first
       # saves a target holding only `cargo clippy` output, and this job, finding
       # the key, would save nothing and rebuild every test binary each run.
-      # No restore-keys: restoring the last build and adding to it keeps every
-      # crate version the lock file has ever had in the saved cache.
       - name: Cache cargo target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: target
-          key: cargo-target-test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          name: cargo-target-test-${{ runner.os }}
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
@@ -185,27 +173,23 @@ jobs:
           toolchain: stable
 
       - name: Cache cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-
+          name: cargo-registry
 
       - name: Cache cargo git
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/git
-          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-git-
+          name: cargo-git
 
-      # Its own key and no restore-keys, for the reason given at the Test job.
+      # Its own entry, for the reason given at the Test job.
       - name: Cache cargo target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: src-tauri/target
-          key: cargo-target-app-test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          name: cargo-target-app-test-${{ runner.os }}
 
       - name: Run tests (src-tauri)
         working-directory: src-tauri
@@ -247,26 +231,22 @@ jobs:
           toolchain: stable
 
       - name: Cache cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-
+          name: cargo-registry
 
       - name: Cache cargo git
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/git
-          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-git-
+          name: cargo-git
 
       - name: Cache cargo target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: src-tauri/target
-          key: cargo-target-app-test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          name: cargo-target-app-test-${{ runner.os }}
 
       - name: Run tests (src-tauri)
         working-directory: src-tauri
@@ -297,28 +277,22 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-
+          name: cargo-registry
 
       - name: Cache cargo git
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/git
-          key: cargo-git-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-git-
+          name: cargo-git
 
       - name: Cache cargo target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: target
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-target-${{ runner.os }}-
+          name: cargo-target-${{ runner.os }}
 
       - name: Check formatting
         run: cargo fmt --check
@@ -399,20 +373,16 @@ jobs:
           components: clippy
 
       - name: Cache cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: ~/.cargo/registry
-          key: cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-
+          name: cargo-registry
 
-      # No restore-keys, for the reason given at the Test job: this entry grew
-      # past 4 GB and took longer to restore than the build it saved.
       - name: Cache cargo target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
           path: target
-          key: cargo-target-opus-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          name: cargo-target-opus-${{ runner.os }}
 
       - name: Run clippy (opus-codec feature)
         run: cargo clippy --all-targets --features opus-codec -- -D warnings

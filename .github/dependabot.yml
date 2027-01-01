@@ -23,19 +23,27 @@ version: 2
 updates:
   - package-ecosystem: "github-actions"
     target-branch: "develop"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
     groups:
       # `init` and `analyze` must stay on the same version, so every
-      # codeql-action update (major included) goes into one PR. Groups match
-      # top to bottom, so this one has to come before the minor-patch group.
+      # codeql-action update (major included) goes into one PR. Dependabot
+      # ranks a group without `patterns` above one with a wildcard, so the
+      # other groups have to leave codeql-action out.
       codeql-action:
         patterns: ["github/codeql-action/*"]
       actions-minor-patch:
         update-types: ["minor", "patch"]
+        exclude-patterns: ["github/codeql-action/*"]
+      actions-major:
+        update-types: ["major"]
+        exclude-patterns: ["github/codeql-action/*"]
+        group-by: dependency-name
 
   # The three Cargo workspaces have separate lockfiles: the root crate,
   # the Tauri app and the e2e test crate.
