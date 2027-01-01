@@ -108,7 +108,7 @@ impl LoopbackTone {
 /// Call this before a scenario that needs it, so a machine without the driver
 /// reports what to install instead of failing on an empty level.
 pub fn require_device() -> DriverResult<()> {
-    let host = cpal::default_host();
+    let host = jamjam::audio::host();
 
     let has_output = host
         .output_devices()
@@ -133,7 +133,7 @@ pub fn require_device() -> DriverResult<()> {
 /// actionable error if not. Linux only: no 8-channel loopback driver is
 /// assumed on the other platforms.
 pub fn require_device_8ch() -> DriverResult<()> {
-    let host = cpal::default_host();
+    let host = jamjam::audio::host();
     let has_output = host
         .output_devices()
         .map_err(|e| format!("could not enumerate output devices: {}", e))?
@@ -171,7 +171,7 @@ pub fn require_device_8ch() -> DriverResult<()> {
 /// Searches input devices, then output devices, so it resolves either side
 /// of a duplex loopback device.
 pub fn resolve_device_id(name: &str) -> DriverResult<String> {
-    let host = cpal::default_host();
+    let host = jamjam::audio::host();
 
     let device = host
         .input_devices()
@@ -231,7 +231,7 @@ fn open_output(
     frequency: f32,
     amplitude: f32,
 ) -> DriverResult<LoopbackTone> {
-    let host = cpal::default_host();
+    let host = jamjam::audio::host();
     let device = host
         .output_devices()
         .map_err(|e| format!("could not enumerate output devices: {}", e))?
@@ -299,7 +299,7 @@ fn open_output(
 /// Reads whatever the device currently holds, which after a tone stops is
 /// still that tone ([`quiet_the_device`]).
 pub fn measure_input_peak(duration: std::time::Duration) -> DriverResult<f32> {
-    let host = cpal::default_host();
+    let host = jamjam::audio::host();
     let device = host
         .input_devices()
         .map_err(|e| format!("could not enumerate input devices: {}", e))?
@@ -503,7 +503,7 @@ fn first_expected_reading<T>(
 /// Captures [`DEVICE_NAME_8CH`]'s input for `duration` and returns the peak per
 /// channel plus how many errors the capture stream reported meanwhile.
 fn capture_channel_peaks_8ch(duration: std::time::Duration) -> DriverResult<(Vec<f32>, u32)> {
-    let host = cpal::default_host();
+    let host = jamjam::audio::host();
     let device = host
         .input_devices()
         .map_err(|e| format!("could not enumerate input devices: {}", e))?

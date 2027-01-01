@@ -143,7 +143,7 @@ app_commands! {
     // A link is taken by whoever asks first, so only the person's own screen may.
     [Access::SCREEN_ONLY] "届いた招待リンクを受け取る（受け取ると無くなる）" crate::links::invite_link_take;
     [Access::NO_HELP, network] "ルームから退室する" crate::session::session_leave;
-    [Access::NO_HELP, network] "切れたシグナリングを繋ぎ直して、ルームに入り直す" crate::session::session_reconnect;
+    [Access::NO_HELP, network] "切れたシグナリングをつなぎ直して、ルームに入り直す" crate::session::session_reconnect;
 
     [Access::NO_HELP] "チャットを送る" crate::signaling::signaling_send_chat;
     [Access::ALL] "チャットの履歴を読む" crate::signaling::signaling_get_chat_messages;
@@ -153,7 +153,7 @@ app_commands! {
     // What is opened is picked by a click on a participant's text, on the app's own screen only.
     [Access::SCREEN_ONLY] "チャットに書かれた Web のアドレスをブラウザで開く" crate::chat_link::chat_open_link;
     // Starting and stopping a help is the person's own.
-    [Access::NO_HELP] "設定の手伝いを頼む" crate::signaling::settings_help_ask;
+    [Access::NO_HELP] "設定の手伝いを依頼する" crate::signaling::settings_help_ask;
     [Access::NO_HELP] "設定の手伝いの依頼に答える" crate::signaling::settings_help_answer;
     [Access::NO_HELP] "設定の手伝いを始める" crate::signaling::settings_help_begin;
     [Access::NO_HELP] "設定の手伝いを止める" crate::signaling::settings_help_stop;
@@ -166,7 +166,7 @@ app_commands! {
     [Access::NO_HELP] "手伝いで変わった音声の設定を、手伝いの前に戻す" crate::help_record::help_undo;
     [Access::NO_HELP] "手伝いの記録を読み終えて、片付ける" crate::help_record::help_record_dismiss;
     [Access::NO_HELP] "手伝いの記録のウィンドウを開く" crate::help_record::help_log_window_open;
-    [Access::NO_HELP] "手伝いの記録のウィンドウから、手伝いを止めるよう画面に頼む" crate::help_record::help_stop_request;
+    [Access::NO_HELP] "手伝いの記録のウィンドウから、手伝いを止めるよう画面に伝える" crate::help_record::help_stop_request;
     // What the two ends of a help tell each other of where they are looking:
     // parts and places only, ten a second at most. Only a helper
     // sends the first; only the person's own screen publishes the second.
@@ -175,12 +175,12 @@ app_commands! {
 
     // Asking another participant to buffer one's audio for longer, and answering such an ask, is
     // the person's own.
-    [Access::NO_HELP] "相手に、自分の音を受けるバッファを増やすよう頼む" crate::signaling::buffer_asks::buffer_request_ask;
-    [Access::NO_HELP] "相手へのバッファの頼みを取り下げる" crate::signaling::buffer_asks::buffer_request_withdraw;
-    [Access::NO_HELP] "相手からのバッファの頼みを受ける・断る" crate::signaling::buffer_asks::buffer_request_answer;
-    [Access::NO_HELP] "受けたバッファの頼みを元に戻す" crate::signaling::buffer_asks::buffer_request_restore;
-    [Access::NO_HELP] "バッファの頼みの状況を読む" crate::signaling::buffer_asks::buffer_request_snapshot;
-    [Access::NO_HELP] "バッファの頼みを受けるかを変える" crate::signaling::buffer_asks::buffer_request_set_policy;
+    [Access::NO_HELP] "相手に、自分の音を受けるバッファを増やすよう依頼する" crate::signaling::buffer_asks::buffer_request_ask;
+    [Access::NO_HELP] "相手へのバッファの依頼を取り消す" crate::signaling::buffer_asks::buffer_request_withdraw;
+    [Access::NO_HELP] "相手からのバッファの依頼を受ける・断る" crate::signaling::buffer_asks::buffer_request_answer;
+    [Access::NO_HELP] "受けたバッファの依頼を元に戻す" crate::signaling::buffer_asks::buffer_request_restore;
+    [Access::NO_HELP] "バッファの依頼の状況を読む" crate::signaling::buffer_asks::buffer_request_snapshot;
+    [Access::NO_HELP] "バッファの依頼を受けるかを変える" crate::signaling::buffer_asks::buffer_request_set_policy;
 
     [Access::ALL] "音声の設定を読む" crate::settings::settings_get;
     [Access::ALL] "音声の設定を変える" crate::settings::settings_change;
@@ -220,7 +220,7 @@ app_commands! {
     [Access::ALL] "全体の音量を変える" crate::streaming::streaming_set_master_volume;
     [Access::ALL] "全体の音量を読む" crate::streaming::streaming_get_master_volume;
 
-    [Access::NO_HELP] "アプリの版・ビルドの種類・OS・メモリ・音声ホストを読む" crate::app_info::app_environment;
+    [Access::NO_HELP] "アプリのバージョン・ビルドの種類・OS・メモリ・音声ホストを読む" crate::app_info::app_environment;
 
     // The whole config includes the server address and the rooms visited.
     [Access::NO_HELP] "設定ファイルの全体を読む" crate::config::config_load;
@@ -264,18 +264,18 @@ app_commands! {
 
     // Only a version number, and only for the person's own screen: a helper's
     // screen is the helped app's, and a newer release is not theirs to act on.
-    [Access::NO_HELP] "自分で入れ替えられない配布形態に、新しい版が出ているかを読む" crate::updater::update_notice_get;
+    [Access::NO_HELP] "自分で入れ替えられない配布形態に、新しいバージョンが出ているかを読む" crate::updater::update_notice_get;
     // Looking is the person's own, like the notice above. Installing is too,
     // and only from the app's own screen: it restarts the app.
-    [Access::NO_HELP] "実行中の版と、このビルドで更新について何ができるかを読む" crate::updater::update_status;
-    [Access::NO_HELP, network] "新しい版が出ているかを、いま確かめる" crate::updater::update_check;
-    [Access::SCREEN_ONLY, network] "新しい版を入れて再起動する（セッション中は断る）" crate::updater::update_install;
+    [Access::NO_HELP] "実行中のバージョンと、このビルドで更新について何ができるかを読む" crate::updater::update_status;
+    [Access::NO_HELP, network] "新しいバージョンが出ているかを、いま確かめる" crate::updater::update_check;
+    [Access::SCREEN_ONLY, network] "新しいバージョンを入れて再起動する（セッション中は断る）" crate::updater::update_install;
     // Before the app opens there is only the app's own screen. The
     // main screen saying it is up is what keeps a version just installed, so
     // nothing else may say it.
     [Access::SCREEN_ONLY] "起動前の更新がどこまで進んだかを読む" crate::updater::startup::update_startup_progress;
     [Access::SCREEN_ONLY] "起動前の更新を待たずにアプリを開く" crate::updater::startup::update_startup_skip;
-    [Access::SCREEN_ONLY] "メインの画面が出たことを伝える（入れたばかりの版を残すかの判断に使う）" crate::updater::startup::update_app_ready;
+    [Access::SCREEN_ONLY] "メインの画面が出たことを伝える（入れたばかりのバージョンを残すかの判断に使う）" crate::updater::startup::update_app_ready;
 
     // The person's own windows: a helper's screen has its own.
     [Access::SCREEN_ONLY] "退室したあとに、アプリを終了する" crate::windows::window_quit_app;
@@ -328,7 +328,7 @@ mod tests {
 
 設定の手伝いで、手伝う人が手伝われる人のアプリに対してできる操作の一覧。
 
-手伝いは、手伝われる人が相手を選んで頼み、頼まれた人が「手伝う」と答えると始まる。始まったあとは、手伝う人の手元に相手のアプリと同じ画面が
+手伝いは、手伝われる人が相手を選んで依頼し、依頼された人が「手伝う」と答えると始まる。始まったあとは、手伝う人の手元に相手のアプリと同じ画面が
 別のウィンドウで開き、そこでの操作が相手のアプリに届く。1 つ 1 つの操作は聞かれない。かわりに、届いた操作を相手のアプリが
 1 件ずつ、この表で判定する。表に無い操作は呼べない。手伝いは、手伝われる人がいつでも止められる。止める・どちらかが退室する・
 接続が切れるのどれかで終わり、アプリを起動し直しても続かない。
@@ -341,8 +341,8 @@ mod tests {
 
 手伝う人には、次のものは渡らない。
 
-- 音声機器のデバイス ID（機器は名前で見え、手伝いのあいだだけの仮の名前で選ぶ）
-- 操作が失敗したときのエラーの文面（音声の設定が変えられなかったときは、機器が無い・値が使えない・保存できない、のどれかだけが伝わる）
+- 音声デバイスの ID（デバイスは名前で見え、手伝いのあいだだけの仮の名前で選ぶ）
+- 操作が失敗したときのエラーの文面（音声の設定が変えられなかったときは、デバイスが無い・値が使えない・保存できない、のどれかだけが伝わる）
 - ほかの参加者のネットワークアドレス
 
 ## できる操作
