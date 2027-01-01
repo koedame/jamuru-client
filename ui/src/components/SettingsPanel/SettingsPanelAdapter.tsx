@@ -125,6 +125,8 @@ export function SettingsPanelAdapter({
   const bufferAsksRef = useRef(bufferAsks);
   bufferAsksRef.current = bufferAsks;
 
+  const [configRead, setConfigRead] = useState(false);
+
   // Usage reporting (off unless the user turns it on)
   const [usageReporting, setUsageReporting] = useState(false);
   const [usagePreview, setUsagePreview] = useState<string | null>(null);
@@ -211,8 +213,9 @@ export function SettingsPanelAdapter({
         setOpenRouterPort(config?.open_router_port !== false);
         setVoicePriority(config?.voice_priority === true);
         setBufferAsks(config?.buffer_asks === "never" ? "never" : "ask");
+        setConfigRead(true);
       })
-      .catch((err) => console.error("Failed to read the usage reporting setting:", err));
+      .catch((err) => console.error("Failed to read the saved settings:", err));
   }, []);
 
   useEffect(() => {
@@ -512,13 +515,13 @@ export function SettingsPanelAdapter({
       update={update}
       onDisplayNameChange={handleDisplayNameChange}
       askNameOnEntry={askNameOnEntry}
-      onAskNameOnEntryChange={handleAskNameOnEntryChange}
+      onAskNameOnEntryChange={configRead ? handleAskNameOnEntryChange : undefined}
       openRouterPort={openRouterPort}
-      onOpenRouterPortChange={handleOpenRouterPortChange}
+      onOpenRouterPortChange={configRead ? handleOpenRouterPortChange : undefined}
       voicePriority={voicePriority}
-      onVoicePriorityChange={handleVoicePriorityChange}
+      onVoicePriorityChange={configRead ? handleVoicePriorityChange : undefined}
       bufferAsks={bufferAsks}
-      onBufferAsksChange={handleBufferAsksChange}
+      onBufferAsksChange={configRead ? handleBufferAsksChange : undefined}
       diagnosticsState={diagnosticsState}
       diagnosticsProgress={diagnosticsProgress}
       diagnosticsProgressMessage={diagnosticsProgressMessage}
@@ -534,7 +537,7 @@ export function SettingsPanelAdapter({
       previousHangAnswered={previousHangAnswered}
       previousHangAttachesLog={previousHangAttachesLog}
       usageReporting={usageReporting}
-      onUsageReportingChange={handleUsageReportingChange}
+      onUsageReportingChange={configRead ? handleUsageReportingChange : undefined}
       usagePreview={usagePreview}
       onShowUsagePreview={handleShowUsagePreview}
       usagePreviewError={usagePreviewError}
