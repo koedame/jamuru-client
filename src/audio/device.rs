@@ -148,6 +148,13 @@ pub fn resolve_input_device(device_id: Option<&AudioDeviceId>) -> Result<cpal::D
     }
 }
 
+pub(crate) fn listed_device(id: &AudioDeviceId) -> Option<cpal::Device> {
+    host()
+        .devices()
+        .ok()?
+        .find(|d| stable_device_id(d).as_ref() == Some(&id.0))
+}
+
 /// Finds the output device streaming actually uses. Same reasoning as
 /// `resolve_input_device`.
 pub fn resolve_output_device(

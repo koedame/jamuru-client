@@ -17,8 +17,8 @@ use super::alsa_route::{
 };
 use super::channels::{pick_channels, place_stereo, smallest_channel_count, OutputRoute};
 use super::device::{
-    display_name, input_open_rate, offered_channel_counts, open_sample_format, output_open_rate,
-    resolve_input_device, resolve_output_device, stable_device_id, AudioDeviceId,
+    display_name, input_open_rate, listed_device, offered_channel_counts, open_sample_format,
+    output_open_rate, resolve_input_device, resolve_output_device, stable_device_id, AudioDeviceId,
 };
 use super::driver::{StreamHost, OPEN_TIMEOUT};
 use super::error::AudioError;
@@ -894,15 +894,10 @@ fn device_to_open(
     if period_taken(chosen_range, frames) <= frames {
         return as_chosen(chosen);
     }
-    let resolve = if input {
-        resolve_input_device
-    } else {
-        resolve_output_device
-    };
     let Some((id, device)) = chosen_id
         .as_ref()
         .and_then(|id| direct_route(id, input))
-        .and_then(|id| resolve(Some(&id)).ok().map(|device| (id, device)))
+        .and_then(|id| listed_device(&id).map(|device| (id, device)))
     else {
         return as_chosen(chosen);
     };
