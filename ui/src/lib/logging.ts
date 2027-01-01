@@ -15,16 +15,6 @@ type Level = "error" | "warn" | "info" | "debug";
 const LOG_COMMAND = "log_frontend";
 
 /**
- * Commands the UI calls on a timer (100-500ms). Their successes are not worth
- * a line each; their failures repeat every tick and are limited like any other
- * repeated line.
- */
-const POLLED_COMMANDS = new Set([
-  "streaming_status",
-  "signaling_get_chat_messages",
-]);
-
-/**
  * A line repeats within this window at most this many times; the rest are
  * counted and reported on the next line of the same kind. A failing poll
  * would otherwise write a line every 100ms and push everything useful out of
@@ -113,7 +103,6 @@ function elapsedMs(startedAt: number): number {
 }
 
 export function recordCommandOk(cmd: string, startedAt: number): void {
-  if (POLLED_COMMANDS.has(cmd)) return;
   record("debug", `invoke ${cmd} ok (${elapsedMs(startedAt)}ms)`, `invoke ${cmd} ok`);
 }
 

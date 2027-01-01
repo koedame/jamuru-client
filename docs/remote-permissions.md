@@ -4,7 +4,7 @@
 
 設定の手伝いで、手伝う人が手伝われる人のアプリに対してできる操作の一覧。
 
-手伝いは、手伝われる人が相手を選んで頼み、頼まれた人が「手伝う」と答えると始まる。始まったあとは、手伝う人の手元に相手のアプリと同じ画面が
+手伝いは、手伝われる人が相手を選んで依頼し、依頼された人が「手伝う」と答えると始まる。始まったあとは、手伝う人の手元に相手のアプリと同じ画面が
 別のウィンドウで開き、そこでの操作が相手のアプリに届く。1 つ 1 つの操作は聞かれない。かわりに、届いた操作を相手のアプリが
 1 件ずつ、この表で判定する。表に無い操作は呼べない。手伝いは、手伝われる人がいつでも止められる。止める・どちらかが退室する・
 接続が切れるのどれかで終わり、アプリを起動し直しても続かない。
@@ -17,8 +17,8 @@
 
 手伝う人には、次のものは渡らない。
 
-- 音声機器のデバイス ID（機器は名前で見え、手伝いのあいだだけの仮の名前で選ぶ）
-- 操作が失敗したときのエラーの文面（音声の設定が変えられなかったときは、機器が無い・値が使えない・保存できない、のどれかだけが伝わる）
+- 音声デバイスの ID（デバイスは名前で見え、手伝いのあいだだけの仮の名前で選ぶ）
+- 操作が失敗したときのエラーの文面（音声の設定が変えられなかったときは、デバイスが無い・値が使えない・保存できない、のどれかだけが伝わる）
 - ほかの参加者のネットワークアドレス
 
 ## できる操作
@@ -76,22 +76,22 @@
 | `session_join` | ルームに参加する |
 | `invite_link_take` | 届いた招待リンクを受け取る（受け取ると無くなる） |
 | `session_leave` | ルームから退室する |
-| `session_reconnect` | 切れたシグナリングを繋ぎ直して、ルームに入り直す |
+| `session_reconnect` | 切れたシグナリングをつなぎ直して、ルームに入り直す |
 | `signaling_send_chat` | チャットを送る |
 | `signaling_add_reaction` | チャットにリアクションを付ける |
 | `signaling_remove_reaction` | チャットのリアクションを外す |
 | `signaling_toggle_reaction` | チャットのリアクションを付け外しする |
 | `chat_open_link` | チャットに書かれた Web のアドレスをブラウザで開く |
-| `settings_help_ask` | 設定の手伝いを頼む |
+| `settings_help_ask` | 設定の手伝いを依頼する |
 | `settings_help_answer` | 設定の手伝いの依頼に答える |
 | `settings_help_begin` | 設定の手伝いを始める |
 | `settings_help_stop` | 設定の手伝いを止める |
-| `buffer_request_ask` | 相手に、自分の音を受けるバッファを増やすよう頼む |
-| `buffer_request_withdraw` | 相手へのバッファの頼みを取り下げる |
-| `buffer_request_answer` | 相手からのバッファの頼みを受ける・断る |
-| `buffer_request_restore` | 受けたバッファの頼みを元に戻す |
-| `buffer_request_snapshot` | バッファの頼みの状況を読む |
-| `buffer_request_set_policy` | バッファの頼みを受けるかを変える |
+| `buffer_request_ask` | 相手に、自分の音を受けるバッファを増やすよう依頼する |
+| `buffer_request_withdraw` | 相手へのバッファの依頼を取り消す |
+| `buffer_request_answer` | 相手からのバッファの依頼を受ける・断る |
+| `buffer_request_restore` | 受けたバッファの依頼を元に戻す |
+| `buffer_request_snapshot` | バッファの依頼の状況を読む |
+| `buffer_request_set_policy` | バッファの依頼を受けるかを変える |
 | `delay_measure_start` | 機器の遅延の測定を始める |
 | `delay_measure_cancel` | 機器の遅延の測定を止める |
 | `streaming_reconnect` | 音声の接続を張り直す |
@@ -103,7 +103,7 @@
 | `alignment_set` | 録音・配信の音を人ごとの遅れで揃えるかと、基準・補正を決める |
 | `alignment_status` | 録音・配信の音を揃える設定と、人ごとの遅れの見積もりを読む |
 | `streaming_set_peer_buffer` | 相手ごとの受信バッファを決める・プリセットに戻す |
-| `app_environment` | アプリの版・ビルドの種類・OS・メモリ・音声ホストを読む |
+| `app_environment` | アプリのバージョン・ビルドの種類・OS・メモリ・音声ホストを読む |
 | `config_load` | 設定ファイルの全体を読む |
 | `config_get_set_aside_file` | 起動時に読めず、別名で残した設定ファイルの名前を読む |
 | `config_set_usage_reporting` | 利用状況の送信をオン・オフする |
@@ -117,13 +117,13 @@
 | `terms_get_license` | ライセンスの本文を読む |
 | `terms_accept` | 利用規約に同意する |
 | `terms_open_page` | プライバシーの説明・お知らせのページをブラウザで開く |
-| `update_notice_get` | 自分で入れ替えられない配布形態に、新しい版が出ているかを読む |
-| `update_status` | 実行中の版と、このビルドで更新について何ができるかを読む |
-| `update_check` | 新しい版が出ているかを、いま確かめる |
-| `update_install` | 新しい版を入れて再起動する（セッション中は断る） |
+| `update_notice_get` | 自分で入れ替えられない配布形態に、新しいバージョンが出ているかを読む |
+| `update_status` | 実行中のバージョンと、このビルドで更新について何ができるかを読む |
+| `update_check` | 新しいバージョンが出ているかを、いま確かめる |
+| `update_install` | 新しいバージョンを入れて再起動する（セッション中は断る） |
 | `update_startup_progress` | 起動前の更新がどこまで進んだかを読む |
 | `update_startup_skip` | 起動前の更新を待たずにアプリを開く |
-| `update_app_ready` | メインの画面が出たことを伝える（入れたばかりの版を残すかの判断に使う） |
+| `update_app_ready` | メインの画面が出たことを伝える（入れたばかりのバージョンを残すかの判断に使う） |
 | `window_quit_app` | 退室したあとに、アプリを終了する |
 | `window_open_settings` | 設定ウィンドウを開く |
 | `window_close_settings` | 設定ウィンドウを閉じる |

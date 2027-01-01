@@ -576,6 +576,21 @@ mod tests {
     const ME: u128 = 1;
     const OTHER: u128 = 2;
 
+    fn listen_on_a_port_kept_for_the_whole_run() -> tokio::net::TcpListener {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::mem::forget(listener.try_clone().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        tokio::net::TcpListener::from_std(listener).unwrap()
+    }
+
+    fn url_nothing_listens_at_for_the_whole_run() -> String {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let url = format!("{TEST_HTTP_SCHEME}{}", socket.local_addr().unwrap());
+        std::mem::forget(socket);
+        url
+    }
+
     /// What the server does, and what it was asked.
     #[derive(Default)]
     struct ServerLog {
@@ -622,7 +637,7 @@ mod tests {
 
     impl FakeServer {
         async fn start() -> Self {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener = listen_on_a_port_kept_for_the_whole_run();
             let addr = listener.local_addr().unwrap();
             let log = Arc::new(Mutex::new(ServerLog::default()));
             let serving = log.clone();
@@ -761,6 +776,12 @@ mod tests {
                         if incoming.is_none() { return; }
                         continue;
                     };
+                    if text.as_str() == jamjam::network::PING_TEXT {
+                        if ws.send(Message::Text(jamjam::network::PONG_TEXT.into())).await.is_err() {
+                            return;
+                        }
+                        continue;
+                    }
                     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
                     let kind = value["type"].as_str().unwrap_or_default().to_string();
                     let closing = {
@@ -816,6 +837,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_fake_server_that_is_pinged_answers_as_the_signaling_server_does() {
+        let server = FakeServer::start().await;
+        let signaling = format!(
+            "{}/v1/signaling",
+            server.url.replacen(TEST_HTTP_SCHEME, TEST_WS_SCHEME, 1)
+        );
+        let (mut ws, _) = tokio_tungstenite::connect_async(signaling).await.unwrap();
+
+        ws.send(Message::Text(jamjam::network::PING_TEXT.into()))
+            .await
+            .unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(30), ws.next()).await;
+
+        assert!(
+            matches!(&answer, Ok(Some(Ok(Message::Text(text)))) if text.as_str() == jamjam::network::PONG_TEXT),
+            "{answer:?}"
+        );
     }
 
     fn app_for(server: &FakeServer, dir: &tempfile::TempDir) -> tauri::App<MockRuntime> {
@@ -987,9 +1028,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = app_for(&server, &dir);
         // Nothing listens where the app is pointed.
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let closed_url = format!("{TEST_HTTP_SCHEME}{}", closed.local_addr().unwrap());
-        drop(closed);
+        let closed_url = url_nothing_listens_at_for_the_whole_run();
         app.state::<ConfigState>()
             .modify(|config| config.server_url = Some(closed_url))
             .unwrap();
@@ -1945,9 +1984,7 @@ mod tests {
         let app = in_a_room(&server, &dir).await;
         // The server goes away: the connection drops and nothing answers.
         let good_url = server.url.clone();
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let closed_url = format!("{TEST_HTTP_SCHEME}{}", closed.local_addr().unwrap());
-        drop(closed);
+        let closed_url = url_nothing_listens_at_for_the_whole_run();
         app.state::<ConfigState>()
             .modify(|config| config.server_url = Some(closed_url))
             .unwrap();
@@ -1973,7 +2010,7 @@ mod tests {
     /// hangs. Returns its URL and a receiver that gets one message for each
     /// connection it accepts, and keeps the connections open.
     async fn spawn_black_hole() -> (String, tokio::sync::mpsc::UnboundedReceiver<()>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = listen_on_a_port_kept_for_the_whole_run();
         let url = format!("{TEST_HTTP_SCHEME}{}", listener.local_addr().unwrap());
         let (accepted, heard) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(async move {
@@ -2080,6 +2117,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_url_nothing_listens_at_is_not_given_to_a_later_server() {
+        let url = url_nothing_listens_at_for_the_whole_run();
+        let addr = url.trim_start_matches(TEST_HTTP_SCHEME);
+
+        assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+        assert!(std::net::TcpListener::bind(addr).is_err());
+    }
+
+    #[test]
+    fn a_fake_server_whose_test_is_over_keeps_its_port_from_a_later_server() {
+        let test = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let url = test.block_on(async { FakeServer::start().await.url.clone() });
+        drop(test);
+
+        let later = std::net::TcpListener::bind(url.trim_start_matches(TEST_HTTP_SCHEME));
+
+        assert!(
+            later.is_err(),
+            "an app left by that test would join the later server"
+        );
+    }
+
+    #[tokio::test]
     async fn the_connection_fails_while_leaving_leaves_the_app_in_no_room_and_never_rejoins_it() {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
@@ -2109,9 +2172,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = in_a_room(&server, &dir).await;
         let good_url = server.url.clone();
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let closed_url = format!("{TEST_HTTP_SCHEME}{}", closed.local_addr().unwrap());
-        drop(closed);
+        let closed_url = url_nothing_listens_at_for_the_whole_run();
         app.state::<ConfigState>()
             .modify(|config| config.server_url = Some(closed_url))
             .unwrap();

@@ -27,7 +27,7 @@ describe('the window a start shows while it updates the app', () => {
       />
     );
 
-    expect(screen.getByRole('status')).toHaveTextContent('新しい版をダウンロードしています29%');
+    expect(screen.getByRole('status')).toHaveTextContent('新しいバージョンをダウンロードしています29%');
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '29');
     expect(screen.getByTestId('startup-update-skip')).toBeEnabled();
   });
@@ -40,13 +40,13 @@ describe('the window a start shows while it updates the app', () => {
       />
     );
 
-    expect(screen.getByRole('status')).toHaveTextContent(/^新しい版をダウンロードしています$/);
+    expect(screen.getByRole('status')).toHaveTextContent(/^新しいバージョンをダウンロードしています$/);
     expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
   });
 
   it('once it is installing or restarting, opening without waiting is no longer offered', () => {
     const { rerender } = render(<StartupUpdate progress={{ phase: 'installing' }} onSkip={() => {}} />);
-    expect(screen.getByRole('status')).toHaveTextContent('新しい版を入れています');
+    expect(screen.getByRole('status')).toHaveTextContent('新しいバージョンを入れています');
     expect(screen.queryByTestId('startup-update-skip')).not.toBeInTheDocument();
 
     rerender(<StartupUpdate progress={{ phase: 'restarting' }} onSkip={() => {}} />);

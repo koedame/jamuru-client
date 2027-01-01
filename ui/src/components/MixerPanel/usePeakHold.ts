@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { METER_INTERVAL_MS } from "./mixerScale";
 
 interface PeakHoldOptions {
   /** Hold time before decay starts (ms) */
@@ -22,9 +23,7 @@ interface PeakHoldState {
   peakR: number;
 }
 
-/** How often a falling peak is redrawn. At the default release time a tick
- *  moves the marker by a third of a percent, under a pixel on a 200px meter. */
-export const DECAY_TICK_MS = 50;
+export const DECAY_TICK_MS = METER_INTERVAL_MS;
 
 interface Hit {
   value: number;
