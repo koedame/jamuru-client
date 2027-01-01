@@ -37,6 +37,7 @@ use crate::{
 };
 
 mod enumerate;
+mod htstamp;
 
 // ALSA Buffer Size Behavior
 // =========================
@@ -405,8 +406,8 @@ impl Device {
 
         // A zero get_htstamp() at prepare time indicates the device does not support hardware timestamps (e.g. PulseAudio ALSA plugin).
         // Related: https://bugs.freedesktop.org/show_bug.cgi?id=88503
-        let creation_ts = handle.status()?.get_htstamp();
-        let timestamp_mode = if creation_ts.tv_sec == 0 && creation_ts.tv_nsec == 0 {
+        let creation_ts = htstamp::htstamp(&handle.status()?);
+        let timestamp_mode = if creation_ts == 0 {
             TimestampMode::CreationInstant
         } else if hw_params.supports_audio_ts_type(alsa::pcm::AudioTstampType::LinkSynchronized) {
             TimestampMode::AudioLink
@@ -736,7 +737,7 @@ struct StreamInner {
 
     // htstamp value from the status query at prepare() time.
     // Used as the creation-time anchor for SystemClock and AudioLink calculations.
-    creation_ts: libc::timespec,
+    creation_ts: i64,
 
     // Monotonic instant captured at stream creation. Timestamp origin for CreationInstant
     // mode and last-resort fallback if the status query in now() fails.
@@ -803,15 +804,13 @@ impl StreamInner {
                 } else {
                     // When running, add (trigger_ts − creation_ts) to express elapsed time
                     // since stream creation rather than since the last snd_pcm_start().
-                    let trigger_ts = status.get_trigger_htstamp();
-                    let trigger_offset = timespec_diff_nanos(trigger_ts, self.creation_ts);
+                    let trigger_offset = htstamp::trigger_htstamp(status) - self.creation_ts;
                     if trigger_offset < 0 {
                         // trigger_ts predates creation_ts (driver bug); fall back to
                         // htstamp − creation_ts to preserve a monotone result.
                         htstamp_elapsed(status, self.creation_ts)
                     } else {
-                        let audio_ts = status.get_audio_htstamp();
-                        let nanos = timespec_to_nanos(audio_ts) + trigger_offset;
+                        let nanos = htstamp::audio_htstamp(status) + trigger_offset;
                         StreamInstant::from_nanos(nanos as u64)
                     }
                 }
@@ -1293,24 +1292,11 @@ fn process_output(
 
 // Adapted from `timestamp2ns` here:
 // https://fossies.org/linux/alsa-lib/test/audio_time.c
-#[inline]
-#[allow(clippy::unnecessary_cast)]
-fn timespec_to_nanos(ts: libc::timespec) -> i64 {
-    ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64
-}
-
-// Adapted from `timediff` here:
-// https://fossies.org/linux/alsa-lib/test/audio_time.c
-#[inline]
-fn timespec_diff_nanos(a: libc::timespec, b: libc::timespec) -> i64 {
-    timespec_to_nanos(a) - timespec_to_nanos(b)
-}
-
 // StreamInstant representing how long htstamp is ahead of origin, clamped to zero.
 // Used as the creation-relative timestamp source for SystemClock and AudioLink fallback paths.
 #[inline]
-fn htstamp_elapsed(status: &alsa::pcm::Status, origin: libc::timespec) -> StreamInstant {
-    let nanos = timespec_diff_nanos(status.get_htstamp(), origin);
+fn htstamp_elapsed(status: &alsa::pcm::Status, origin: i64) -> StreamInstant {
+    let nanos = htstamp::htstamp(status) - origin;
     StreamInstant::from_nanos(nanos.max(0) as u64)
 }
 
