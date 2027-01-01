@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "cpal::default_host", reason = "use jamjam::audio::host(): when the last host is dropped, ALSA unloads its PipeWire plugin, and loading it again leaks about 17 KB" },
+]

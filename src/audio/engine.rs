@@ -1437,7 +1437,7 @@ mod tests {
     #[test]
     fn on_linux_playback_at_a_frame_size_of_32_is_asked_for_samples() {
         use cpal::traits::HostTrait;
-        if cpal::default_host().default_output_device().is_none() {
+        if crate::audio::host().default_output_device().is_none() {
             eprintln!("skipped: no default output device");
             return;
         }

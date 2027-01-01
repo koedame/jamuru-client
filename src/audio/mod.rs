@@ -63,9 +63,9 @@ pub use codec::{
 };
 pub use conceal::Concealer;
 pub use device::{
-    choose_device, device_in_use, driver_name_of, find_device, is_asio_id, list_input_devices,
-    list_output_devices, resolve_input_device, resolve_output_device, shared_asio_driver,
-    AudioDevice, AudioDeviceId, ChooseDeviceError,
+    choose_device, device_in_use, driver_name_of, find_device, host, is_asio_id,
+    list_input_devices, list_output_devices, resolve_input_device, resolve_output_device,
+    shared_asio_driver, AudioDevice, AudioDeviceId, ChooseDeviceError,
 };
 pub(crate) use device::{is_bluetooth, stable_device_id};
 pub(crate) use driver::give_up_opens_when;

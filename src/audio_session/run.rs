@@ -659,9 +659,7 @@ pub(super) async fn run(
                         *senders = senders_of(&links);
                     }
                     let report = link.close().await;
-                    if let Ok(mut ended) = ended.write() {
-                        ended.push((peer, report));
-                    }
+                    shared.link_ended(peer, report);
                     tracing::info!("Audio link to {} closed", peer);
                 }
             }

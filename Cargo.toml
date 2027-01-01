@@ -122,7 +122,7 @@ alsa = "0.11"
 # Asks rtkit, the desktop's service for real-time priority, over the system D-Bus
 # for the audio threads (`audio::priority`). Pure Rust, no libdbus to be installed. The app
 # (src-tauri) already builds it, through its windowing library.
-zbus = "6.10"
+zbus = "6.12"
 
 [target.'cfg(windows)'.dependencies]
 # Real-time priority of the audio thread, and the WASAPI streams `cpal` does not
