@@ -91,6 +91,7 @@ let mixerNow: MixerSnapshot;
 let statusDeviceProblems: DeviceProblem[];
 /** How the backend says the session's WASAPI devices were opened, for `streaming_status`. */
 let statusWasapiOpened: StreamingStatus['wasapi_opened'];
+let statusLongPeriods: StreamingStatus['long_periods'];
 /** Whether the backend says the audio to the peer is encrypted, for `streaming_status`; `null` while no session runs. */
 let statusEncryption: AudioEncryption | null;
 /** The audio links the backend says there are, for `streaming_status`; `null` while no session runs. */
@@ -200,6 +201,7 @@ beforeEach(() => {
   calls = [];
   statusDeviceProblems = [];
   statusWasapiOpened = { input: null, output: null };
+  statusLongPeriods = [];
   statusEncryption = null;
   statusLinks = null;
   statusAudioQuality = null;
@@ -243,6 +245,7 @@ beforeEach(() => {
             peers,
             device_problems: statusDeviceProblems,
             wasapi_opened: statusWasapiOpened,
+            long_periods: statusLongPeriods,
             network: peers[0]?.network ?? null,
             latency: peers[0]?.latency ?? null,
             audio_quality: statusAudioQuality,
@@ -255,7 +258,7 @@ beforeEach(() => {
             output_level: 0,
           };
         }
-        return { is_active: false, peers: [], device_problems: statusDeviceProblems, wasapi_opened: statusWasapiOpened };
+        return { is_active: false, peers: [], device_problems: statusDeviceProblems, wasapi_opened: statusWasapiOpened, long_periods: statusLongPeriods };
       }
       case 'config_get_sample_rate':
         return 48000;
@@ -1131,6 +1134,43 @@ describe('MainScreen の WASAPI のモードの知らせ', () => {
 
     expect(await screen.findByText(/Couldn't open the output device/)).toBeInTheDocument();
     expect(screen.queryByText(/so it was opened in the standard shared mode/)).not.toBeInTheDocument();
+  });
+});
+
+describe('MainScreen の遅延が大きいデバイスの知らせ', () => {
+  it('入力デバイスが長い周期でしか開けず、ほかに選べるデバイスがあるとき、遅延の大きさと選べるデバイスの名前を知らせること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+    statusLongPeriods = [{ side: 'input', delay_ms: 21.333, alternatives: ['Codec, Line In', 'HDMI, PCM 0'] }];
+
+    render(<MainScreen />);
+
+    expect(
+      await screen.findByText(
+        'Your input has a long delay (about 21 ms). Choose one of these inputs in Settings to shorten it: Codec, Line In / HDMI, PCM 0'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('出力デバイスが長い周期でしか開けず、ほかに選べるデバイスが無いとき、ほかのアプリを終了して入り直すことを知らせること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+    statusLongPeriods = [{ side: 'output', delay_ms: 21.333, alternatives: [] }];
+
+    render(<MainScreen />);
+
+    const message = await screen.findByText(/Your output has a long delay \(about 21 ms\)/);
+    expect(message).toHaveTextContent(/If another app is using this device, quit it/);
+  });
+
+  it('どちらのデバイスも短い周期で開けたとき、知らせを出さないこと', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+
+    render(<MainScreen />);
+
+    await waitFor(() => expect(callsTo('streaming_status').length).toBeGreaterThan(1));
+    expect(screen.queryByText(/has a long delay/)).not.toBeInTheDocument();
   });
 });
 

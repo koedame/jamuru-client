@@ -91,6 +91,7 @@ import {
   PEER_MESSAGE_FEATURE,
   type PeerLinkStatus,
   type DeviceProblem,
+  type LongPeriod,
   type StreamingStatus,
   type RefusalCode,
 } from "../lib/tauri";
@@ -112,7 +113,7 @@ const DELAY_NOTICE_MS = 5000;
 const LINK_NOTICE_MS = 10_000;
 
 /** How long the notice that a WASAPI device was opened the standard way stays up. */
-const WASAPI_NOTICE_MS = 10000;
+const DEVICE_OPENING_NOTICE_MS = 10000;
 
 /** A device of the session not opened the WASAPI way the settings ask for */
 interface WasapiFallback {
@@ -134,6 +135,9 @@ export function wasapiFallbacks(status: Pick<StreamingStatus, "wasapi_opened">):
 
 const fallbackKey = (fallbacks: WasapiFallback[]) =>
   fallbacks.map((f) => `${f.side}:${f.asked}:${f.failure}`).join(",");
+
+const longPeriodKey = (periods: LongPeriod[]) =>
+  periods.map((p) => `${p.side}:${p.delay_ms}:${p.alternatives.join("/")}`).join(",");
 
 export interface MainScreenProps {
   onSettingsClick?: () => void;
@@ -197,6 +201,8 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   // the standard way; the user is told for a few seconds each time that changes.
   const [fallbacks, setFallbacks] = useState<WasapiFallback[]>([]);
   const [fallbackNoticeVisible, setFallbackNoticeVisible] = useState(false);
+  const [longPeriods, setLongPeriods] = useState<LongPeriod[]>([]);
+  const [longPeriodNoticeVisible, setLongPeriodNoticeVisible] = useState(false);
   const [inputLevel, setInputLevel] = useState(0);
   const [outputLevel, setOutputLevel] = useState(0);
   const [localSampleRate, setLocalSampleRate] = useState<number>(48000);
@@ -620,9 +626,20 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
       return;
     }
     setFallbackNoticeVisible(true);
-    const timer = setTimeout(() => setFallbackNoticeVisible(false), WASAPI_NOTICE_MS);
+    const timer = setTimeout(() => setFallbackNoticeVisible(false), DEVICE_OPENING_NOTICE_MS);
     return () => clearTimeout(timer);
   }, [fallbacksShown]);
+
+  const longPeriodsShown = longPeriodKey(longPeriods);
+  useEffect(() => {
+    if (longPeriodsShown === "") {
+      setLongPeriodNoticeVisible(false);
+      return;
+    }
+    setLongPeriodNoticeVisible(true);
+    const timer = setTimeout(() => setLongPeriodNoticeVisible(false), DEVICE_OPENING_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [longPeriodsShown]);
 
   // Poll streaming status for latency and audio level when connected
   useEffect(() => {
@@ -630,6 +647,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
       setLinks([]);
       setDetailPeerId(null);
       setDeviceProblems([]);
+      setLongPeriods([]);
       setFallbacks([]);
       setWarnedBandwidth(null);
       setDelayAdjustments(0);
@@ -655,6 +673,8 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
         setDeviceProblems(status.device_problems);
         const opened = wasapiFallbacks(status);
         setFallbacks((shown) => (fallbackKey(shown) === fallbackKey(opened) ? shown : opened));
+        const long = status.long_periods ?? [];
+        setLongPeriods((shown) => (longPeriodKey(shown) === longPeriodKey(long) ? shown : long));
         // With no session there are no links: the last ones must not stay up
         setLinks(status.is_active ? status.peers : []);
         if (status.is_active) {
@@ -1278,6 +1298,19 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
                 message={t(`notification.wasapiFallback.${fallback.failure}.${fallback.side}`, {
                   mode: t(`notification.wasapiFallback.mode.${fallback.asked}`),
                 })}
+              />
+            ))}
+          {longPeriodNoticeVisible &&
+            longPeriods.map((long) => (
+              <Toast
+                key={`long-period-${long.side}`}
+                type="warning"
+                message={t(
+                  long.alternatives.length > 0
+                    ? `notification.longPeriod.alternatives.${long.side}`
+                    : `notification.longPeriod.${long.side}`,
+                  { ms: Math.round(long.delay_ms), devices: long.alternatives.join(" / ") },
+                )}
               />
             ))}
           {reconnectPrompt && (

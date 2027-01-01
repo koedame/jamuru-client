@@ -967,6 +967,7 @@ export interface StreamingStatus {
    * device never became active.
    */
   device_problems: DeviceProblem[];
+  long_periods?: LongPeriod[];
   /**
    * How the session's WASAPI devices were opened (Windows): null for
    * a side not opened through WASAPI or not open. Absent from an app older
@@ -990,6 +991,12 @@ export interface WasapiOpenedWay {
 }
 
 /** A device the audio thread could not open */
+export interface LongPeriod {
+  side: "input" | "output";
+  delay_ms: number;
+  alternatives: string[];
+}
+
 export interface DeviceProblem {
   side: "input" | "output";
   /**

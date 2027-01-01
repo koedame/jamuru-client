@@ -14,7 +14,8 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use jamjam::audio::{
-    opened_ways, BufferTerms, DeviceProblem, GrantView, OpenedWays, OwnBuffer, PeerBufferView,
+    long_periods, opened_ways, BufferTerms, DeviceProblem, GrantView, LongPeriod, OpenedWays,
+    OwnBuffer, PeerBufferView,
 };
 pub use jamjam::audio_session::LinkTarget;
 use jamjam::audio_session::{self, BandwidthSnapshot, LinkReport, Params, Shared};
@@ -1039,6 +1040,7 @@ pub struct StreamingStatus {
     /// How the session's WASAPI devices are open (Windows): a way
     /// the settings ask for that did not open a device says so here
     pub wasapi_opened: OpenedWays,
+    pub long_periods: Vec<LongPeriod>,
 }
 
 /// Binds the audio socket and reports the address peers should send to.
@@ -1465,6 +1467,7 @@ pub async fn streaming_status(
             .map(|problems| problems.clone())
             .unwrap_or_default(),
         wasapi_opened: opened_ways(),
+        long_periods: long_periods(),
     })
 }
 
@@ -2046,6 +2049,7 @@ mod tests {
                 "is_monitoring",
                 "is_muted",
                 "latency",
+                "long_periods",
                 "network",
                 "output_level",
                 "peer_audio",

@@ -11,10 +11,14 @@ use cpal::StreamConfig;
 use tracing::{debug, error, info, warn};
 
 use super::alsa_card::{writes_straight_to_full_speed_usb, PROC_ASOUND};
+use super::alsa_route::{
+    direct_is_shorter, direct_route, note_long_period, open_period, period_range, period_taken,
+    NotedLongPeriod,
+};
 use super::channels::{pick_channels, place_stereo, smallest_channel_count, OutputRoute};
 use super::device::{
-    display_name, input_open_rate, offered_channel_counts, open_period, open_sample_format,
-    output_open_rate, resolve_input_device, resolve_output_device, AudioDeviceId,
+    display_name, input_open_rate, offered_channel_counts, open_sample_format, output_open_rate,
+    resolve_input_device, resolve_output_device, stable_device_id, AudioDeviceId,
 };
 use super::driver::{StreamHost, OPEN_TIMEOUT};
 use super::error::AudioError;
@@ -186,8 +190,9 @@ pub struct AudioEngine {
     capture_picks: Vec<usize>,
     // Device channels the stereo playback is written to
     playback_route: OutputRoute,
-    // The period the playback stream opened last was given, in frames
     playback_period: Arc<AtomicU32>,
+    capture_holds_card: Arc<AtomicBool>,
+    playback_holds_card: Arc<AtomicBool>,
     // Event sender for device change notifications
     event_tx: Option<Sender<AudioEvent>>,
     // Counts the passes of the device callbacks of the streams this engine opens
@@ -207,12 +212,12 @@ impl AudioEngine {
             running: Arc::new(AtomicBool::new(false)),
             event_tx: None,
             playback_period: Arc::new(AtomicU32::new(0)),
+            capture_holds_card: Arc::default(),
+            playback_holds_card: Arc::default(),
             heartbeat: Heartbeat::default(),
         }
     }
 
-    /// The frames the playback device asks for at a time, as the stream
-    /// opened last was set up; 0 before any was.
     pub fn playback_period(&self) -> u32 {
         self.playback_period.load(Ordering::Relaxed)
     }
@@ -273,6 +278,10 @@ impl AudioEngine {
             device_id.map_or("system default", |id| id.0.as_str())
         );
 
+        if self.capture_holds_card.swap(false, Ordering::Relaxed) {
+            self.stop_capture();
+        }
+        let holds_card = self.capture_holds_card.clone();
         let picks = self.capture_picks.clone();
         let needed = picks.iter().max().map_or(1, |highest| highest + 1);
         let sample_rate = self.config.sample_rate;
@@ -388,7 +397,18 @@ impl AudioEngine {
                 callback
             };
 
-            let device = resolve_input_device(wanted.as_ref())?;
+            let Opening {
+                device,
+                id: opened_id,
+                direct,
+            } = device_to_open(
+                resolve_input_device(wanted.as_ref())?,
+                wanted.as_ref(),
+                true,
+                sample_rate,
+                needed,
+                |_| frame_size,
+            );
             debug!(
                 "Capture device: {}",
                 display_name(&device).unwrap_or_default()
@@ -470,12 +490,16 @@ impl AudioEngine {
             stream
                 .play()
                 .map_err(|e| AudioError::StreamError(e.to_string()))?;
+            holds_card.store(direct, Ordering::Relaxed);
             debug!("Capture opened with {} device channel(s)", device_channels);
             Ok(HeldStream::Cpal {
                 _stream: stream,
                 _period: (period > frame_size).then(|| {
                     let period_us = u64::from(period) * 1_000_000 / u64::from(device_rate);
                     note_raised_period(DeviceSide::Input, note, period_us as u32)
+                }),
+                _long_period: opened_id.as_ref().and_then(|id| {
+                    note_long_period(DeviceSide::Input, note, id, device_rate, frame_size, period)
                 }),
                 _way: through_wasapi.then(|| {
                     note_opened(
@@ -571,6 +595,10 @@ impl AudioEngine {
                 period, frame_size
             );
         }
+        if self.playback_holds_card.swap(false, Ordering::Relaxed) {
+            self.stop_playback();
+        }
+        let holds_card = self.playback_holds_card.clone();
         let wanted = device_id.cloned();
         let opened_period = self.playback_period.clone();
         opened_period.store(period, Ordering::Relaxed);
@@ -655,7 +683,23 @@ impl AudioEngine {
                 fill_frame
             };
 
-            let device = resolve_output_device(wanted.as_ref())?;
+            let Opening {
+                device,
+                id: opened_id,
+                direct,
+            } = device_to_open(
+                resolve_output_device(wanted.as_ref())?,
+                wanted.as_ref(),
+                false,
+                sample_rate,
+                route.channels_needed(),
+                |id| output_period_frames(frame_size, id),
+            );
+            let asked = if direct {
+                output_period_frames(frame_size, opened_id.as_ref())
+            } else {
+                period
+            };
             debug!(
                 "Playback device: {}",
                 display_name(&device).unwrap_or_default()
@@ -672,7 +716,7 @@ impl AudioEngine {
                 device_channels as u16,
                 device_rate,
                 format,
-                period,
+                asked,
             );
             opened_period.store(period, Ordering::Relaxed);
             let stream_config = StreamConfig {
@@ -739,11 +783,15 @@ impl AudioEngine {
             stream
                 .play()
                 .map_err(|e| AudioError::StreamError(e.to_string()))?;
+            holds_card.store(direct, Ordering::Relaxed);
             Ok(HeldStream::Cpal {
                 _stream: stream,
                 _period: (period > frame_size).then(|| {
                     let period_us = u64::from(period) * 1_000_000 / u64::from(device_rate);
                     note_raised_period(DeviceSide::Output, note, period_us as u32)
+                }),
+                _long_period: opened_id.as_ref().and_then(|id| {
+                    note_long_period(DeviceSide::Output, note, id, device_rate, asked, period)
                 }),
                 _way: through_wasapi.then(|| {
                     note_opened(
@@ -809,6 +857,7 @@ enum HeldStream {
         _stream: cpal::Stream,
         _way: Option<Noted>,
         _period: Option<NotedPeriod>,
+        _long_period: Option<NotedLongPeriod>,
     },
     #[cfg(target_os = "windows")]
     Wasapi {
@@ -817,12 +866,84 @@ enum HeldStream {
     },
 }
 
+struct Opening {
+    device: cpal::Device,
+    id: Option<AudioDeviceId>,
+    direct: bool,
+}
+
+fn device_to_open(
+    chosen: cpal::Device,
+    wanted: Option<&AudioDeviceId>,
+    input: bool,
+    sample_rate: u32,
+    needed: usize,
+    frames_for: impl Fn(Option<&AudioDeviceId>) -> u32,
+) -> Opening {
+    let chosen_id = stable_device_id(&chosen).map(AudioDeviceId);
+    let as_chosen = |device| Opening {
+        device,
+        id: chosen_id.clone(),
+        direct: false,
+    };
+    if !cfg!(target_os = "linux") {
+        return as_chosen(chosen);
+    }
+    let frames = frames_for(wanted);
+    let chosen_range = opening_range(&chosen, input, sample_rate, needed);
+    if period_taken(chosen_range, frames) <= frames {
+        return as_chosen(chosen);
+    }
+    let resolve = if input {
+        resolve_input_device
+    } else {
+        resolve_output_device
+    };
+    let Some((id, device)) = chosen_id
+        .as_ref()
+        .and_then(|id| direct_route(id, input))
+        .and_then(|id| resolve(Some(&id)).ok().map(|device| (id, device)))
+    else {
+        return as_chosen(chosen);
+    };
+    let direct_range = opening_range(&device, input, sample_rate, needed);
+    if !direct_is_shorter(chosen_range, frames, direct_range, frames_for(Some(&id))) {
+        return as_chosen(chosen);
+    }
+    info!(
+        "The {} device runs at a longer period than {} frames, so its card opens directly as {}",
+        if input { "input" } else { "output" },
+        frames,
+        id.0
+    );
+    Opening {
+        device,
+        id: Some(id),
+        direct: true,
+    }
+}
+
+fn opening_range(
+    device: &cpal::Device,
+    input: bool,
+    sample_rate: u32,
+    needed: usize,
+) -> Option<(u32, u32)> {
+    let rate = if input {
+        input_open_rate(device, sample_rate, needed)
+    } else {
+        output_open_rate(device, sample_rate, needed)
+    };
+    let channels = open_channel_count(device, input, rate, needed);
+    let format = open_sample_format(device, input, channels, rate);
+    period_range(device, input, channels, rate, format)
+}
+
 /// The format a device was opened in, and the session's
 struct Shape {
     device_rate: u32,
     device_channels: usize,
     sample_rate: u32,
-    /// The frames the device delivers or asks for at a time
     frame_size: u32,
 }
 

@@ -53,6 +53,20 @@ export const InRoomWithOne: Story = { decorators: [withSession(inRoom(["Aki"]))]
 
 export const InRoomWithThree: Story = { decorators: [withSession(inRoom(["Aki", "Ben", "Chika"]))] };
 
+export const LongDevicePeriod: Story = {
+  decorators: [
+    withSession(inRoom(["Aki"]), {
+      streaming_status: {
+        ...(answers(inRoom(["Aki"])).streaming_status as object),
+        long_periods: [
+          { side: "input", delay_ms: 21.3, alternatives: ["USB Audio, USB Audio", "Codec, Line In"] },
+          { side: "output", delay_ms: 21.3, alternatives: [] },
+        ],
+      },
+    }),
+  ],
+};
+
 export const Recording: Story = {
   decorators: [
     withSession(inRoom(["Aki", "Ben"]), {
