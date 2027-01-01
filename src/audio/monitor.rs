@@ -11,7 +11,7 @@
 //! headroom beyond what a callback asks for, and stays within a frame of that:
 //! a longer backlog is skipped, a dry ring plays silence and refills.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -24,12 +24,17 @@ use super::stream::WIRE_CHANNELS;
 /// output with nothing to play.
 ///
 /// With the capture frame and the playback frame this makes the monitored
-/// delay `frame * (1 + MONITOR_MARGIN_FRAMES + 1)`.
+/// delay `frame * (1 + MONITOR_MARGIN_FRAMES + 1)`. A device that moves more
+/// than two frames at a time (see [`LocalMonitor::set_output_period`]) takes
+/// that many as its headroom instead of a frame.
 pub const MONITOR_MARGIN_FRAMES: u32 = 1;
 
-/// Ring capacity in frames. Sized like the capture ring: it only has to hold a
-/// burst, the backlog is bounded by skipping, not by the capacity.
-const RING_FRAMES: usize = 32;
+/// Samples the ring holds for frames of `frame_size`. Sized like the capture
+/// ring: it only has to hold a burst, the backlog is bounded by skipping, not
+/// by the capacity.
+fn ring_samples(frame_size: usize) -> usize {
+    super::open::capture_ring_frames(frame_size)
+}
 
 struct Queue {
     consumer: Consumer<f32>,
@@ -60,6 +65,10 @@ pub struct LocalMonitor {
     volume: Arc<AtomicU32>,
     queue: Arc<Mutex<Queue>>,
     frame_size: usize,
+    /// The most samples one capture callback of this ring has handed over
+    input_period: Arc<AtomicUsize>,
+    /// The frames the output device asks for at a time
+    output_period: Arc<AtomicUsize>,
 }
 
 impl LocalMonitor {
@@ -67,7 +76,7 @@ impl LocalMonitor {
     /// `frame_size` mono samples. Off, at unity gain.
     pub fn new(frame_size: u32) -> Self {
         let frame_size = (frame_size as usize).max(1);
-        let (_, consumer) = RingBuffer::new(frame_size * RING_FRAMES);
+        let (_, consumer) = RingBuffer::new(ring_samples(frame_size));
         Self {
             enabled: Arc::new(AtomicBool::new(false)),
             volume: Arc::new(AtomicU32::new(1.0f32.to_bits())),
@@ -76,7 +85,16 @@ impl LocalMonitor {
                 primed: false,
             })),
             frame_size,
+            input_period: Arc::new(AtomicUsize::new(0)),
+            output_period: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Tells the monitor how many frames the output device asks for at a time.
+    /// Callbacks that large take the ring down in one go, however small the
+    /// frames they are asked for in.
+    pub fn set_output_period(&self, frames: u32) {
+        self.output_period.store(frames as usize, Ordering::Relaxed);
     }
 
     /// Turns monitoring on or off. Takes effect on the next callback.
@@ -112,7 +130,8 @@ impl LocalMonitor {
     /// what switching the input device does: the new stream gets its own
     /// handle and the output callback carries on with the same monitor.
     pub fn tap(&self) -> MonitorTap {
-        let (producer, consumer) = RingBuffer::new(self.frame_size * RING_FRAMES);
+        let (producer, consumer) = RingBuffer::new(ring_samples(self.frame_size));
+        self.input_period.store(0, Ordering::Relaxed);
         // Blocking here is fine - this runs on the thread that (re)starts
         // capture. The output callback only try-locks, so it skips a frame
         // while the swap is in progress.
@@ -123,6 +142,7 @@ impl LocalMonitor {
         MonitorTap {
             producer,
             enabled: self.enabled.clone(),
+            input_period: self.input_period.clone(),
         }
     }
 
@@ -150,7 +170,18 @@ impl LocalMonitor {
         if wanted == 0 {
             return;
         }
-        let margin = self.frame_size * MONITOR_MARGIN_FRAMES as usize;
+        // The most either device moves at once. Up to two frames, the margin of
+        // a frame takes it up
+        let period = self
+            .input_period
+            .load(Ordering::Relaxed)
+            .max(self.output_period.load(Ordering::Relaxed));
+        let burst = if period > 2 * self.frame_size {
+            period
+        } else {
+            self.frame_size
+        };
+        let margin = burst * MONITOR_MARGIN_FRAMES as usize;
         let mut queued = queue.consumer.slots();
 
         if !queue.primed {
@@ -160,11 +191,11 @@ impl LocalMonitor {
             queue.primed = true;
         }
 
-        // More than a frame beyond the margin means the two clocks have drifted
+        // More than a delivery beyond the margin means the two clocks have drifted
         // apart, or a callback stalled. Skip to the margin instead of carrying
         // the extra as delay.
         let keep = wanted + margin;
-        if queued > keep + self.frame_size {
+        if queued > keep + burst {
             queue.discard(queued - keep);
             queued = keep;
         }
@@ -201,6 +232,7 @@ impl LocalMonitor {
 pub struct MonitorTap {
     producer: Producer<f32>,
     enabled: Arc<AtomicBool>,
+    input_period: Arc<AtomicUsize>,
 }
 
 impl MonitorTap {
@@ -213,6 +245,7 @@ impl MonitorTap {
         if mono.is_empty() || !self.enabled.load(Ordering::Relaxed) {
             return;
         }
+        self.input_period.fetch_max(mono.len(), Ordering::Relaxed);
         if let Ok(mut chunk) = self.producer.write_chunk(mono.len()) {
             let (first, second) = chunk.as_mut_slices();
             let split = first.len();
@@ -235,6 +268,7 @@ impl MonitorTap {
         if frames == 0 || !self.enabled.load(Ordering::Relaxed) {
             return;
         }
+        self.input_period.fetch_max(frames, Ordering::Relaxed);
         if let Ok(mut chunk) = self.producer.write_chunk(frames) {
             let (first, second) = chunk.as_mut_slices();
             let split = first.len();
@@ -288,6 +322,65 @@ mod tests {
             heard.extend(left(&out));
         }
         heard
+    }
+
+    /// What the left channel carried once monitoring had started
+    fn once_started(heard: &[f32]) -> Vec<f32> {
+        heard.iter().copied().skip_while(|s| *s == 0.0).collect()
+    }
+
+    fn assert_unbroken(heard: &[f32]) {
+        let played = once_started(heard);
+        assert!(!played.is_empty(), "monitoring never started");
+        let first = played[0] as usize;
+        let expected: Vec<f32> = (first..first + played.len()).map(|n| n as f32).collect();
+        assert_eq!(played, expected, "no sample lost, repeated or left silent");
+    }
+
+    #[test]
+    fn when_the_input_device_delivers_many_frames_at_once_the_monitored_input_is_unbroken() {
+        const AT_ONCE: usize = 8;
+        let monitor = LocalMonitor::new(FRAME as u32);
+        let mut tap = monitor.tap();
+        monitor.set_enabled(true);
+
+        let mut heard = Vec::new();
+        for round in 0..AT_ONCE * 8 {
+            if round % AT_ONCE == 0 {
+                let delivery: Vec<f32> = (round..round + AT_ONCE)
+                    .flat_map(|n| ramp(n * FRAME))
+                    .collect();
+                tap.push(&delivery);
+            }
+            let mut out = peers(0.0);
+            monitor.mix_into(&mut out);
+            heard.extend(left(&out));
+        }
+
+        assert_unbroken(&heard);
+    }
+
+    #[test]
+    fn when_the_output_device_asks_for_many_frames_at_once_the_monitored_input_is_unbroken() {
+        const AT_ONCE: usize = 8;
+        let monitor = LocalMonitor::new(FRAME as u32);
+        monitor.set_output_period((AT_ONCE * FRAME) as u32);
+        let mut tap = monitor.tap();
+        monitor.set_enabled(true);
+
+        let mut heard = Vec::new();
+        for round in 0..AT_ONCE * 8 {
+            tap.push(&ramp(round * FRAME));
+            if round % AT_ONCE == AT_ONCE - 1 {
+                for _ in 0..AT_ONCE {
+                    let mut out = peers(0.0);
+                    monitor.mix_into(&mut out);
+                    heard.extend(left(&out));
+                }
+            }
+        }
+
+        assert_unbroken(&heard);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! Handles audio capture, playback, and local monitoring.
 
 mod alsa_card;
+mod alsa_route;
 #[cfg(target_os = "windows")]
 mod asio;
 #[cfg(any(target_os = "windows", test))]
@@ -53,6 +54,7 @@ mod virtual_output;
 mod wasapi;
 mod wasapi_mode;
 
+pub use alsa_route::{long_periods, LongPeriod};
 #[cfg(target_os = "windows")]
 pub use asio::AsioDuplex;
 pub use buffer_fit::opened_asio_buffer_frames;

@@ -52,7 +52,7 @@ version; the Audit workflow runs it.
 
 ## When to remove it
 
-Remove `cpal/`, the two `[patch.crates-io]` entries and the audit step when a cpal release covers
+Remove `cpal/`, the three `[patch.crates-io]` entries and the audit step when a cpal release covers
 both changes above. The lost wake-ups also stop mattering once every distribution the app supports
 ships PipeWire 1.2.0 or later (or the fix backported). A version update of cpal has to bring along
 whatever the release does not cover: a patch whose version no longer matches is silently unused,

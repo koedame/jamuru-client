@@ -116,6 +116,9 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Asks a device which periods it takes at the rate a stream opens at
+# (`audio::device::open_period`). The one cpal is built on.
+alsa = "0.11"
 # Asks rtkit, the desktop's service for real-time priority, over the system D-Bus
 # for the audio threads (`audio::priority`). Pure Rust, no libdbus to be installed. The app
 # (src-tauri) already builds it, through its windowing library.

@@ -734,6 +734,14 @@
         "input": "The microphone isn't allowed. Turn on jamuru in System Settings → Privacy & Security → Microphone, then quit jamuru and open it again"
       }
     },
+    "longPeriod": {
+      "input": "Your input has a long delay (about {{ms}} ms). If another app is using this device, quit it, then leave the room and join again",
+      "output": "Your output has a long delay (about {{ms}} ms). If another app is using this device, quit it, then leave the room and join again",
+      "alternatives": {
+        "input": "Your input has a long delay (about {{ms}} ms). If another app is using this device, quit it, then leave the room and join again. You can also choose one of these inputs in Settings: {{devices}}",
+        "output": "Your output has a long delay (about {{ms}} ms). If another app is using this device, quit it, then leave the room and join again. You can also choose one of these outputs in Settings: {{devices}}"
+      }
+    },
     "wasapiFallback": {
       "in_use": {
         "input": "Couldn't open the input device in {{mode}}, so it was opened in the standard shared mode. Another app is using it",
