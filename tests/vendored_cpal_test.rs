@@ -1,7 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-const REVIEWED_TREE: &str = "5d6fa2682ea17fc9c948aa960835cbdfe69b8eae9b3a9245c6265f77ab028b4b";
+const REVIEWED_TREE: &str = "c1c67d39faa81377a1c28ebc7ddaa2e35fff257c7b7eddad0babd81c5e5bccf2";
 
 fn cpal_entries(lockfile: &str) -> Vec<String> {
     let path = format!("{}/{lockfile}", env!("CARGO_MANIFEST_DIR"));
@@ -45,6 +45,28 @@ fn the_vendored_cpal_is_the_copy_that_was_reviewed() {
         REVIEWED_TREE,
         "vendor/cpal differs from the reviewed copy. See vendor/README.md."
     );
+}
+
+#[test]
+fn every_changed_cpal_file_says_it_was_modified() {
+    let notice = "// Modified from cpal 0.18.2";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/cpal");
+    for name in [
+        "src/host/alsa/mod.rs",
+        "src/host/coreaudio/macos/device.rs",
+        "src/host/coreaudio/macos/enumerate.rs",
+        "src/host/pipewire/stream.rs",
+    ] {
+        let text = std::fs::read_to_string(root.join(name))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let first_line = text.lines().next().unwrap_or_default();
+
+        assert!(
+            first_line.starts_with(notice),
+            "{name} differs from cpal 0.18.2, so its first line should start with `{notice}`. \
+             See vendor/README.md."
+        );
+    }
 }
 
 fn collect_files(directory: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) {
