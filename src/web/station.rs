@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use jamjam::audio::{input_devices, output_devices, AudioPreset};
-use jamjam::audio_session::{Command, Shared};
+use jamjam::audio_session::Shared;
 use jamjam::config::TERMS_VERSION;
 use jamjam::network::room_driver::Driver;
 use jamjam::network::room_session::{Reconnect, Snapshot};
@@ -82,16 +82,6 @@ impl Room {
             .audio()
             .as_ref()
             .map(|session| session.controls.shared.clone())
-    }
-
-    fn send(&self, command: Command) -> Result<(), Refused> {
-        let audio = self.backend.audio();
-        let session = audio.as_ref().ok_or(Refused::NotInRoom)?;
-        session
-            .controls
-            .commands
-            .send(command)
-            .map_err(|_| Refused::Failed("the audio session has ended".to_string()))
     }
 }
 
@@ -373,13 +363,14 @@ impl Station {
     }
 
     pub fn volume(&self, input: Option<u32>, output: Option<u32>) -> Result<(), Refused> {
-        let room = self.entered_room()?;
-        let gain = |percent: u32| percent.min(MAX_VOLUME) as f32 / 100.0;
+        let shared = self.entered_room()?.shared().ok_or(Refused::NotInRoom)?;
         if let Some(percent) = input {
-            room.send(Command::SetLocalVolume(gain(percent)))?;
+            let percent = percent.min(MAX_VOLUME);
+            shared.local_volume.store(percent, Ordering::SeqCst);
         }
         if let Some(percent) = output {
-            room.send(Command::SetMasterVolume(gain(percent)))?;
+            let percent = percent.min(MAX_VOLUME);
+            shared.master_volume.store(percent, Ordering::SeqCst);
         }
         Ok(())
     }
