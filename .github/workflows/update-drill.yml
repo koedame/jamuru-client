@@ -12,9 +12,12 @@ name: Update drill
 # new version has started) shows, as a new version the old one cannot
 # understand.
 #
-# The six scenarios do not depend on each other, so they are run as
-# two jobs side by side (--part 1 and --part 2 of scripts/update-drill.py,
-# which together are every scenario), each building its own two versions.
+# A release waits for the drill, so for a tag the scenarios are run as two
+# jobs side by side (--part 1 and --part 2 of scripts/update-drill.py, which
+# together are every scenario), each building its own two versions. Every
+# other run does all of them in one job: the second build of the same two
+# versions costs more machines than the time it saves, and the jobs of other
+# pull requests wait for those machines.
 on:
   workflow_call:
   pull_request:
@@ -53,7 +56,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-22.04-arm, macos-latest, windows-latest]
         a_source: [current, previous]
-        part: [1, 2]
+        part: ${{ fromJSON(github.ref_type == 'tag' && '["1", "2"]' || '["all"]') }}
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
@@ -154,7 +157,7 @@ jobs:
         run: scripts/install-tauri-cli.sh
 
       - name: Save Tauri CLI (arm64 Linux)
-        if: github.ref == 'refs/heads/develop' && matrix.target == 'aarch64-unknown-linux-gnu' && matrix.a_source == 'current' && matrix.part == 1 && steps.tauri-cli.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/develop' && matrix.target == 'aarch64-unknown-linux-gnu' && matrix.a_source == 'current' && steps.tauri-cli.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-tauri
@@ -165,10 +168,10 @@ jobs:
         run: scripts/retry-transient.sh ${{ matrix.python }} scripts/update-drill.py build --out "${RUNNER_TEMP}/drill" --target ${{ matrix.target }} --a-source ${{ matrix.a_source }}
 
       # Saved right after the build, before the drill itself runs: a drill
-      # that fails still leaves the dependencies built. One of the four jobs
-      # of a system saves (all four would write the same key).
+      # that fails still leaves the dependencies built. One of the two jobs
+      # of a system saves (both would write the same key).
       - name: Save cargo target
-        if: github.ref == 'refs/heads/develop' && matrix.a_source == 'current' && matrix.part == 1 && steps.cargo-target.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/develop' && matrix.a_source == 'current' && steps.cargo-target.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -183,9 +186,9 @@ jobs:
       # Mounted with FUSE, as on a person's desktop.
       - name: Run the drill (Ubuntu)
         if: startsWith(matrix.os, 'ubuntu')
-        run: xvfb-run -a python3 scripts/update-drill.py run --fuse --part ${{ matrix.part }} --a "${RUNNER_TEMP}/drill/a" --b "${RUNNER_TEMP}/drill/b"
+        run: xvfb-run -a python3 scripts/update-drill.py run --fuse ${{ matrix.part != 'all' && format('--part {0}', matrix.part) || '' }} --a "${RUNNER_TEMP}/drill/a" --b "${RUNNER_TEMP}/drill/b"
 
       - name: Run the drill
         if: ${{ !startsWith(matrix.os, 'ubuntu') }}
         shell: bash
-        run: ${{ matrix.python }} scripts/update-drill.py run --part ${{ matrix.part }} --a "${RUNNER_TEMP}/drill/a" --b "${RUNNER_TEMP}/drill/b"
+        run: ${{ matrix.python }} scripts/update-drill.py run ${{ matrix.part != 'all' && format('--part {0}', matrix.part) || '' }} --a "${RUNNER_TEMP}/drill/a" --b "${RUNNER_TEMP}/drill/b"
