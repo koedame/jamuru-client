@@ -781,6 +781,64 @@ fn the_update_drill_run_by_a_release_restores_nothing_from_a_cache() {
     }
 }
 
+fn cache_steps(yaml: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = yaml.lines().map(str::trim).collect();
+    let mut steps = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let Some(used) = line
+            .trim_start_matches("- ")
+            .strip_prefix("uses: actions/cache")
+        else {
+            continue;
+        };
+        let start = (0..=at)
+            .rev()
+            .find(|&i| lines[i].starts_with("- "))
+            .expect("a step around the cache action");
+        let kind = used.split('@').next().unwrap_or_default();
+        steps.push((kind.to_string(), lines[start..at].join("\n")));
+    }
+    steps
+}
+
+#[test]
+fn only_a_run_on_develop_saves_the_shared_cargo_caches() {
+    let action = std::fs::read_to_string(repo_file(".github/actions/cargo-cache/action.yml"))
+        .expect("the cargo-cache action");
+    let steps = cache_steps(&action);
+    let [(saves, on_develop), (restores, elsewhere)] = steps.as_slice() else {
+        panic!("expected one step that saves and one that only restores: {steps:?}");
+    };
+    assert_eq!((saves.as_str(), restores.as_str()), ("", "/restore"));
+    assert!(on_develop.contains("if: github.ref == 'refs/heads/develop'"));
+    assert!(elsewhere.contains("if: github.ref != 'refs/heads/develop'"));
+}
+
+#[test]
+fn no_workflow_a_pull_request_starts_saves_a_cache_of_its_own() {
+    let mut started_by_a_pull_request = 0;
+    for entry in std::fs::read_dir(repo_file(".github/workflows")).expect("the workflows") {
+        let path = entry.expect("a workflow").path();
+        let workflow = std::fs::read_to_string(&path).expect("a workflow");
+        if !workflow.lines().any(|l| l == "  pull_request:") {
+            continue;
+        }
+        started_by_a_pull_request += 1;
+        for (kind, step) in cache_steps(&workflow) {
+            assert!(
+                kind == "/restore"
+                    || (kind == "/save" && step.contains("github.ref == 'refs/heads/develop'")),
+                "{} saves a cache in a pull request; use ./.github/actions/cargo-cache:\n{step}",
+                path.display()
+            );
+        }
+    }
+    assert!(
+        started_by_a_pull_request >= 4,
+        "found too few workflows started by a pull request"
+    );
+}
+
 fn repo_file(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)
 }

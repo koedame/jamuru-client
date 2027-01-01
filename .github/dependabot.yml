@@ -23,7 +23,9 @@ version: 2
 updates:
   - package-ecosystem: "github-actions"
     target-branch: "develop"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "weekly"
     cooldown:
@@ -36,6 +38,9 @@ updates:
         patterns: ["github/codeql-action/*"]
       actions-minor-patch:
         update-types: ["minor", "patch"]
+      actions-major:
+        update-types: ["major"]
+        group-by: dependency-name
 
   # The three Cargo workspaces have separate lockfiles: the root crate,
   # the Tauri app and the e2e test crate.
