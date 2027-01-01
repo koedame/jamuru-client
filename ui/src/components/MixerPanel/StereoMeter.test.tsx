@@ -1,7 +1,7 @@
 /**
  * StereoMeter: the bar moves by transform, not by the size of a box.
  *
- * A level changes ten times a second per channel; a changed `height` or
+ * A level changes several times a second per channel; a changed `height` or
  * `bottom` re-runs layout each time, a changed `transform` does not.
  */
 
