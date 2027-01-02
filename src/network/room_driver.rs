@@ -28,6 +28,10 @@ use super::NetworkError;
 /// leaving the retry to the person.
 const MAX_RECONNECT_ATTEMPTS: u32 = 5;
 
+/// What a create or a join returns when the step was cancelled before the server answered. No
+/// screen shows it: the session says where things are.
+const ENTRY_CANCELLED: &str = "Cancelled";
+
 /// How long the driver waits between its steps
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
@@ -273,16 +277,22 @@ impl<B: Backend> Driver<B> {
         self.connect(epoch).await
     }
 
-    /// Creates a room and enters it.
+    /// Creates a room and enters it. A step that takes over while the server has not answered
+    /// (the person cancelled) ends the wait, and this returns an error without entering.
     pub async fn create(&self) -> Result<Snapshot, String> {
+        let epoch = self.epoch();
         let _flow = self.session.flow.lock().await;
         let conn = self.connection_to_enter()?;
         let name = self.backend().peer_name();
         self.change(|session| session.creating());
 
-        let entered = match self.backend().create_room(conn, &name).await {
-            Ok(entered) => entered,
-            Err(e) => return self.fail(e),
+        let entered = match self
+            .unless_ended(epoch, self.backend().create_room(conn, &name))
+            .await
+        {
+            Some(Ok(entered)) => entered,
+            Some(Err(e)) => return self.fail(e),
+            None => return Err(ENTRY_CANCELLED.to_string()),
         };
         self.backend().entered_as(entered.peer_id);
         let audio = self.change(|session| session.entered(conn, entered, name));
@@ -292,14 +302,19 @@ impl<B: Backend> Driver<B> {
 
     /// Joins the room `code` names (an invite code, or a room id from a link).
     pub async fn join(&self, code: String) -> Result<Snapshot, String> {
+        let epoch = self.epoch();
         let _flow = self.session.flow.lock().await;
         let conn = self.connection_to_enter()?;
         let name = self.backend().peer_name();
         self.change(|session| session.joining(code.clone()));
 
-        let entered = match self.backend().join_room(conn, &code, &name).await {
-            Ok(entered) => entered,
-            Err(e) => return self.fail(e),
+        let entered = match self
+            .unless_ended(epoch, self.backend().join_room(conn, &code, &name))
+            .await
+        {
+            Some(Ok(entered)) => entered,
+            Some(Err(e)) => return self.fail(e),
+            None => return Err(ENTRY_CANCELLED.to_string()),
         };
         self.backend().entered_as(entered.peer_id);
         let audio = self.change(|session| session.entered(conn, entered, name));
@@ -451,7 +466,9 @@ impl<B: Backend> Driver<B> {
 
     /// Runs `step` until it finishes or the step this belongs to is ended, whichever is first.
     /// None when it was ended: `step` is dropped unfinished, which is safe for the calls to the
-    /// server made here (each either completes its change or leaves none).
+    /// server made here. Each either completes its change or leaves none, except a room entry
+    /// the server has acted on but not yet answered: the step that took over lets go of the
+    /// connection, which takes the participant out of that room.
     async fn unless_ended<T>(&self, epoch: u64, step: impl Future<Output = T>) -> Option<T> {
         let mut step = std::pin::pin!(step);
         loop {
@@ -865,6 +882,8 @@ mod tests {
         /// Whether audio runs, and how each link is doing
         audio: Mutex<(bool, Vec<(Uuid, LinkHealth)>)>,
         refused: Mutex<Option<EntryFailure>>,
+        /// Whether the server leaves a room entry unanswered
+        silent: std::sync::atomic::AtomicBool,
         /// The ids the far ends of the links say the room knows them by
         claims: Mutex<Vec<(Uuid, LinkClaim)>>,
         /// How many times the claims were read
@@ -886,6 +905,12 @@ mod tests {
 
         fn ask(&self, what: impl Into<String>) {
             self.asked.lock().unwrap().push(what.into());
+        }
+
+        async fn answer_entry(&self) {
+            if self.silent.load(std::sync::atomic::Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
         }
 
         fn entered(&self) -> Entered {
@@ -926,6 +951,7 @@ mod tests {
 
         async fn create_room(&self, _conn: u32, _peer_name: &str) -> Result<Entered, EntryFailure> {
             self.ask("create_room");
+            self.answer_entry().await;
             Ok(self.entered())
         }
 
@@ -936,6 +962,7 @@ mod tests {
             _peer_name: &str,
         ) -> Result<Entered, EntryFailure> {
             self.ask(format!("join_room {code}"));
+            self.answer_entry().await;
             match self.refused.lock().unwrap().clone() {
                 Some(failure) => Err(failure),
                 None => Ok(self.entered()),
@@ -1121,6 +1148,48 @@ mod tests {
                 "open_audio"
             ]
         );
+    }
+
+    async fn cancelling_an_unanswered_entry(
+        entry: impl FnOnce(Driver<FakeBackend>) -> tokio::task::JoinHandle<Result<Snapshot, String>>,
+        asked: &str,
+    ) {
+        let driver = driver_over(FakeBackend::default());
+        driver.connect_afresh().await.unwrap();
+        driver
+            .backend()
+            .silent
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let entering = entry(driver.clone());
+        until(&driver, |_| driver.backend().asked(asked) == 1).await;
+
+        let snapshot = tokio::time::timeout(Duration::from_secs(5), driver.connect_afresh())
+            .await
+            .expect("the cancel waited for the unanswered entry")
+            .unwrap();
+
+        assert_eq!(snapshot.phase, Phase::ServerConnected);
+        assert_eq!(snapshot.connection_id, Some(2));
+        assert_eq!(entering.await.unwrap(), Err(ENTRY_CANCELLED.to_string()));
+        assert_eq!(driver.backend().asked("disconnect"), 1);
+    }
+
+    #[tokio::test]
+    async fn the_server_does_not_answer_a_join_and_the_person_cancels_it_connects_again() {
+        cancelling_an_unanswered_entry(
+            |driver| tokio::spawn(async move { driver.join("ABC234XYZ".to_string()).await }),
+            "join_room ABC234XYZ",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn the_server_does_not_answer_a_create_and_the_person_cancels_it_connects_again() {
+        cancelling_an_unanswered_entry(
+            |driver| tokio::spawn(async move { driver.create().await }),
+            "create_room",
+        )
+        .await;
     }
 
     #[tokio::test]
