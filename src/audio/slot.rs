@@ -26,8 +26,8 @@ use super::{
     StallGuard, Verdict, XrunStorm, MAX_REOPENS, STALL_AFTER,
 };
 
-/// How long after an open of a device that was running has failed it is tried
-/// again
+/// How long a device that could not be opened, and will be, waits before
+/// the next try
 const REOPEN_AFTER: Duration = Duration::from_secs(2);
 
 /// What an open leaves behind: the engine, back from the thread that used it,
@@ -51,7 +51,10 @@ pub struct DeviceSlot<T> {
     /// and of every stream opened after it
     heartbeat: Heartbeat,
     guard: StallGuard,
-    storm: XrunStorm,
+    /// `None` until the stream is first asked about: the count of xruns is
+    /// the whole process's, and the ones from an earlier room are not held
+    /// against this stream
+    storm: Option<XrunStorm>,
     /// Whether a stream is open for the guard to watch
     streaming: bool,
     /// An open has just finished: the next [`watch`](Self::watch) starts the
@@ -59,7 +62,8 @@ pub struct DeviceSlot<T> {
     just_opened: bool,
     /// The device of the last stream that opened; `None` before the first
     ran: Option<Option<AudioDeviceId>>,
-    /// The device that was running could not be opened again
+    /// The device could not be opened and is to be tried again: it was
+    /// running and could not be opened again, or it was busy
     lost: bool,
     /// When [`retry_due`](Self::retry_due) first saw the last failure
     failed_at: Option<Instant>,
@@ -95,7 +99,7 @@ impl<T: Send + 'static> DeviceSlot<T> {
             opening: None,
             device,
             guard: StallGuard::new(STALL_AFTER, MAX_REOPENS, Instant::now()),
-            storm: XrunStorm::new(0, Instant::now()),
+            storm: None,
             streaming: true,
             just_opened: false,
         }
@@ -116,6 +120,18 @@ impl<T: Send + 'static> DeviceSlot<T> {
     pub fn without_stream(mut self) -> Self {
         self.streaming = false;
         self.ran = None;
+        self
+    }
+
+    /// For a slot whose engine has just failed to open its device because
+    /// another app or stream was using it: nothing is running, so nothing is
+    /// watched until a switch opens a stream. The device is to be tried again
+    /// (`retry_due`), as one that was running and could not be opened again
+    /// is, because whoever holds a busy device lets go of it in the end.
+    pub fn opened_busy(mut self) -> Self {
+        self.streaming = false;
+        self.ran = None;
+        self.lost = true;
         self
     }
 
@@ -144,10 +160,14 @@ impl<T: Send + 'static> DeviceSlot<T> {
 
     pub fn stop_playback_in_xrun_storm(&mut self, now: Instant, total: u64) -> bool {
         if self.opening.is_some() || !self.streaming {
-            self.storm.restart(total, now);
+            self.storm = Some(XrunStorm::new(total, now));
             return false;
         }
-        if !self.storm.check(total, now) {
+        if !self
+            .storm
+            .get_or_insert_with(|| XrunStorm::new(total, now))
+            .check(total, now)
+        {
             return false;
         }
         if let Some(engine) = self.engine.as_mut() {
@@ -157,10 +177,20 @@ impl<T: Send + 'static> DeviceSlot<T> {
         true
     }
 
-    /// Whether it is time to try again to open a device that was running and
-    /// then could not be opened again, as one unplugged for a moment. The
-    /// caller opens [`device`](Self::device) with [`switch`](Self::switch); it
-    /// is the same device, so nothing the person did not choose is opened.
+    /// Whether it is time to try again to open a device that could not be
+    /// opened: one that was running and then could not be opened again, as one
+    /// unplugged for a moment, or one that was busy. A device that came back
+    /// busy is tried again whichever device ran before, and one that was busy
+    /// when the session started from the first turn on
+    /// ([`opened_busy`](Self::opened_busy)).
+    ///
+    /// The wait is counted from the failure (from the first ask, for a busy
+    /// start) and starts over after every failed try. Nothing is tried while an
+    /// open is out.
+    ///
+    /// The caller opens [`device`](Self::device), the device last asked for,
+    /// with [`switch`](Self::switch), so nothing the person did not choose is
+    /// opened.
     pub fn retry_due(&mut self, now: Instant) -> bool {
         if !self.lost || self.opening.is_some() {
             return false;
@@ -257,6 +287,10 @@ impl<T: Send + 'static> DeviceSlot<T> {
                     // A driver that does not answer keeps the thread that
                     // asked it, so it is not asked again and again
                     Err(AudioError::DeviceUnresponsive(_)) => {}
+                    // Whoever holds a busy device lets go of it in the end, so
+                    // it is tried again even when another device was the one
+                    // that ran
+                    Err(AudioError::DeviceBusy(_)) => self.lost = true,
                     Err(_) => self.lost = self.ran.as_ref() == Some(&self.device),
                 }
                 self.failed_at = None;
@@ -395,7 +429,13 @@ impl<T: Send + 'static> AsioSwitch<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::CaptureRing;
+    use std::sync::Mutex;
     use std::time::{Duration, Instant};
+
+    fn busy() -> AudioError {
+        AudioError::DeviceBusy("in use".into())
+    }
 
     fn slot() -> DeviceSlot<&'static str> {
         DeviceSlot::new(
@@ -428,6 +468,27 @@ mod tests {
         assert!(!slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(100), 10));
         assert!(slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(200), 500));
         assert!(!slot.stop_playback_in_xrun_storm(t0 + Duration::from_millis(300), 1500));
+    }
+
+    /// The count of xruns is the whole process's, so a slot made after many
+    /// of them, in an earlier room, must not take them for its own storm
+    #[test]
+    fn when_a_slot_is_made_after_many_xruns_its_stream_is_not_in_a_storm() {
+        let mut slot = slot();
+        let t0 = Instant::now();
+
+        assert!(!slot.stop_playback_in_xrun_storm(after(t0, 1), 5000));
+        assert!(!slot.stop_playback_in_xrun_storm(after(t0, 500), 5050));
+    }
+
+    #[test]
+    fn when_a_slot_made_after_many_xruns_has_a_storm_its_stream_is_stopped() {
+        let mut slot = slot();
+        let t0 = Instant::now();
+
+        assert!(!slot.stop_playback_in_xrun_storm(after(t0, 1), 5000));
+        assert!(slot.stop_playback_in_xrun_storm(after(t0, 300), 5100));
+        assert!(!slot.stop_playback_in_xrun_storm(after(t0, 400), 6000));
     }
 
     #[test]
@@ -678,6 +739,75 @@ mod tests {
 
         assert!(!slot.retry_due(t0));
         assert!(!slot.retry_due(after(t0, 10_000)));
+    }
+
+    /// An input that was busy when the session started is opened again until
+    /// it opens, and what it captures from then on reaches the ring the
+    /// session sends from
+    #[test]
+    fn when_the_input_is_busy_twice_it_is_opened_again_and_its_audio_is_read() {
+        let mut slot: DeviceSlot<CaptureRing> = DeviceSlot::new(
+            "input",
+            AudioConfig::default(),
+            AudioEngine::new(AudioConfig::default()),
+            None,
+        )
+        .opened_busy();
+        let t0 = Instant::now();
+        // What the session sends from until the input opens: a ring nothing
+        // is written to
+        let sent_from = Arc::new(Mutex::new(CaptureRing::silent(2)));
+
+        assert!(!slot.retry_due(t0), "not at once");
+        assert!(!slot.retry_due(after(t0, 1999)));
+        assert!(slot.retry_due(after(t0, 2000)));
+
+        slot.switch(None, |_| Err(busy()));
+        assert!(matches!(
+            wait_for(&mut slot),
+            Err(AudioError::DeviceBusy(_))
+        ));
+        assert_eq!(sent_from.lock().unwrap().consumer.slots(), 0);
+        assert!(!slot.retry_due(after(t0, 2100)), "the wait starts over");
+        assert!(!slot.retry_due(after(t0, 4099)));
+        assert!(slot.retry_due(after(t0, 4100)));
+
+        let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(64);
+        slot.switch(None, move |_| {
+            Ok(CaptureRing {
+                consumer,
+                channels: 2,
+            })
+        });
+        let opened = wait_for(&mut slot).expect("the input opened the third time");
+        // The session sends from the ring that was opened from then on
+        {
+            let mut ring = sent_from.lock().unwrap();
+            *ring = opened;
+        }
+        for sample in [0.25_f32, -0.5, 0.75] {
+            producer.push(sample).expect("room in the ring");
+            assert_eq!(sent_from.lock().unwrap().consumer.pop().unwrap(), sample);
+        }
+
+        assert!(!slot.retry_due(after(t0, 20_000)), "nothing is left to try");
+    }
+
+    #[test]
+    fn when_a_device_chosen_anew_is_busy_it_is_tried_again() {
+        let mut slot = slot();
+        let t0 = Instant::now();
+        let chosen = AudioDeviceId("another".into());
+
+        slot.switch(Some(chosen.clone()), |_| Err(busy()));
+        assert!(matches!(
+            wait_for(&mut slot),
+            Err(AudioError::DeviceBusy(_))
+        ));
+
+        assert!(!slot.retry_due(t0));
+        assert!(slot.retry_due(after(t0, 2000)));
+        assert_eq!(slot.device(), Some(&chosen));
     }
 
     #[test]

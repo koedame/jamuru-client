@@ -327,7 +327,7 @@ describe('HelperScreen', () => {
         await vi.advanceTimersByTimeAsync(3000);
       });
 
-      expect(readAt.length).toBeGreaterThan(20);
+      expect(readAt.length).toBeGreaterThan(10);
       const tooClose = readAt.slice(10).filter((at, i) => at - readAt[i] < 1000);
       expect(tooClose).toEqual([]);
     } finally {

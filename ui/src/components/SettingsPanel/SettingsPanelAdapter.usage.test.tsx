@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 
 import i18n from '../../i18n';
 import en from '../../../locales/en.json';
@@ -70,21 +70,25 @@ describe('the usage reporting switch in the settings panel', () => {
     await waitFor(() => expect(toggle).toBeChecked());
   });
 
-  it('the saved settings are not read yet, no switch claims it is off, and it appears on once they are', async () => {
+  it('the saved setting has not been read yet, no switch claims to be off', async () => {
     fakeBackend({ usage_reporting: true });
     const backend = invoke.getMockImplementation()!;
-    let answer = () => {};
-    const held = new Promise<void>((resolve) => (answer = resolve));
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
     invoke.mockImplementation(async (command: string, args?: unknown) => {
       if (command === 'config_load') await held;
       return backend(command, args);
     });
     render(<SettingsPanelAdapter initialTab="privacy" />);
-    await waitFor(() => expect(invoke.mock.calls.map(([command]) => command)).toContain('config_load'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
 
-    expect(screen.queryByRole('switch', { name: en.settings.privacy.usageToggle })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('privacy-usage-toggle')).not.toBeInTheDocument();
 
-    answer();
+    await act(async () => answer());
 
     expect(await screen.findByRole('switch', { name: en.settings.privacy.usageToggle })).toBeChecked();
   });

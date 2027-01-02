@@ -83,7 +83,7 @@ function renderConnectedPanels() {
 
 const backendMessageCases = [
   ['en', 'Bob joined', 'A participant left'],
-  ['ja', 'Bobさんが参加しました', '参加者が退出しました'],
+  ['ja', 'Bobさんが参加しました', '参加者が退室しました'],
 ] as const;
 
 const connectionPanelCases = [

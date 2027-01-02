@@ -271,7 +271,7 @@ describe('DiagnosticsTab result details', () => {
     [
       'ja',
       'ルーターの外側に、もう 1 つルーターがあります',
-      '回線の機器（ONU やホームゲートウェイ）のルーター機能を切るか、ブリッジにしてください。IPv6 が使えるなら、IPv6 で繋がります。',
+      '回線の機器（ONU やホームゲートウェイ）のルーター機能を切るか、ブリッジにしてください。IPv6 が使えるなら、IPv6 でつながります。',
     ],
   ])('the language is %s, a problem found is listed with what to do about it', async (language, message, suggestion) => {
     await i18n.changeLanguage(language);

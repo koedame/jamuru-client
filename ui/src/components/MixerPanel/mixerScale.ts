@@ -4,6 +4,8 @@
  * across ChannelStrip/MasterSection/StereoMeter never drift apart.
  */
 
+export const METER_INTERVAL_MS = 250;
+
 /** Clamp a 0-100 level/fader value, e.g. before using it as a CSS percentage. */
 export function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value));

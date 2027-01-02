@@ -214,10 +214,10 @@ describe('「アプリについて」タブのアップデート', () => {
     await i18n.changeLanguage('ja');
     await showUpdate({ checked: available });
 
-    expect(screen.getByTestId('settings-update-version')).toHaveTextContent('現在の版 0.1.0-128');
+    expect(screen.getByTestId('settings-update-version')).toHaveTextContent('現在のバージョン 0.1.0-128');
     fireEvent.click(screen.getByTestId('settings-update-check'));
 
-    expect(await screen.findByText('新しい版 0.1.0-129 が出ています。')).toBeInTheDocument();
+    expect(await screen.findByText('新しいバージョン 0.1.0-129 が出ています。')).toBeInTheDocument();
     expect(screen.getByTestId('settings-update-install')).toHaveTextContent('更新して再起動');
   });
 });

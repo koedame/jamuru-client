@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
+use std::thread;
 use std::time::Duration;
 
 use rtrb::{Consumer, RingBuffer};
@@ -344,6 +345,8 @@ impl LinedUp {
 ///
 /// A device that has no such channels is played on its first ones
 /// (`pair_in_use`), so a stale setting never leaves a session without sound.
+/// One that is busy is not tried another way: it would not open on other
+/// channels either, and the caller has to hear that it is busy to try it again.
 /// The saved pair is not touched.
 pub fn start_playout<S>(
     engine: &mut AudioEngine,
@@ -360,7 +363,7 @@ where
     let selected = OutputRoute::from_settings(left, right);
     engine.set_playback_route(selected);
     match engine.start_playback_with_source(device_id, frame_samples, make_source()) {
-        Err(e) if !selected.is_default() => {
+        Err(e) if !selected.is_default() && !matches!(e, AudioError::DeviceBusy(_)) => {
             tracing::warn!(
                 "Playback on {:?} to device channel(s) {:?} failed: {}",
                 device_id,
@@ -371,6 +374,37 @@ where
             engine.start_playback_with_source(device_id, frame_samples, make_source())
         }
         result => result,
+    }
+}
+
+/// How long a session start waits before it tries the output again while
+/// another app or stream has it busy, and how many tries it makes in all
+pub const OUTPUT_OPEN_GAP: Duration = Duration::from_millis(250);
+pub const OUTPUT_OPEN_TRIES: u32 = 5;
+
+/// Runs `open`, and runs it again after `gap` for as long as it says the
+/// device is busy, making at most `tries` calls and returning the last result.
+/// Any other result is returned at once. Once `stop` is set nothing more is
+/// tried, and the last error is returned.
+pub fn open_when_free<T>(
+    stop: &AtomicBool,
+    gap: Duration,
+    tries: u32,
+    mut open: impl FnMut() -> Result<T, AudioError>,
+) -> Result<T, AudioError> {
+    let mut left = tries;
+    loop {
+        let result = open();
+        let busy = matches!(result, Err(AudioError::DeviceBusy(_)));
+        if !busy || left <= 1 || stop.load(Ordering::SeqCst) {
+            return result;
+        }
+        thread::sleep(gap);
+        left -= 1;
+        // The session may have ended during the wait
+        if stop.load(Ordering::SeqCst) {
+            return result;
+        }
     }
 }
 
@@ -456,7 +490,8 @@ pub fn on_captured_frame(
 /// as mono), and one that will not open with two falls back to its first
 /// channel, so a stale setting never leaves a session without input. The
 /// saved pair is not touched. The ring reports how many channels it actually
-/// has.
+/// has. A device that is busy is not tried with fewer channels either: it is
+/// reported busy, so that the session can open it again once it is free.
 #[allow(clippy::too_many_arguments)]
 pub fn start_capture_ring(
     engine: &mut AudioEngine,
@@ -513,8 +548,12 @@ pub fn start_capture_ring(
                 // Another way of opening a driver that does not answer would
                 // wait for the same silence again
                 let unresponsive = matches!(e, AudioError::DeviceUnresponsive(_));
+                // Fewer channels would not open a busy device either, and
+                // could tell of something else: the input is opened again
+                // when it is free
+                let busy = matches!(e, AudioError::DeviceBusy(_));
                 failure = e;
-                if unresponsive {
+                if unresponsive || busy {
                     break;
                 }
             }
@@ -627,6 +666,7 @@ pub fn open_asio(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::sync::atomic::AtomicU64;
 
     use super::*;
@@ -840,6 +880,106 @@ mod tests {
 
         assert_eq!(ring.channels, 1);
         assert_eq!(problems.read().unwrap()[0].trouble, DeviceTrouble::Failed);
+    }
+
+    #[test]
+    fn when_the_input_is_busy_the_session_goes_on_and_says_it_did_not_open() {
+        let problems = RwLock::new(Vec::new());
+
+        let ring = capture_or_silence(
+            Err(AudioError::DeviceBusy("in use".into())),
+            2,
+            &problems,
+            None,
+            48000,
+        );
+
+        assert_eq!(ring.channels, 2);
+        assert_eq!(
+            ring.consumer.slots(),
+            0,
+            "nothing is sent from a busy input"
+        );
+        assert_eq!(input_trouble(&problems), Some(DeviceTrouble::Failed));
+    }
+
+    fn busy() -> AudioError {
+        AudioError::DeviceBusy("in use".into())
+    }
+
+    #[test]
+    fn when_the_output_is_busy_twice_it_opens_on_the_third_try() {
+        let stop = AtomicBool::new(false);
+        let calls = Cell::new(0u32);
+
+        let opened = open_when_free(&stop, Duration::from_millis(1), 5, || {
+            calls.set(calls.get() + 1);
+            match calls.get() {
+                1 | 2 => Err(busy()),
+                _ => Ok("opened"),
+            }
+        });
+
+        assert_eq!(opened.unwrap(), "opened");
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn when_the_output_stays_busy_it_gives_up_after_the_last_try() {
+        let stop = AtomicBool::new(false);
+        let calls = Cell::new(0u32);
+
+        let opened = open_when_free(
+            &stop,
+            Duration::from_millis(1),
+            4,
+            || -> Result<(), AudioError> {
+                calls.set(calls.get() + 1);
+                Err(busy())
+            },
+        );
+
+        assert!(matches!(opened, Err(AudioError::DeviceBusy(_))));
+        assert_eq!(calls.get(), 4);
+    }
+
+    #[test]
+    fn when_the_output_fails_for_another_reason_it_is_not_tried_again() {
+        let stop = AtomicBool::new(false);
+        let calls = Cell::new(0u32);
+
+        let opened = open_when_free(
+            &stop,
+            Duration::from_millis(1),
+            5,
+            || -> Result<(), AudioError> {
+                calls.set(calls.get() + 1);
+                Err(AudioError::UnsupportedConfig("48 kHz".into()))
+            },
+        );
+
+        assert!(matches!(opened, Err(AudioError::UnsupportedConfig(_))));
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn when_told_to_stop_while_the_output_is_busy_it_is_not_tried_again() {
+        let stop = AtomicBool::new(false);
+        let calls = Cell::new(0u32);
+
+        let opened = open_when_free(
+            &stop,
+            Duration::from_millis(1),
+            5,
+            || -> Result<(), AudioError> {
+                calls.set(calls.get() + 1);
+                stop.store(true, Ordering::SeqCst);
+                Err(busy())
+            },
+        );
+
+        assert!(matches!(opened, Err(AudioError::DeviceBusy(_))));
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]

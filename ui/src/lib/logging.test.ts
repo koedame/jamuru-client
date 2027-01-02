@@ -15,6 +15,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke as tauriInvoke, isTauri } from '@tauri-apps/api/core';
 import { createRepeatLimiter, formatConsoleArgs, installFrontendLogging } from './logging';
 import { invoke } from './invoke';
+import { pollEvery } from './polling';
 
 const backend = vi.mocked(tauriInvoke);
 
@@ -193,27 +194,50 @@ describe('invoke', () => {
     expect(line.message).toMatch(/^invoke config_get_sample_rate ok \(\d+ms\)$/);
   });
 
-  it('a polled command succeeds, nothing is logged', async () => {
+  it('a command a poll asks for succeeds, nothing is logged', async () => {
+    vi.useFakeTimers();
     backend.mockImplementation(async (cmd) => (cmd === 'log_frontend' ? undefined : null));
 
-    await invoke('streaming_status');
-    await flush();
+    const stop = pollEvery(100, () => invoke('recording_status'));
+    await vi.advanceTimersByTimeAsync(1000);
+    stop();
 
+    expect(backend.mock.calls.filter(([cmd]) => cmd === 'recording_status')).toHaveLength(10);
     expect(sentLines()).toEqual([]);
+    vi.useRealTimers();
   });
 
-  it('a polled command keeps failing, only the first few failures are logged', async () => {
+  it('a command a poll asks for keeps failing, only the first few failures are logged', async () => {
+    vi.useFakeTimers();
     backend.mockImplementation(async (cmd) => {
       if (cmd === 'log_frontend') return undefined;
       throw 'Streaming not started';
     });
 
-    for (let i = 0; i < 50; i++) {
-      await invoke('streaming_status').catch(() => {});
-    }
-    await flush();
+    const stop = pollEvery(100, () => invoke('streaming_status').catch(() => {}));
+    await vi.advanceTimersByTimeAsync(5000);
+    stop();
 
-    expect(sentLines().length).toBe(3);
+    expect(sentLines().map((l) => l.level)).toEqual(['error', 'error', 'error']);
+    vi.useRealTimers();
+  });
+
+  it('a command is asked for after a poll tick threw, its success is logged', async () => {
+    vi.useFakeTimers();
+    backend.mockImplementation(async (cmd) => (cmd === 'log_frontend' ? undefined : null));
+    const stop = pollEvery(100, () => {
+      throw new Error('boom');
+    });
+    expect(() => vi.advanceTimersByTime(100)).toThrow('boom');
+    stop();
+
+    await invoke('config_get_sample_rate');
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(sentLines().map((l) => l.message)).toEqual([
+      expect.stringMatching(/^invoke config_get_sample_rate ok /),
+    ]);
+    vi.useRealTimers();
   });
 });
 

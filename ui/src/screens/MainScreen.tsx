@@ -19,7 +19,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ConnectionPanel, type ConnectionState, type ConnectionErrorKind } from "../components/ConnectionPanel";
-import { MixerPanel, MasterSection, type MixerChannel } from "../components/MixerPanel";
+import { MixerPanel, MasterSection, METER_INTERVAL_MS, type MixerChannel } from "../components/MixerPanel";
 import {
   AlignmentPanel,
   RecordingMark,
@@ -104,6 +104,7 @@ import {
 import { JOIN_WINDOW_SIZE, MIXER_WINDOW_SIZE, JOIN_MIN_SIZE, MIXER_MIN_SIZE } from "../lib/windowSizes";
 
 import "./MainScreen.css";
+import { pollEvery } from "../lib/polling";
 
 /** How long the "buffer size adjusted" notice stays up. */
 const DELAY_NOTICE_MS = 5000;
@@ -184,7 +185,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
   const [detailPeerId, setDetailPeerId] = useState<string | null>(null);
   const [deviceProblems, setDeviceProblems] = useState<DeviceProblem[]>([]);
   // Last bandwidth band we warned about, so the toast appears on the edge rather
-  // than on every 100ms poll.
+  // than on every poll.
   const [warnedBandwidth, setWarnedBandwidth] = useState<string | null>(null);
   // The receive buffer (not the audio device's buffer size in the settings) is
   // adjusted automatically; the user is told, with the delay it
@@ -674,10 +675,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
     // Initial poll
     pollStats();
 
-    // Poll every 100ms for smoother audio level updates
-    const interval = setInterval(pollStats, 100);
-
-    return () => clearInterval(interval);
+    return pollEvery(METER_INTERVAL_MS, pollStats);
   }, [phase, helping]);
 
   // Handle settings click

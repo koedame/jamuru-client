@@ -2,21 +2,12 @@
   "common": {
     "button": {
       "cancel": "Cancel",
-      "ok": "OK",
-      "back": "Back",
-      "next": "Next",
-      "save": "Save",
-      "retry": "Retry",
-      "close": "Close",
-      "refresh": "Refresh"
+      "close": "Close"
     },
     "label": {
       "loading": "Loading...",
-      "required": "Required",
       "or": "or"
     },
-    "available": "Available",
-    "unavailable": "Unavailable",
     "none": "None",
     "default": "Default"
   },
@@ -24,25 +15,7 @@
     "server": {
       "label": "Server"
     },
-    "peer": {
-      "name": "Your Name"
-    },
-    "connect": {
-      "button": "Connect"
-    },
-    "disconnect": {
-      "button": "Disconnect"
-    },
-    "connecting": "Connecting to server...",
-    "connected": "Connected to server",
-    "rooms": {
-      "title": "Available Rooms",
-      "empty": "No rooms available"
-    },
-    "room": {
-      "name": "Room Name",
-      "placeholder": "My Room"
-    }
+    "connecting": "Connecting to server..."
   },
   "session": {
     "welcome": {
@@ -77,19 +50,11 @@
       "label": "Room"
     },
     "invite": {
-      "code": "Invite Code",
-      "url": "Invite URL",
-      "copied": "Copied",
       "copy": "Copy",
-      "joinByCode": "Join by Invite Code",
-      "shareHint": "Share this code to invite others"
+      "joinByCode": "Join by Invite Code"
     },
     "participant": {
-      "count_one": "{{count}} participant",
-      "count_other": "{{count}} participants",
       "title": "Participants ({{count}})",
-      "joined": "{{name}} joined",
-      "left": "{{name}} left",
       "highestLatency": "Highest latency",
       "departed": "Left the room · audio continues",
       "detail": {
@@ -147,19 +112,6 @@
     },
     "audioMismatch": {
       "youMustUpdate": "This version of jamuru is too old to exchange audio with some participants. Leave the room and update to the latest version."
-    }
-  },
-  "audio": {
-    "device": {
-      "input": "Input Device",
-      "output": "Output Device",
-      "select": "Select Device",
-      "default": "Default"
-    },
-    "test": {
-      "button": "Test",
-      "recording": "Recording...",
-      "playing": "Playing..."
     }
   },
   "chat": {
@@ -245,10 +197,8 @@
     "self": "You",
     "master": "Master",
     "channel": {
-      "you": "You",
       "mute": "Mute",
       "unmute": "Unmute",
-      "solo": "Solo",
       "monitor": "Monitor",
       "monitorHint": "Hear yourself without delay",
       "pan": "Pan",
@@ -260,9 +210,6 @@
         "right": "Right {{percent}}%"
       },
       "volumeLabel": "{{name}} volume"
-    },
-    "volume": {
-      "master": "Master Volume"
     }
   },
   "mute": {
@@ -466,7 +413,6 @@
       "outputDevice": "Output",
       "deviceSourceConfigured": "your setting",
       "deviceSourceOsDefault": "OS default",
-      "sampleRateLabel": "Sample Rate",
       "supports48khz": "48kHz",
       "minBuffer": "Min Buffer (guide)",
       "estimatedLatency": "Est. Latency",
@@ -636,49 +582,8 @@
         "unknown": "Could not be checked"
       }
     },
-    "audio": {
-      "title": "Audio",
-      "preset": "Audio Preset",
-      "presetHint": "Select a preset based on your network environment.",
-      "devices": "Audio Devices",
-      "buffer": "Audio Buffer",
-      "bufferHint": "Lower = less latency but may crackle. Higher = more stable.",
-      "bufferValue": "{{samples}} samples ({{ms}}ms)"
-    },
-    "preset": {
-      "title": "Mode Settings",
-      "zeroLatency": {
-        "name": "Zero Latency",
-        "useCase": "Fiber connections"
-      },
-      "ultraLowLatency": {
-        "name": "Ultra Low Latency",
-        "useCase": "LAN sessions"
-      },
-      "balanced": {
-        "name": "Balanced",
-        "useCase": "Typical internet"
-      },
-      "highQuality": {
-        "name": "High Quality",
-        "useCase": "Recording"
-      }
-    },
-    "advanced": {
-      "title": "Advanced Settings",
-      "sampleRate": "Sample Rate",
-      "frameSize": "Frame Size",
-      "codec": "Codec",
-      "jitterBuffer": "Buffer",
-      "fec": "Error Correction"
-    },
     "display": {
-      "title": "Display",
-      "language": "Language",
-      "theme": "Theme",
-      "themeDark": "Dark",
-      "themeLight": "Light",
-      "themeSystem": "System"
+      "language": "Language"
     },
     "legal": {
       "title": "Terms and policies",
@@ -713,36 +618,12 @@
     "readout": "Connection: {{status}}"
   },
   "preset": {
-    "zeroLatency": {
-      "name": "Fastest Mode",
-      "description": "For fiber-to-fiber connections"
-    },
-    "ultraLowLatency": {
-      "name": "Low Delay Mode",
-      "description": "For stable connections"
-    },
-    "balanced": {
-      "name": "Balanced Mode",
-      "description": "For typical internet connections"
-    },
-    "highQuality": {
-      "name": "High Quality Mode",
-      "description": "For high-speed recording"
-    },
-    "recommended": "Recommended",
-    "recommendation": {
-      "message": "Based on your connection ({{jitter}}ms jitter), we recommend switching to {{preset}}",
-      "current": "Current: {{preset}}",
-      "switch": "Switch"
-    }
+    "recommended": "Recommended"
   },
   "quality": {
-    "excellent": "Excellent",
     "good": "Good",
     "fair": "Fair",
-    "poor": "Poor",
-    "recommendation": "We recommend {{preset}}",
-    "switch": "Switch to {{preset}}"
+    "poor": "Poor"
   },
   "error": {
     "update": {
@@ -809,9 +690,7 @@
       "serverReply": "Please wait a moment and try again. (The server said: {{reply}})"
     },
     "action": {
-      "retry": "Retry",
-      "changeDevice": "Change Device",
-      "openSettings": "Open Settings"
+      "retry": "Retry"
     },
     "server": {
       "invalidMessage": {
@@ -828,29 +707,7 @@
       }
     }
   },
-  "warning": {
-    "wifi": {
-      "title": "WiFi Connection Detected",
-      "message": "Wired connection is recommended. WiFi may cause unstable latency."
-    },
-    "speaker": {
-      "title": "Speaker Usage Detected",
-      "message": "Headphones are recommended to prevent echo."
-    },
-    "packetLoss": {
-      "title": "High Packet Loss Detected",
-      "message": "Please check your network connection."
-    },
-    "bandwidth": {
-      "title": "Audio Quality Reduced Due to Low Bandwidth",
-      "message": "Quality will be restored automatically when the network recovers."
-    }
-  },
   "notification": {
-    "settingsChanged": "Settings changed",
-    "connected": "Connected",
-    "disconnected": "Disconnected",
-    "bandwidthRecovered": "Bandwidth recovered",
     "settingsReset": "Settings that could not be read are back to their defaults. Your previous settings file is kept as {{file}}",
     "inviteLinkInRoom": "The invite link wasn't opened because you're in a room. Leave the room, then open the link again",
     "delayAdjusted": "Network buffer adjusted to {{ms}} ms",
@@ -907,73 +764,12 @@
     }
   },
   "diagnostics": {
-    "title": "Self-Diagnostics",
-    "tabs": {
-      "overview": "Overview",
-      "network": "Network",
-      "audio": "Audio",
-      "cpu": "CPU"
-    },
-    "startText": "Run diagnostics to check your environment for P2P audio sessions.",
-    "runAll": "Run All Diagnostics",
-    "running": "Running diagnostics...",
-    "error": "Error",
-    "overallScore": "Overall Score",
-    "network": "Network",
-    "audio": "Audio",
-    "cpu": "CPU Performance",
-    "recommendation": "Recommendation",
-    "recommendedPreset": "Recommended Preset",
-    "zeroLatencyMode": "Zero Latency Mode",
-    "compatible": "Compatible",
-    "incompatible": "Not Compatible",
-    "detectedProblems": "Detected Problems",
-    "noProblems": "No problems detected",
-    "rerunAll": "Re-run All Diagnostics",
-    "rerunNetwork": "Re-run Network Diagnostics",
-    "rerunAudio": "Re-run Audio Diagnostics",
-    "rerunCpu": "Re-run CPU Diagnostics",
     "presets": {
       "zeroLatency": "Zero Latency",
       "ultraLowLatency": "Ultra Low Latency",
       "balanced": "Balanced",
       "highQuality": "High Quality"
-    },
-    "ipSupport": "IP Support",
-    "publicIpv4": "Public IPv4",
-    "publicIpv6": "Public IPv6",
-    "natType": "NAT Type",
-    "signalingServer": "Signaling Server",
-    "reachable": "Reachable",
-    "unreachable": "Unreachable",
-    "latency": "Latency",
-    "connectionQuality": "Connection Quality",
-    "jitter": "Jitter",
-    "selectedDevices": "Selected Devices",
-    "inputDevice": "Input",
-    "outputDevice": "Output",
-    "noDevice": "No device",
-    "lowLatencySupport": "Low Latency Support",
-    "estimatedMinLatency": "Est. Min Latency",
-    "asioDevices": "ASIO Devices",
-    "inputDevices": "Input Devices",
-    "outputDevices": "Output Devices",
-    "deviceName": "Name",
-    "grade": "Grade",
-    "systemInfo": "System Info",
-    "cpuCores": "CPU Cores",
-    "cpuUsage": "CPU Usage",
-    "availableMemory": "Available Memory",
-    "realtimeCapability": "Realtime Capability",
-    "realtimeCapable": "Capable of realtime processing",
-    "realtimeNotCapable": "May have performance issues",
-    "benchmarkResults": "Benchmark Results",
-    "bufferSize": "Buffer Size",
-    "processingTime": "Processing Time",
-    "frameDuration": "Frame Duration",
-    "realtimeFactor": "RT Factor",
-    "status": "Status",
-    "rtFactorNote": "RT Factor < 0.5 indicates 50%+ headroom for realtime processing."
+    }
   },
   "deviceSelector": {
     "input": "Input",

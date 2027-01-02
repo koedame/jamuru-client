@@ -111,8 +111,6 @@ export function SettingsPanelAdapter({
   const [logFolder, setLogFolder] = useState<string | null>(null);
   const [logFolderError, setLogFolderError] = useState<string | null>(null);
 
-  const [savedChoicesRead, setSavedChoicesRead] = useState(false);
-
   // Whether the name is confirmed before entering a room (on until turned off)
   const [askNameOnEntry, setAskNameOnEntry] = useState(true);
 
@@ -126,6 +124,8 @@ export function SettingsPanelAdapter({
   const [bufferAsks, setBufferAsks] = useState<BufferAskPolicy>("ask");
   const bufferAsksRef = useRef(bufferAsks);
   bufferAsksRef.current = bufferAsks;
+
+  const [configRead, setConfigRead] = useState(false);
 
   const [usageReporting, setUsageReporting] = useState(false);
   const [usagePreview, setUsagePreview] = useState<string | null>(null);
@@ -202,9 +202,9 @@ export function SettingsPanelAdapter({
         setOpenRouterPort(config?.open_router_port !== false);
         setVoicePriority(config?.voice_priority === true);
         setBufferAsks(config?.buffer_asks === "never" ? "never" : "ask");
-        setSavedChoicesRead(true);
+        setConfigRead(true);
       })
-      .catch((err) => console.error("Failed to read the saved choices:", err));
+      .catch((err) => console.error("Failed to read the saved settings:", err));
     configGetPeerName()
       .catch(() => "User")
       .then(setDisplayName);
@@ -517,13 +517,13 @@ export function SettingsPanelAdapter({
       update={update}
       onDisplayNameChange={handleDisplayNameChange}
       askNameOnEntry={askNameOnEntry}
-      onAskNameOnEntryChange={savedChoicesRead ? handleAskNameOnEntryChange : undefined}
+      onAskNameOnEntryChange={configRead ? handleAskNameOnEntryChange : undefined}
       openRouterPort={openRouterPort}
-      onOpenRouterPortChange={savedChoicesRead ? handleOpenRouterPortChange : undefined}
+      onOpenRouterPortChange={configRead ? handleOpenRouterPortChange : undefined}
       voicePriority={voicePriority}
-      onVoicePriorityChange={savedChoicesRead ? handleVoicePriorityChange : undefined}
+      onVoicePriorityChange={configRead ? handleVoicePriorityChange : undefined}
       bufferAsks={bufferAsks}
-      onBufferAsksChange={savedChoicesRead ? handleBufferAsksChange : undefined}
+      onBufferAsksChange={configRead ? handleBufferAsksChange : undefined}
       diagnosticsState={diagnosticsState}
       diagnosticsProgress={diagnosticsProgress}
       diagnosticsProgressMessage={diagnosticsProgressMessage}
@@ -539,7 +539,7 @@ export function SettingsPanelAdapter({
       previousHangAnswered={previousHangAnswered}
       previousHangAttachesLog={previousHangAttachesLog}
       usageReporting={usageReporting}
-      onUsageReportingChange={savedChoicesRead ? handleUsageReportingChange : undefined}
+      onUsageReportingChange={configRead ? handleUsageReportingChange : undefined}
       usagePreview={usagePreview}
       onShowUsagePreview={handleShowUsagePreview}
       usagePreviewError={usagePreviewError}

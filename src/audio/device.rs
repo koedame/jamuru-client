@@ -1,9 +1,16 @@
 //! Audio device enumeration and management
 
+use std::sync::LazyLock;
+
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 
 use super::error::AudioError;
+
+pub fn host() -> &'static cpal::Host {
+    static KEPT: LazyLock<cpal::Host> = LazyLock::new(cpal::Host::default);
+    &KEPT
+}
 
 /// Unique identifier for an audio device
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -59,7 +66,7 @@ pub struct AudioDevice {
 /// Returns `AudioError::DeviceOpenFailed` if device enumeration fails.
 pub fn list_input_devices() -> Result<Vec<AudioDevice>, AudioError> {
     super::fault::point(super::fault::Call::ListInputs);
-    let host = cpal::default_host();
+    let host = host();
     let default_device = host.default_input_device();
     let default_id = default_device.as_ref().and_then(stable_device_id);
 
@@ -98,7 +105,7 @@ pub fn list_input_devices() -> Result<Vec<AudioDevice>, AudioError> {
 /// Returns `AudioError::DeviceOpenFailed` if device enumeration fails.
 pub fn list_output_devices() -> Result<Vec<AudioDevice>, AudioError> {
     super::fault::point(super::fault::Call::ListOutputs);
-    let host = cpal::default_host();
+    let host = host();
     let default_device = host.default_output_device();
     let default_id = default_device.as_ref().and_then(stable_device_id);
 
@@ -134,7 +141,7 @@ pub fn list_output_devices() -> Result<Vec<AudioDevice>, AudioError> {
 /// diagnostics tab resolves through this same function so it can't report on
 /// a device other than the one streaming would open.
 pub fn resolve_input_device(device_id: Option<&AudioDeviceId>) -> Result<cpal::Device, AudioError> {
-    let host = cpal::default_host();
+    let host = host();
     match device_id {
         Some(id) => host
             .input_devices()
@@ -152,7 +159,7 @@ pub fn resolve_input_device(device_id: Option<&AudioDeviceId>) -> Result<cpal::D
 pub fn resolve_output_device(
     device_id: Option<&AudioDeviceId>,
 ) -> Result<cpal::Device, AudioError> {
-    let host = cpal::default_host();
+    let host = host();
     match device_id {
         Some(id) => host
             .output_devices()
