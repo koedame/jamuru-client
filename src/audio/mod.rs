@@ -63,9 +63,9 @@ pub use codec::{
 };
 pub use conceal::Concealer;
 pub use device::{
-    choose_device, device_in_use, driver_name_of, find_device, is_asio_id, list_input_devices,
-    list_output_devices, resolve_input_device, resolve_output_device, shared_asio_driver,
-    AudioDevice, AudioDeviceId, ChooseDeviceError,
+    choose_device, device_in_use, driver_name_of, find_device, host, is_asio_id,
+    list_input_devices, list_output_devices, resolve_input_device, resolve_output_device,
+    shared_asio_driver, AudioDevice, AudioDeviceId, ChooseDeviceError,
 };
 pub(crate) use device::{is_bluetooth, stable_device_id};
 pub(crate) use driver::give_up_opens_when;
@@ -94,8 +94,9 @@ pub use monitor::{LocalMonitor, MonitorTap, MONITOR_MARGIN_FRAMES};
 pub use open::open_asio;
 pub use open::{
     capture_or_silence, clear_device_problem, device_name, discard_queued, microphone_allows_input,
-    note_device_problem, note_trouble, on_captured_frame, playout_source, start_capture_ring,
-    start_playout, CaptureRing, DeviceProblem, DeviceSide, DeviceTrouble, MIC_ANSWER_WAIT,
+    note_device_problem, note_trouble, on_captured_frame, open_when_free, playout_source,
+    start_capture_ring, start_playout, CaptureRing, DeviceProblem, DeviceSide, DeviceTrouble,
+    MIC_ANSWER_WAIT, OUTPUT_OPEN_GAP, OUTPUT_OPEN_TRIES,
 };
 pub use packed::{
     decode_packed, encode_packed, encode_packed_exact, verbatim_len, PACKED_HEADER_BYTES,

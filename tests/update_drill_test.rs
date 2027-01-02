@@ -105,6 +105,32 @@ fn the_update_drill_also_starts_from_the_release_before_this_one() {
 }
 
 #[test]
+fn a_release_runs_both_parts_of_the_drill_and_any_other_run_all_of_it_in_one_job() {
+    let workflow = read(".github/workflows/update-drill.yml");
+
+    assert!(
+        workflow.contains(
+            r#"part: ${{ fromJSON(github.ref_type == 'tag' && '["1", "2"]' || '["all"]') }}"#
+        ),
+        "the matrix leaves out some of the scenarios"
+    );
+    let drills = workflow
+        .lines()
+        .filter(|line| line.contains("scripts/update-drill.py run"))
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect::<Vec<_>>();
+    assert_eq!(drills.len(), 2, "{:?}", drills);
+    for drill in drills {
+        assert!(
+            drill
+                .contains("${{ matrix.part != 'all' && format('--part {0}', matrix.part) || '' }}"),
+            "the job does not run the part it is named for: {}",
+            drill
+        );
+    }
+}
+
+#[test]
 fn the_drills_breaking_is_not_a_default_feature() {
     let manifest = read("src-tauri/Cargo.toml");
     let features = manifest

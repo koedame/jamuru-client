@@ -32,7 +32,7 @@ use crate::audio::{AudioPreset, BurstProbe, WasapiMode};
 use crate::network::{CandidateOrigins, LinkIdentity};
 
 pub use error::SessionError;
-pub use shared::{BandwidthSnapshot, Flights, LinkReport, LinkReports, Shared, MAX_LINKS};
+pub use shared::{BandwidthSnapshot, LinkReport, LinkReports, Shared, MAX_LINKS};
 
 /// A participant to open an audio link to
 #[derive(Debug, Clone)]

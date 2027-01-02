@@ -763,10 +763,12 @@ impl AudioEngine {
 
 /// What a device refusing to build a stream means to the caller: a format it
 /// will not open in (`UnsupportedConfig`) is told apart, because the user can
-/// change it, from a stream that failed for any other reason.
+/// change it, and so is a device that is merely busy (`DeviceBusy`), because
+/// it is tried again, from a stream that failed for any other reason.
 fn stream_open_error(error: cpal::Error) -> AudioError {
     match error.kind() {
         cpal::ErrorKind::UnsupportedConfig => AudioError::UnsupportedConfig(error.to_string()),
+        cpal::ErrorKind::DeviceBusy => AudioError::DeviceBusy(error.to_string()),
         _ => AudioError::StreamError(error.to_string()),
     }
 }
@@ -1183,6 +1185,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn when_a_device_is_busy_the_open_error_says_so() {
+        let busy = cpal::Error::new(cpal::ErrorKind::DeviceBusy);
+        let refused = cpal::Error::new(cpal::ErrorKind::UnsupportedConfig);
+
+        assert!(matches!(stream_open_error(busy), AudioError::DeviceBusy(_)));
+        assert!(matches!(
+            stream_open_error(refused),
+            AudioError::UnsupportedConfig(_)
+        ));
+    }
+
+    #[test]
     fn test_audio_config_default() {
         let config = AudioConfig::default();
         assert_eq!(config.sample_rate, 48000);
@@ -1406,7 +1420,7 @@ mod tests {
     #[test]
     fn on_linux_playback_at_a_frame_size_of_32_is_asked_for_samples() {
         use cpal::traits::HostTrait;
-        if cpal::default_host().default_output_device().is_none() {
+        if crate::audio::host().default_output_device().is_none() {
             eprintln!("skipped: no default output device");
             return;
         }

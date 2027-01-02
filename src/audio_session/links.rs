@@ -152,9 +152,7 @@ impl LinkSetup<'_> {
                 },
             )
             .map_err(|e| e.to_string())?;
-        if let Ok(mut flights) = self.shared.flights.write() {
-            flights.push((peer, receive.flight().clone()));
-        }
+        let _ = report.flight.set(receive.flight().clone());
 
         // Race all their candidates, so a peer on the same network is reached
         // directly rather than only through its public address.
