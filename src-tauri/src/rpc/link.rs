@@ -498,4 +498,74 @@ mod tests {
         let frame = error_frame(1, &RpcError::new(Code::UnknownMethod, "x"));
         assert!(frame.contains(r#""code":"unknown_method""#), "{}", frame);
     }
+
+    #[tokio::test]
+    async fn the_greeting_names_the_apps_version_and_build() {
+        let (_to_app, mut from_app, _app) = serve(Portal::Help).await;
+
+        let hello = next(&mut from_app).await;
+
+        assert_eq!(hello["hello"]["app_version"], "0.0.0");
+        assert_eq!(hello["hello"]["build"], "e2e");
+    }
+
+    #[tokio::test]
+    async fn a_request_that_succeeds_is_answered_with_its_id_and_the_value() {
+        use tauri::Manager;
+        let (to_app, mut from_app, app) = serve(Portal::Help).await;
+        app.manage(crate::streaming::StreamingState::new());
+        next(&mut from_app).await;
+
+        to_app
+            .send(r#"{"id":5,"method":"streaming_status","params":{}}"#.to_string())
+            .await
+            .unwrap();
+
+        let answer = next(&mut from_app).await;
+        assert_eq!(answer["id"], 5);
+        assert_eq!(answer["ok"]["is_active"], false, "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_parameters_do_not_fit_is_answered_with_invalid_params() {
+        let (to_app, mut from_app, _app) = serve(Portal::Help).await;
+        next(&mut from_app).await;
+
+        to_app
+            .send(r#"{"id":6,"method":"settings_change","params":{}}"#.to_string())
+            .await
+            .unwrap();
+
+        let answer = next(&mut from_app).await;
+        assert_eq!(answer["id"], 6);
+        assert_eq!(answer["error"]["code"], "invalid_params", "{answer}");
+    }
+
+    #[test]
+    fn each_way_a_request_fails_has_its_name_on_the_wire() {
+        for (code, name) in [
+            (Code::Denied, "denied"),
+            (Code::UnknownMethod, "unknown_method"),
+            (Code::InvalidParams, "invalid_params"),
+            (Code::Failed, "failed"),
+            (Code::Timeout, "timeout"),
+        ] {
+            let frame = error_frame(1, &RpcError::new(code, "x"));
+            let frame: Value = serde_json::from_str(&frame).unwrap();
+            assert_eq!(frame["error"]["code"], name);
+        }
+    }
+
+    #[test]
+    fn a_result_is_sent_while_its_frame_is_within_one_mebibyte_and_not_one_byte_over() {
+        let around_the_value = r#"{"id":3,"ok":""}"#.len();
+        let fills = 1024 * 1024 - around_the_value;
+
+        let fits = ok_frame(3, Value::String("x".repeat(fills)));
+        let over = ok_frame(3, Value::String("x".repeat(fills + 1)));
+
+        assert_eq!(fits.len(), 1024 * 1024);
+        let over: Value = serde_json::from_str(&over).unwrap();
+        assert_eq!(over["error"]["code"], "failed");
+    }
 }

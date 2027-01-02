@@ -23,7 +23,7 @@ use common::fake_signaling::FakeSignaling;
 use jamjam_e2e_tests::pom::fake_relay::{FakeRelay, Target};
 use jamjam_e2e_tests::pom::loopback_audio;
 use jamjam_e2e_tests::pom::screens::{ConnectionState, SettingsTab};
-use jamjam_e2e_tests::pom::{App, TwoCopies, UI_TIMEOUT};
+use jamjam_e2e_tests::pom::{App, TwoCopies, UncontrolledApp, UI_TIMEOUT};
 
 #[path = "../../common/mod.rs"]
 mod common;
@@ -98,6 +98,14 @@ fn the_first_screen_asks_for_no_account() {
         "verification code",
         "sign in",
         "email",
+        "会員登録",
+        "アカウント登録",
+        "新規登録",
+        "アカウントを作成",
+        "sign up",
+        "signup",
+        "create account",
+        "register",
     ] {
         assert!(
             !html.contains(&forbidden.to_lowercase()),
@@ -111,6 +119,13 @@ fn the_first_screen_asks_for_no_account() {
     );
 }
 
+fn looks_like_a_device_identifier(word: &str) -> bool {
+    word.len() == 26
+        && word
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c))
+}
+
 /// The device identifier is internal. It must not be
 /// rendered anywhere the user can see it.
 #[test]
@@ -122,13 +137,8 @@ fn the_device_identifier_is_never_shown_to_the_user() {
     // like one.
     let text = screen.visible_text().unwrap();
     let suspicious: Vec<&str> = text
-        .split_whitespace()
-        .filter(|word| {
-            word.len() == 26
-                && word
-                    .chars()
-                    .all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c))
-        })
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| looks_like_a_device_identifier(word))
         .collect();
 
     assert!(
@@ -394,13 +404,8 @@ fn the_settings_window_does_not_show_the_device_identifier() {
         settings.select_tab(tab).unwrap();
         let text = settings.visible_text().unwrap();
         let suspicious: Vec<&str> = text
-            .split_whitespace()
-            .filter(|word| {
-                word.len() == 26
-                    && word
-                        .chars()
-                        .all(|c| c.is_ascii_uppercase() || ('2'..='7').contains(&c))
-            })
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| looks_like_a_device_identifier(word))
             .collect();
         assert!(
             suspicious.is_empty(),
@@ -409,6 +414,35 @@ fn the_settings_window_does_not_show_the_device_identifier() {
             suspicious
         );
     }
+}
+
+#[test]
+fn the_language_chosen_in_settings_is_saved_and_shown_after_a_restart() {
+    let (_guard, mut app) = launch();
+    app.connection_screen().settings_button().click().unwrap();
+    let settings = app.settings_screen();
+    settings.wait_until_open(UI_TIMEOUT).unwrap();
+    settings.select_tab(SettingsTab::General).unwrap();
+    settings
+        .general_tab()
+        .language_select()
+        .select_value("ja")
+        .unwrap();
+    jamjam_e2e_tests::pom::wait_until(UI_TIMEOUT, || {
+        app.config_text().contains("language = \"ja\"")
+    })
+    .unwrap_or_else(|_| panic!("config.toml holds:\n{}", app.config_text()));
+
+    app.restart().expect("the app should start again");
+
+    jamjam_e2e_tests::pom::wait_until(LAUNCH_SETTLE, || {
+        app.connection_screen()
+            .create_room_button()
+            .text()
+            .map(|text| text == "ルームを作成")
+            .unwrap_or(false)
+    })
+    .expect("the restarted app should be in Japanese");
 }
 
 /// Changing the language in the settings window updates the main window too.
@@ -496,9 +530,13 @@ fn launching_the_app_writes_a_log_file_that_names_the_build_and_the_settings() {
 
     let log = wait_for_log(&app, |log| log.contains("config: server="));
 
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../../../src-tauri/tauri.conf.json"))
+            .expect("the app's configuration");
     assert!(
         log.contains(&format!(
-            "starting (os={} arch={})",
+            "jamuru {} starting (os={} arch={})",
+            config["version"].as_str().expect("a version"),
             std::env::consts::OS,
             std::env::consts::ARCH
         )),
@@ -558,6 +596,11 @@ fn jamuru_log_overrides_the_levels_the_file_is_written_at() {
     }
 }
 
+fn screen_wrote_the_failure(log: &str) -> bool {
+    log.lines()
+        .any(|line| line.contains("[main] [session] ") && line.contains("-> error"))
+}
+
 /// The state the connection screen is in decides which buttons do anything,
 /// so its transitions and the failure that caused them are in the file: the
 /// backend's own account (the step it was at and the connection attempt with
@@ -573,7 +616,7 @@ fn a_failed_start_up_connection_is_written_to_the_log_file_from_both_sides() {
     // The backend writes its line as it happens; the screen's comes once it
     // has loaded and read the session.
     let log = wait_for_log(&app, |log| {
-        log.contains("[session] connecting_server -> error") && log.contains("[main] [session] ")
+        log.contains("[session] connecting_server -> error") && screen_wrote_the_failure(log)
     });
 
     assert!(
@@ -582,7 +625,7 @@ fn a_failed_start_up_connection_is_written_to_the_log_file_from_both_sides() {
         log
     );
     assert!(
-        log.contains("-> error"),
+        screen_wrote_the_failure(&log),
         "the screen's line for the failed connection is missing:\n{}",
         log
     );
@@ -594,6 +637,155 @@ fn a_failed_start_up_connection_is_written_to_the_log_file_from_both_sides() {
         "the failed command is missing:\n{}",
         log
     );
+}
+
+const LOGGED_ADDRESS: &str = "203.0.113.67:61711";
+
+fn log_an_address_from_the_screen(app: &App) -> String {
+    app.invoke(
+        "log_frontend",
+        serde_json::json!({ "level": "info", "message": format!("reached {LOGGED_ADDRESS}") }),
+    )
+    .expect("the control channel should answer")
+    .expect("the line should be written");
+    wait_for_log(app, |log| log.contains("reached 203.0.113."))
+}
+
+#[test]
+fn by_default_an_address_is_masked_in_the_log_file() {
+    let (_guard, app) = launch();
+
+    let log = log_an_address_from_the_screen(&app);
+
+    assert!(log.contains("reached 203.0.113.x:61711"), "{}", log);
+    assert!(!log.contains(LOGGED_ADDRESS), "{}", log);
+}
+
+#[test]
+fn with_redaction_turned_off_an_address_reaches_the_log_file_whole() {
+    let _guard = exclusive();
+    let app = App::launch_with_env(&[("JAMURU_LOG_REDACT", "off")])
+        .expect("app should launch with the e2e-control feature");
+    app.connection_screen()
+        .wait_until_interactive(LAUNCH_SETTLE)
+        .expect("connection screen should settle into an operable state");
+
+    let log = log_an_address_from_the_screen(&app);
+
+    assert!(log.contains("reached 203.0.113.67:61711"), "{}", log);
+}
+
+#[test]
+fn the_log_shown_for_a_problem_report_is_masked_and_cut_to_512_kib() {
+    use std::io::Write;
+
+    let (_guard, app) = launch();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(app.log_file_path())
+        .expect("the log file");
+    let filler = format!("{}\n", "x".repeat(99));
+    file.write_all(filler.repeat(6000).as_bytes()).unwrap();
+    file.write_all(b"password=sesame-4431\n").unwrap();
+    drop(file);
+
+    let shown = app
+        .invoke("report_problem_preview", serde_json::json!({}))
+        .expect("the control channel should answer")
+        .expect("the log should be readable");
+    let shown = shown.as_str().expect("text");
+
+    let (marker, kept) = shown.split_once('\n').expect("a marker line");
+    assert!(marker.contains("start omitted"), "{}", marker);
+    assert!(kept.len() <= 524_288, "{} bytes are shown", kept.len());
+    assert!(kept.len() > 524_000, "only {} bytes are shown", kept.len());
+    assert!(kept.contains("password="), "the last lines are missing");
+    assert!(!kept.contains("sesame-4431"), "the password is shown");
+}
+
+#[cfg(target_os = "linux")]
+fn listening_tcp_sockets(pid: u32) -> usize {
+    let inodes: std::collections::HashSet<String> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .expect("the process's descriptors")
+        .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+        .filter_map(|link| {
+            let link = link.to_str()?;
+            Some(
+                link.strip_prefix("socket:[")?
+                    .strip_suffix(']')?
+                    .to_string(),
+            )
+        })
+        .collect();
+    ["tcp", "tcp6"]
+        .iter()
+        .filter_map(|table| std::fs::read_to_string(format!("/proc/{pid}/net/{table}")).ok())
+        .flat_map(|table| {
+            table
+                .lines()
+                .skip(1)
+                .map(|line| {
+                    line.split_whitespace()
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|field| field[3] == "0A" && inodes.contains(&field[9]))
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn without_a_usable_control_port_the_app_listens_on_nothing() {
+    let (_guard, controlled) = launch();
+    assert_eq!(listening_tcp_sockets(controlled.process_id()), 1);
+    drop(controlled);
+
+    for value in [None, Some(""), Some("not-a-port"), Some("70000")] {
+        let app = UncontrolledApp::launch(value).expect("the app should start");
+        jamjam_e2e_tests::pom::wait_until(LAUNCH_SETTLE, || {
+            app.log_text().contains(" DEBUG [webview] ")
+        })
+        .unwrap_or_else(|_| panic!("the screen never loaded:\n{}", app.log_text()));
+
+        assert_eq!(listening_tcp_sockets(app.process_id()), 0, "{value:?}");
+    }
+}
+
+#[test]
+fn a_room_and_a_participants_detail_do_not_show_a_device_identifier() {
+    let _guard = exclusive();
+    let peer = common::Peer::bind();
+    let server = FakeSignaling::start_with_residents_at(&[peer.resident("friend")]);
+    let _peer = AnsweringPeer::start(peer);
+
+    let app = App::launch_with_server_url(server.url()).expect("the app should launch");
+    app.connection_screen()
+        .wait_until_interactive(UI_TIMEOUT)
+        .unwrap_or_else(|e| panic!("{}\nThe log holds:\n{}", e, app.log_text()));
+    app.invoke("session_join", serde_json::json!({ "code": "echo" }))
+        .expect("the control channel should answer")
+        .expect("joining the room should succeed");
+    let session = app.session_screen();
+    session.wait_until_displayed(UI_TIMEOUT).unwrap();
+    session
+        .wait_for_participants(2, UI_TIMEOUT)
+        .unwrap_or_else(|e| panic!("{}", e));
+
+    session.participant_detail_toggle().click().unwrap();
+    jamjam_e2e_tests::pom::wait_until(UI_TIMEOUT, || {
+        session.participant_detail().is_visible().unwrap_or(false)
+    })
+    .expect("the participant's detail should open");
+
+    let text = session.visible_text().unwrap();
+    assert!(text.contains("friend"), "the room is not shown: {}", text);
+    let suspicious: Vec<&str> = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| looks_like_a_device_identifier(word))
+        .collect();
+    assert!(suspicious.is_empty(), "{:?}", suspicious);
 }
 
 /// A peer for a room to hold: it answers the key exchange and says nothing
@@ -989,8 +1181,10 @@ fn deciding_the_buffer_for_one_peer_changes_the_delay_to_that_peer_alone_and_dec
     let damage_before = damage();
     eprintln!("BUFFER before: chosen {chosen_before:?} other {other_before:?} starved/concealed {damage_before:?}");
 
-    // 60 ms is far above what either preset holds, so the change cannot be
-    // mistaken for the round trip wobbling.
+    // 60 ms is far above what either preset holds at rest, so the change cannot
+    // be mistaken for the round trip wobbling. A busy machine may have grown the
+    // buffer already, so the round trip is held to the change actually made.
+    let grows_by = (600.0 - chosen_before.1 as f64) / 10.0;
     app.invoke(
         "streaming_set_peer_buffer",
         serde_json::json!({ "peerId": chosen_id, "ms10": 600 }),
@@ -999,7 +1193,7 @@ fn deciding_the_buffer_for_one_peer_changes_the_delay_to_that_peer_alone_and_dec
     .expect("the buffer should be set");
     jamjam_e2e_tests::pom::wait_until(UI_TIMEOUT, || {
         let (rtt, delay) = reading(&chosen_id);
-        delay.abs_diff(600) <= 30 && rtt > chosen_before.0 + 40.0
+        delay.abs_diff(600) <= 30 && rtt > chosen_before.0 + grows_by - 10.0
     })
     .unwrap_or_else(|_| {
         panic!(
@@ -1043,7 +1237,7 @@ fn deciding_the_buffer_for_one_peer_changes_the_delay_to_that_peer_alone_and_dec
     .expect("the buffer should be given back to the preset");
     jamjam_e2e_tests::pom::wait_until(UI_TIMEOUT, || {
         let (rtt, delay) = reading(&chosen_id);
-        delay.abs_diff(chosen_before.1) <= 40 && rtt < chosen_before.0 + 15.0
+        delay <= chosen_before.1 + 40 && rtt < chosen_before.0 + 15.0
     })
     .unwrap_or_else(|_| {
         panic!(

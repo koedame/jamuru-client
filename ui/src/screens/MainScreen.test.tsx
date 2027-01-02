@@ -11,6 +11,7 @@ import { describe, it, expect, afterAll, beforeAll, beforeEach, vi } from 'vites
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 
 import i18n from '../i18n';
+import en from '../../locales/en.json';
 import { MainScreen } from './MainScreen';
 import type {
   AudioEncryption,
@@ -231,6 +232,10 @@ beforeEach(() => {
         return savedConfig;
       case 'config_get_set_aside_file':
         return setAsideFile;
+      case 'buffer_request_snapshot':
+        return { policy: 'ask', asked: [], prompts: [], held: [] };
+      case 'help_record_get':
+        return null;
       case 'streaming_status': {
         const peers =
           statusLinks ??
@@ -281,7 +286,8 @@ describe('MainScreen の接続の表示', () => {
 
     render(<MainScreen />);
 
-    expect(await screen.findByTestId('connection-panel-loading')).toBeInTheDocument();
+    expect(await screen.findByTestId('connection-panel-loading')).toHaveTextContent(i18n.t('signaling.connecting'));
+    expect(screen.getByTestId('connection-panel-cancel')).toBeInTheDocument();
   });
 
   it('ルームにいるとき、音声の状態を 1 秒に 4 回取得すること', async () => {
@@ -337,12 +343,14 @@ describe('MainScreen の接続の表示', () => {
     expect(await screen.findByText(/A new version is being installed/)).toBeTruthy();
   });
 
-  it('サーバーがテストルームを示しているとき、そのコードへのショートカットを出すこと', async () => {
+  it('サーバーがテストルームを示しているとき、押すとそのコードで入るショートカットを出すこと', async () => {
     current = snapshot({ test_room_invite_code: 'HJK567MNP' });
 
     render(<MainScreen />);
 
-    expect(await screen.findByTestId('connection-panel-test-room')).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId('connection-panel-test-room'));
+
+    await waitFor(() => expect(callsTo('session_join').map((c) => c.args)).toEqual([{ code: 'HJK567MNP' }]));
   });
 
   it('接続に失敗したとき、理由を出し、やり直しで session_connect を呼ぶこと', async () => {
@@ -352,7 +360,9 @@ describe('MainScreen の接続の表示', () => {
     fireEvent.click(await screen.findByTestId('connection-panel-retry'));
 
     expect(callsTo('session_connect')).toHaveLength(1);
-    expect(screen.getByTestId('connection-panel-server-error')).toBeInTheDocument();
+    const failure = screen.getByTestId('connection-panel-server-error');
+    expect(failure).toHaveTextContent(i18n.t('error.connection.refused.title'));
+    expect(failure).toHaveTextContent(i18n.t('error.connection.refused.message'));
   });
 
   it('接続中の表示で取り消したとき、session_connect を呼ぶこと', async () => {
@@ -387,6 +397,7 @@ describe('MainScreen のルームの表示', () => {
     expect(await screen.findByTestId('room-code')).toHaveTextContent('ABC234XYZ');
     expect(screen.getByTestId('participant-list')).toHaveTextContent('Aki');
     expect(screen.getByTestId('participant-list')).toHaveTextContent('Me');
+    expect(screen.queryByTestId('connection-panel')).not.toBeInTheDocument();
   });
 
   it('相手の名前が HTML を含むとき、要素にならず文字として表示されること', async () => {
@@ -445,6 +456,19 @@ describe('MainScreen のルームの表示', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: i18n.t('session.leave.confirmButton') }));
 
     await waitFor(() => expect(callsTo('session_leave')).toHaveLength(1));
+  });
+
+  it('退室の確認をキャンセルしたとき、session_leave を呼ばず、ルームの画面のままであること', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+
+    fireEvent.click(await screen.findByTestId('leave-room'));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: i18n.t('common.button.cancel') }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByTestId('room-code')).toBeInTheDocument();
+    expect(callsTo('session_leave')).toHaveLength(0);
   });
 
   it('シグナリングが切れて繋ぎ直しているとき、ルームの画面のまま知らせること', async () => {
@@ -652,6 +676,23 @@ describe('MainScreen の参加者ごとの接続の表示', () => {
     expect(within(dialog).getByTestId('detail-you-jitter')).toHaveTextContent('8.0ms');
   });
 
+  it('内訳を開いている間に値が変わったとき、ダイアログの表示も変わること', async () => {
+    current = inRoom();
+    const at = (capture: number) =>
+      withBuffers(link('b', 'connected', { up: 4, down: 6 }), {
+        capture, playback: 0.6, jitter: 3, peerCapture: 7,
+      });
+    statusLinks = [at(1.5)];
+    render(<MainScreen />);
+    await waitFor(() => expect(row('Aki')).toHaveTextContent('↑4ms↓6ms'));
+    fireEvent.click(within(row('Aki')).getByTestId('participant-toggle'));
+    expect(screen.getByTestId('detail-you-input')).toHaveTextContent('1.5ms');
+
+    statusLinks = [at(2.5)];
+
+    await waitFor(() => expect(screen.getByTestId('detail-you-input')).toHaveTextContent('2.5ms'));
+  });
+
   it('内訳を開いたとき、参加者の行の中には内訳を出さないこと', async () => {
     current = inRoom();
     statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
@@ -847,7 +888,7 @@ describe('MainScreen の足もとの接続品質の表示', () => {
     render(<MainScreen />);
 
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveAccessibleName(`Connected (${word})`)
+      expect(screen.getByRole('status')).toHaveAccessibleName(`Connection: Connected (${word})`)
     );
     expect(screen.getByRole('status')).toHaveClass(`connection-indicator--quality-${quality}`);
   });
@@ -859,8 +900,33 @@ describe('MainScreen の足もとの接続品質の表示', () => {
     render(<MainScreen />);
     await waitFor(() => expect(screen.getByTestId('participant-latency')).toBeInTheDocument());
 
-    expect(screen.getByRole('status')).toHaveAccessibleName('Connected');
+    expect(screen.getByRole('status')).toHaveAccessibleName('Connection: Connected');
     expect(screen.getByRole('status').className).not.toContain('connection-indicator--quality-');
+  });
+});
+
+describe('MainScreen の足もとの接続状態', () => {
+  const footer = () =>
+    within(document.querySelector<HTMLElement>('.main-footer')!).getByRole('status');
+
+  it('1 人の接続が繋がっていて別の 1 人を繋ぎ直しているとき、足もとに不安定と出すこと', async () => {
+    current = roomOfThree();
+    statusLinks = [link('b', 'connected'), link('c', 'reconnecting')];
+
+    render(<MainScreen />);
+
+    await waitFor(() => expect(footer()).toHaveTextContent('Unstable'));
+    expect(footer()).toHaveClass('connection-indicator--unstable');
+  });
+
+  it('1 人の接続を繋ぎ直していて別の 1 人の接続が諦められたとき、足もとに切断と出すこと', async () => {
+    current = roomOfThree();
+    statusLinks = [link('b', 'reconnecting'), link('c', 'failed')];
+
+    render(<MainScreen />);
+
+    await waitFor(() => expect(footer()).toHaveClass('connection-indicator--error'));
+    expect(footer()).toHaveTextContent('Disconnected');
   });
 });
 
@@ -942,6 +1008,16 @@ describe('MainScreen の新しい版の知らせ', () => {
 
     act(() => listeners.get('update:available')!({ payload: '1.2.3' }));
 
+    expect(await screen.findByText(/A new version, 1\.2\.3, is out/)).toBeInTheDocument();
+  });
+
+  it('接続したあとの画面でも、入れ直すよう知らせること', async () => {
+    current = inRoom();
+    newerRelease = '1.2.3';
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('mixer-panel')).toBeInTheDocument();
     expect(await screen.findByText(/A new version, 1\.2\.3, is out/)).toBeInTheDocument();
   });
 
@@ -1081,6 +1157,108 @@ describe('MainScreen のデバイスの問題の表示', () => {
   });
 });
 
+describe('MainScreen のエラーの知らせ', () => {
+  it('デバイスの問題が続いているとき、時間がたっても知らせが消えないこと', async () => {
+    current = inRoom();
+    statusDeviceProblems = [{ side: 'output', trouble: 'failed', device: null, sample_rate: 48000 }];
+    vi.useFakeTimers();
+    try {
+      render(<MainScreen />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText(/Couldn't open the output device/)).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+      expect(screen.getByText(/Couldn't open the output device/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('MainScreen の参加のエラー', () => {
+  it('サーバーに繋がっていてルームが満員のとき、入力欄の下に満員と出し、サーバーのエラーは出さないこと', async () => {
+    current = snapshot({ phase: 'error', error: 'Room is full', error_code: 'room_full' });
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('connection-panel-error')).toHaveTextContent(i18n.t('error.room.full.message'));
+    expect(screen.queryByTestId('connection-panel-server-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('MainScreen のルームが見つからないエラー', () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage('ja');
+  });
+  afterAll(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('入室前の画面で「回線と機器を確かめる」を押したとき、設定を開く側へ知らせること', async () => {
+    current = snapshot();
+    const onCheckConnectionClick = vi.fn();
+    render(<MainScreen onCheckConnectionClick={onCheckConnectionClick} />);
+
+    fireEvent.click(await screen.findByTestId('connection-panel-check-connection'));
+
+    expect(onCheckConnectionClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('手伝いの画面で相手がルームにいないとき、「回線と機器を確かめる」のリンクを出さないこと', async () => {
+    current = snapshot();
+
+    render(<MainScreen helper={{ name: 'Bo' }} onCheckConnectionClick={vi.fn()} />);
+
+    expect(await screen.findByTestId('settings-help-window-waiting')).toBeInTheDocument();
+    expect(screen.queryByTestId('connection-panel-check-connection')).not.toBeInTheDocument();
+  });
+
+  it('サーバーに繋がっていてルームが存在しないとき、入力欄の下にルームが見つからないと出すこと', async () => {
+    current = snapshot({ phase: 'error', error: 'Room not found', error_code: 'room_not_found' });
+
+    render(<MainScreen />);
+
+    expect(await screen.findByTestId('connection-panel-error')).toHaveTextContent('ルームが見つかりません');
+    expect(screen.queryByTestId('connection-panel-server-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('MainScreen の言語の切り替え', () => {
+  afterAll(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  const shownStrings = () => [
+    document.body.textContent,
+    ...Array.from(document.body.querySelectorAll('*')).flatMap((el) =>
+      ['aria-label', 'title', 'placeholder'].flatMap((attr) => el.getAttribute(attr) ?? [])
+    ),
+  ];
+  const connectedScreen = async () => {
+    const view = render(<MainScreen />);
+    await waitFor(() => expect(screen.getByTestId('participant-latency')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByTestId('channel-strip')).toHaveLength(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    return view;
+  };
+
+  it('接続後の画面で言語を日本語にしたとき、同じ画面の表示が日本語で開いた画面と同じになること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
+    const switched = await connectedScreen();
+    const english = shownStrings();
+
+    await act(() => i18n.changeLanguage('ja'));
+    const afterSwitch = shownStrings();
+    switched.unmount();
+    await connectedScreen();
+
+    expect(afterSwitch).toEqual(shownStrings());
+    expect(afterSwitch).not.toEqual(english);
+  });
+});
+
 describe('MainScreen の WASAPI のモードの知らせ', () => {
   it('排他モードを選んだが、ほかのアプリが入力デバイスを使っていて標準の共有モードで開いたとき、その理由を添えて知らせること', async () => {
     current = inRoom();
@@ -1121,6 +1299,27 @@ describe('MainScreen の WASAPI のモードの知らせ', () => {
     expect(screen.queryByText(/so it was opened in the standard shared mode/)).not.toBeInTheDocument();
   });
 
+  it('開き直しの知らせを出したとき、10 秒たつ直前は出ていて、10 秒で消えること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
+    statusWasapiOpened = { input: { asked: 'exclusive', opened: 'shared', failure: 'in_use' }, output: null };
+    const notice = () => screen.queryByText(/so it was opened in the standard shared mode/);
+    vi.useFakeTimers();
+    try {
+      render(<MainScreen />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(notice()).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(9_999));
+      expect(notice()).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+
+      expect(notice()).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('相手のアプリが古くて開き方を返さないとき、知らせを出さず、ほかの表示も止めないこと', async () => {
     current = inRoom();
     statusLinks = [link('b', 'connected', { up: 5, down: 5 })];
@@ -1155,7 +1354,16 @@ describe('MainScreen のミキサー', () => {
 
     render(<MainScreen />);
 
-    expect(await screen.findByLabelText(i18n.t('mixer.channel.volumeLabel', { name: 'Bo' }))).toHaveValue('55');
+    const fader = await screen.findByLabelText(i18n.t('mixer.channel.volumeLabel', { name: 'Bo' }));
+    await waitFor(() => expect(fader).toHaveValue('55'));
+    expect(fader).toBeEnabled();
+    fireEvent.change(fader, { target: { value: '20' } });
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_volume')).toEqual([
+        { cmd: 'mixer_set_peer_volume', args: { peerId: 'c', volume: 20 } },
+      ])
+    );
   });
 
   it('バックエンドが相手の音量が変わったと伝えたとき、フェーダーがその位置に動くこと', async () => {
@@ -1216,20 +1424,304 @@ describe('MainScreen のミキサー', () => {
     );
   });
 
+  it('自分のパンを動かしたとき、mixer_set_local_pan を呼ぶこと', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+
+    fireEvent.change(await screen.findByLabelText(i18n.t('mixer.channel.panLabel', { name: i18n.t('mixer.self') })), {
+      target: { value: '-25' },
+    });
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_local_pan')).toEqual([{ cmd: 'mixer_set_local_pan', args: { pan: -25 } }])
+    );
+  });
+
   it('相手のミュートを押したとき、mixer_set_peer_muted をミュートにして呼び、戻すと外すこと', async () => {
     current = inRoom();
     render(<MainScreen />);
     const strip = (await screen.findAllByTestId('channel-strip')).find(
       (el) => el.getAttribute('data-channel-id') === 'b'
     )!;
+    await waitFor(() => expect(callsTo('mixer_get')).not.toHaveLength(0));
+    mixerNow = faders({ revision: 2, peers: { b: { volume: 80, pan: 0, muted: true } } });
 
+    fireEvent.click(within(strip).getByTestId('channel-mute'));
+    await waitFor(() => expect(strip.querySelector('.stereo-meter')).toHaveClass('stereo-meter--muted'));
+    mixerNow = faders({ revision: 3 });
     fireEvent.click(within(strip).getByTestId('channel-mute'));
 
     await waitFor(() =>
       expect(callsTo('mixer_set_peer_muted')).toEqual([
         { cmd: 'mixer_set_peer_muted', args: { peerId: 'b', muted: true } },
+        { cmd: 'mixer_set_peer_muted', args: { peerId: 'b', muted: false } },
       ])
     );
+  });
+
+  const strip = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-testid="channel-strip"][data-channel-id="${id}"]`)!;
+  const peakOf = (id: string) => within(strip(id)).getByTestId('channel-peak');
+
+  /** Make `streaming_status` report these values on top of what it otherwise says */
+  function reportStatus(changes: () => Partial<StreamingStatus>) {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      const result = await answer(cmd, args);
+      return cmd === 'streaming_status' ? { ...(result as StreamingStatus), ...changes() } : result;
+    });
+  }
+
+  it('音が来ている相手をミュートしたとき、ピークの保持を待たずに -∞ になり、メーターがグレーになること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6, level: 70 })];
+    render(<MainScreen />);
+    await waitFor(() => expect(peakOf('b')).toHaveTextContent('-18.0'));
+    expect(strip('b').querySelector('.stereo-meter')).not.toHaveClass('stereo-meter--muted');
+
+    act(() =>
+      listeners.get('mixer:changed')!({
+        payload: faders({ revision: 2, peers: { b: { volume: 80, pan: 0, muted: true } } }),
+      })
+    );
+
+    expect(peakOf('b')).toHaveTextContent('-∞');
+    expect(strip('b').querySelector('.stereo-meter')).toHaveClass('stereo-meter--muted');
+    expect(within(strip('b')).getByTestId('channel-mute')).toHaveAttribute('aria-pressed', 'true');
+    expect(within(strip('b')).getByTestId('channel-mute')).toHaveAccessibleName(i18n.t('mixer.channel.unmute'));
+  });
+
+  it('自分をミュートしたとき、自分のピークが -∞ になること', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
+    let muted = false;
+    reportStatus(() => ({ input_level: 70, is_muted: muted }));
+    render(<MainScreen />);
+    await waitFor(() => expect(peakOf('local')).toHaveTextContent('-18.0'));
+
+    muted = true;
+    fireEvent.click(within(strip('local')).getByTestId('channel-mute'));
+
+    const button = within(strip('local')).getByTestId('channel-mute');
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    expect(peakOf('local')).toHaveTextContent('-∞');
+    expect(strip('local').querySelector('.stereo-meter')).toHaveClass('stereo-meter--muted');
+  });
+
+  it('音が無いとき、ピークは -∞ で、メーターはグレーにしないこと', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6, level: 0 })];
+
+    render(<MainScreen />);
+
+    expect(await screen.findAllByTestId('channel-peak')).toHaveLength(2);
+    expect(peakOf('b')).toHaveTextContent('-∞');
+    expect(strip('b').querySelector('.stereo-meter')).not.toHaveClass('stereo-meter--muted');
+  });
+
+  it('参加者が退室したとき、その人のストリップが消え、自分だけになると区切り線も消えること', async () => {
+    current = roomOfThree();
+    render(<MainScreen />);
+    await screen.findByTestId('mixer-panel');
+    const ids = () => screen.getAllByTestId('channel-strip').map((el) => el.getAttribute('data-channel-id'));
+    expect(ids()).toEqual(['local', 'b', 'c']);
+    expect(document.querySelectorAll('.mixer-panel__divider')).toHaveLength(1);
+
+    const room = roomOfThree().room!;
+    announce({ ...roomOfThree(), revision: 10, room: { ...room, participants: room.participants.slice(0, 1) } });
+    await waitFor(() => expect(ids()).toEqual(['local', 'b']));
+
+    announce({ ...roomOfThree(), revision: 11, room: { ...room, participants: [] } });
+    await waitFor(() => expect(ids()).toEqual(['local']));
+    expect(document.querySelectorAll('.mixer-panel__divider')).toHaveLength(0);
+    expect(document.querySelectorAll('.mixer-panel__section')).toHaveLength(1);
+  });
+
+  it('相手が 44.1kHz のモノラルで送っているとき、その人のストリップに 44.1kHz/1ch と出すこと', async () => {
+    current = inRoom();
+    statusLinks = [
+      {
+        ...link('b', 'connected', { up: 4, down: 6 }),
+        peer_audio: {
+          sample_rate: 44100,
+          frame_size: 128,
+          codec: 'pcm',
+          needs_resampling: true,
+          channel_count: 1,
+          capture_buffer_ms: 3,
+          playback_buffer_ms: 3,
+          jitter_buffer_ms: 5,
+        },
+      },
+    ];
+
+    render(<MainScreen />);
+
+    await waitFor(() =>
+      expect(within(strip('b')).getByTestId('audio-quality-badge')).toHaveTextContent('44.1kHz/1ch')
+    );
+  });
+
+  it('フェーダーが 40 のとき、0 dB の位置 80 を基準にした -6.0 を出すこと', async () => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 40, pan: 0, muted: false } } });
+
+    render(<MainScreen />);
+
+    expect(await screen.findByText('-6.0')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['PageUp', 60],
+    ['PageDown', 40],
+    ['Home', 100],
+    ['End', 0],
+  ])('相手のフェーダーで %s を押したとき、音量を %i にすること', async (key, volume) => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 50, pan: 0, muted: false } } });
+    render(<MainScreen />);
+    const fader = await peerFader();
+    expect(fader).toHaveValue('50');
+
+    fireEvent.keyDown(fader, { key });
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_volume').map((c) => c.args)).toEqual([{ peerId: 'b', volume }])
+    );
+  });
+
+  it('相手のフェーダーをダブルクリックしたとき、0 dB の 80 に戻すこと', async () => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 30, pan: 0, muted: false } } });
+    render(<MainScreen />);
+
+    fireEvent.doubleClick(await peerFader());
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_volume').map((c) => c.args)).toEqual([{ peerId: 'b', volume: 80 }])
+    );
+  });
+
+  it('相手のパンを動かし、ダブルクリックしたとき、その値と中央の 0 で mixer_set_peer_pan を呼ぶこと', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+    const pan = await screen.findByLabelText(i18n.t('mixer.channel.panLabel', { name: 'Aki' }));
+
+    fireEvent.change(pan, { target: { value: '-40' } });
+    fireEvent.doubleClick(pan);
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_pan').map((c) => c.args)).toEqual([
+        { peerId: 'b', pan: -40 },
+        { peerId: 'b', pan: 0 },
+      ])
+    );
+  });
+
+  it.each([
+    ['ArrowLeft', 10, 5],
+    ['ArrowRight', 10, 15],
+    ['ArrowLeft', -98, -100],
+    ['ArrowRight', 98, 100],
+  ])('相手のパンで %s を押したとき、%i から %i にすること', async (key, from, to) => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 80, pan: from, muted: false } } });
+    render(<MainScreen />);
+    const pan = await screen.findByLabelText(i18n.t('mixer.channel.panLabel', { name: 'Aki' }));
+    await waitFor(() => expect(pan).toHaveValue(String(from)));
+
+    fireEvent.keyDown(pan, { key });
+
+    await waitFor(() =>
+      expect(callsTo('mixer_set_peer_pan').map((c) => c.args)).toEqual([{ peerId: 'b', pan: to }])
+    );
+  });
+
+  it.each([
+    [-50, 'Left 50%'],
+    [0, 'Center'],
+    [30, 'Right 30%'],
+  ])('相手のパンが %i、音量が 40 のとき、読み上げる値が「%s」と「音量の百分率」になること', async (pan, text) => {
+    current = inRoom();
+    mixerNow = faders({ peers: { b: { volume: 40, pan, muted: false } } });
+
+    render(<MainScreen />);
+
+    const slider = await screen.findByLabelText(i18n.t('mixer.channel.panLabel', { name: 'Aki' }));
+    await waitFor(() => expect(slider).toHaveAttribute('aria-valuetext', text));
+    expect(await peerFader()).toHaveAttribute('aria-valuetext', '40%');
+  });
+
+  it('モニタリングのボタンは自分のストリップだけにあり、押すと streaming_set_monitoring を呼んで押された状態になること', async () => {
+    current = inRoom();
+    render(<MainScreen />);
+    const button = await screen.findByTestId('channel-monitor');
+    expect(screen.getAllByTestId('channel-monitor')).toHaveLength(1);
+    expect(strip('local')).toContainElement(button);
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(button);
+
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    expect(callsTo('streaming_set_monitoring').map((c) => c.args)).toEqual([{ enabled: true }]);
+  });
+
+  it('出力の音があるとき、サイドバーのマスターにその dB を出し、マスターには操作が無いこと', async () => {
+    current = inRoom();
+    statusLinks = [link('b', 'connected', { up: 4, down: 6 })];
+    reportStatus(() => ({ output_level: 50 }));
+
+    render(<MainScreen />);
+
+    const sidebar = await screen.findByTestId('room-sidebar');
+    await waitFor(() => expect(sidebar.querySelector('.master-section__db')).toHaveTextContent('-30.0 dB'));
+    const master = sidebar.querySelector<HTMLElement>('.master-section')!;
+    expect(within(master).queryByRole('button')).not.toBeInTheDocument();
+  });
+});
+
+describe('MainScreen の録音の表示', () => {
+  it('録音している人がいるとき、参加者の一覧のその人の行にだけ「録音中」を出すこと', async () => {
+    current = roomOfThree();
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === 'recording_status'
+        ? { recording: true, seconds: 5, dropped_frames: 0, self_dropped_frames: 0, file_name: 'a.wav', last: null, peers: ['c'] }
+        : answer(cmd, args)
+    );
+
+    render(<MainScreen />);
+
+    const list = await screen.findByTestId('participant-list');
+    await waitFor(() => expect(within(list).getAllByTestId('recording-mark')).toHaveLength(2));
+    const marked = within(list)
+      .getAllByRole('listitem')
+      .map((row) => within(row).queryByTestId('recording-mark')?.textContent ?? null);
+    expect(marked).toEqual([en.recording.on, null, en.recording.on]);
+  });
+
+  it('録音中にルームを出たとき、接続の画面に、録音が終わった理由と保存したファイル名を出すこと', async () => {
+    current = inRoom({ revision: 2 });
+    let recorded: Record<string, unknown> = { recording: true, seconds: 5, file_name: 'a.wav', last: null };
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) =>
+      cmd === 'recording_status'
+        ? { dropped_frames: 0, self_dropped_frames: 0, peers: [], ...recorded }
+        : answer(cmd, args)
+    );
+    render(<MainScreen />);
+    await screen.findByTestId('recording-mark');
+
+    recorded = {
+      recording: false,
+      seconds: 0,
+      file_name: null,
+      last: { id: 1, ended_by: 'session_ended', file_name: 'a.wav', seconds: 5, dropped_frames: 0, self_dropped_frames: 0 },
+    };
+    announce(snapshot({ revision: 9 }));
+
+    await screen.findByTestId('connection-panel-create-room');
+    expect(await screen.findByText(/a\.wav/)).toHaveTextContent(en.recording.ended.sessionEnded);
   });
 });
 
@@ -1267,6 +1759,7 @@ describe('MainScreen の招待リンク', () => {
     await withConnection();
     announce(snapshot({ revision: 2, phase: 'error', error: 'Connect failed: HTTP error: 530' }));
     const failure = (await screen.findByTestId('connection-panel-error')).textContent!;
+    expect(failure).toContain(i18n.t('error.generic.message'));
 
     openLink('jamuru://join/nope');
 
@@ -1276,6 +1769,7 @@ describe('MainScreen の招待リンク', () => {
       )
     );
     expect(screen.getByTestId('connection-panel-error')).not.toHaveTextContent(failure);
+    expect(screen.getByTestId('connection-panel')).not.toHaveTextContent('HTTP error: 530');
   });
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
@@ -1559,6 +2053,26 @@ describe('MainScreen の手伝われているあいだの動きの表示', () =>
         presence: { hover: { id: 'leave-room', x: 0.5, y: 0.5 }, focus: null },
       })
     );
+  });
+
+  it('手伝いで設定が変わったあと自分がルームを出たとき、接続の画面に、変わった設定と元に戻すボタンを出し、押すと戻したと知らせること', async () => {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'help_record_get') return { changed: ['buffer_size'], can_undo: true, remaining_ms: null };
+      if (cmd === 'help_undo') return { failed: [] };
+      return answer(cmd, args);
+    });
+    await helped();
+
+    announce(snapshot({ revision: 9 }));
+    helpEvent({ type: 'ended', role: 'helped', peer: 'b', reason: 'stopped' });
+
+    await screen.findByTestId('connection-panel-create-room');
+    const undo = await screen.findByTestId('settings-help-undo');
+    expect(screen.getByTestId('settings-help-bar')).toHaveTextContent('Aki');
+    fireEvent.click(undo);
+    expect(await screen.findByText(en.settingsHelp.report.restored)).toBeInTheDocument();
+    expect(screen.queryByTestId('settings-help-undo')).not.toBeInTheDocument();
   });
 
   it('手伝う人が部品を指しているとき、その部品に名前つきの枠が出て、手伝いが終わると消えること', async () => {

@@ -48,6 +48,50 @@ pub struct App {
     process: Child,
     /// Isolated `$HOME` for this run; dropped (and deleted) with the app.
     _home: tempfile::TempDir,
+    binary: PathBuf,
+}
+
+pub struct UncontrolledApp {
+    process: Child,
+    home: tempfile::TempDir,
+}
+
+impl UncontrolledApp {
+    pub fn launch(control_port: Option<&str>) -> DriverResult<Self> {
+        let home =
+            tempfile::tempdir().map_err(|e| format!("could not create a temp HOME: {}", e))?;
+        seed_config(home.path(), None, None, "", Terms::Agreed)?;
+        let mut command = Command::new(default_binary_path());
+        command
+            .env_remove("JAMJAM_E2E_CONTROL_PORT")
+            .env("HOME", home.path())
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Some(value) = control_port {
+            command.env("JAMJAM_E2E_CONTROL_PORT", value);
+        }
+        let process = command
+            .spawn()
+            .map_err(|e| format!("could not start the app: {}", e))?;
+        Ok(Self { process, home })
+    }
+
+    pub fn process_id(&self) -> u32 {
+        self.process.id()
+    }
+
+    pub fn log_text(&self) -> String {
+        std::fs::read_to_string(self.home.path().join(log_file_relative_path())).unwrap_or_default()
+    }
+}
+
+impl Drop for UncontrolledApp {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
 }
 
 impl App {
@@ -188,17 +232,47 @@ impl App {
             driver: Driver::new(port),
             process,
             _home: home,
+            binary: binary.to_path_buf(),
         };
 
-        wait_for(LAUNCH_TIMEOUT, || app.driver.is_healthy()).map_err(|_| {
+        app.wait_for_control_channel(port)?;
+
+        Ok(app)
+    }
+
+    fn wait_for_control_channel(&self, port: u16) -> DriverResult<()> {
+        wait_for(LAUNCH_TIMEOUT, || self.driver.is_healthy()).map_err(|_| {
             format!(
                 "app did not open its control channel on port {} within {:?}. \
                  Was it built with --features e2e-control?",
                 port, LAUNCH_TIMEOUT
             )
-        })?;
+        })
+    }
 
-        Ok(app)
+    pub fn restart(&mut self) -> DriverResult<()> {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+
+        let port = free_port()?;
+        self.process = Command::new(&self.binary)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .env("JAMJAM_E2E_CONTROL_PORT", port.to_string())
+            .env("HOME", self._home.path())
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .spawn()
+            .map_err(|e| format!("could not start {}: {}", self.binary.display(), e))?;
+        self.driver = Driver::new(port);
+        self.wait_for_control_channel(port)
+    }
+
+    pub fn config_text(&self) -> String {
+        config_dir(self._home.path())
+            .ok()
+            .and_then(|dir| std::fs::read_to_string(dir.join("config.toml")).ok())
+            .unwrap_or_default()
     }
 
     /// Launches the app from its conventional build location.

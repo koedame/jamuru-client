@@ -1937,18 +1937,18 @@ export async function usageSendPreviousHang(send: boolean): Promise<void> {
 // =============================================================================
 
 /**
- * The `jamuru.log` content `reportProblemSend` would submit right now
- * (masked, tail-capped), exactly as it will be sent.
+ * The current `jamuru.log` (masked, tail-capped), to show before sending.
+ * Pass the same text to `reportProblemSend`.
  */
 export async function reportProblemPreview(): Promise<string> {
   return invoke("report_problem_preview");
 }
 
 /**
- * Sends the current `jamuru.log` (masked, capped) and `comment` (capped at
- * 2000 Unicode scalar values) to the problem report intake. Pressing this
- * is the only consent asked; it does not read or change `usage_reporting`.
+ * Sends `log`, the text the screen showed, and `comment` (capped at 2000
+ * Unicode scalar values) to the problem report intake. Pressing this is the
+ * only consent asked; it does not read or change `usage_reporting`.
  */
-export async function reportProblemSend(comment: string): Promise<void> {
-  return invoke("report_problem_send", { comment });
+export async function reportProblemSend(comment: string, log: string): Promise<void> {
+  return invoke("report_problem_send", { comment, log });
 }

@@ -1485,6 +1485,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_participant_listed_as_departed_keeps_their_fader_until_they_are_listed_no_longer() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        let mut snapshot = until(&app, |s| s.room.is_some()).await;
+        let backend = AppBackend {
+            app: app.handle().clone(),
+        };
+        let aki = Uuid::from_u128(OTHER).to_string();
+        let room = snapshot.room.as_mut().unwrap();
+        room.participants[0].departed = true;
+
+        backend.announce(&snapshot);
+
+        assert!(app
+            .state::<MixerState>()
+            .snapshot()
+            .peers
+            .contains_key(&aki));
+
+        snapshot.room.as_mut().unwrap().participants.clear();
+        backend.announce(&snapshot);
+
+        assert!(!app
+            .state::<MixerState>()
+            .snapshot()
+            .peers
+            .contains_key(&aki));
+    }
+
+    #[tokio::test]
     async fn a_link_gives_up_while_the_other_participant_is_heard_stays_in_the_room() {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
@@ -1877,6 +1908,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sample_rate_is_changed_in_a_room_restarts_the_audio_there_and_keeps_the_room() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = in_a_room(&server, &dir).await;
+        let streaming = app.state::<StreamingState>();
+        let new_rate = if streaming.running_sample_rate() == Some(44100) {
+            48000
+        } else {
+            44100
+        };
+        let first = app.state::<SessionState>().snapshot().connection_id;
+
+        crate::settings::apply(
+            app.handle(),
+            &crate::settings::SettingChange::SampleRate { hz: new_rate },
+        )
+        .await
+        .unwrap();
+
+        for _ in 0..1200 {
+            if streaming.running_sample_rate() == Some(new_rate) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(streaming.running_sample_rate(), Some(new_rate));
+        let snapshot = app.state::<SessionState>().snapshot();
+        assert_eq!(snapshot.phase, Phase::Connected);
+        assert_eq!(snapshot.connection_id, first, "the same connection");
+        assert_eq!(server.count("JoinRoom"), 1, "the room is not entered again");
+        assert_eq!(server.count("LeaveRoom"), 0, "the room is not left");
+    }
+
+    #[tokio::test]
     async fn the_buffer_size_is_changed_outside_a_room_leaves_the_session_alone() {
         let server = FakeServer::start().await;
         let dir = tempfile::tempdir().unwrap();
@@ -2189,5 +2254,45 @@ mod tests {
         assert_eq!(snapshot.room, None);
         assert_eq!(snapshot.signaling_reconnect, Reconnect::Idle);
         assert_eq!(server.count("JoinRoom"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_room_is_entered_saying_that_the_app_takes_messages_from_participants() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+
+        let _app = in_a_room(&server, &dir).await;
+
+        let entered = server.entering_messages();
+        assert_eq!(entered[0]["features"], serde_json::json!(["peer_message"]));
+    }
+
+    #[cfg(feature = "debug-tools")]
+    #[tokio::test]
+    async fn the_debug_portal_reads_the_cpu_and_the_audio_devices_with_the_app() {
+        let server = FakeServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_for(&server, &dir);
+
+        let info = crate::rpc::dispatch(
+            app.handle(),
+            crate::rpc::Portal::Debug,
+            crate::rpc::Call {
+                method: "debug.info".to_string(),
+                params: serde_json::Value::Null,
+                window: None,
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            info["cpu_model"].as_str().is_some_and(|m| !m.is_empty()),
+            "{info}"
+        );
+        assert!(info["cpu_threads"].as_u64().unwrap() >= 1);
+        assert!(info["audio"]["input_devices"].is_array(), "{info}");
+        assert!(info["audio"]["output_devices"].is_array(), "{info}");
     }
 }

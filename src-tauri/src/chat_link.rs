@@ -83,6 +83,14 @@ mod tests {
     }
 
     #[test]
+    fn when_opening_is_asked_for_another_scheme_the_command_refuses_it() {
+        assert_eq!(
+            chat_open_link("jamuru-test://nothing".to_string()),
+            Err("Only http and https addresses are opened".to_string())
+        );
+    }
+
+    #[test]
     fn when_the_address_is_too_long_it_is_refused() {
         let url = format!("https://example.com/{}", "a".repeat(MAX_LEN));
         assert!(check(&url).is_err());

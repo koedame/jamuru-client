@@ -979,4 +979,25 @@ mod tests {
         assert_eq!(events[1][2], 3_500);
         assert_eq!(value["event_fields"], json!(["kind", "at_us", "value_us"]));
     }
+
+    #[tokio::test]
+    async fn a_load_measurement_gives_the_cpu_and_memory_of_the_app_and_its_window_and_the_average_time_of_each_pass(
+    ) {
+        jamjam::perf::enable();
+
+        let load = perf(PerfParams { seconds: Some(1.0) }).await.unwrap();
+
+        for figure in [
+            "cpu_percent",
+            "memory_mb",
+            "children_cpu_percent",
+            "children_memory_mb",
+        ] {
+            assert!(load["process"][figure].is_number(), "{figure}: {load}");
+        }
+        assert!(load["process"]["children"].is_array(), "{load}");
+        for pass in ["input_callback", "output_callback", "receive_loop"] {
+            assert!(load["audio"][pass]["avg_us"].is_number(), "{pass}: {load}");
+        }
+    }
 }

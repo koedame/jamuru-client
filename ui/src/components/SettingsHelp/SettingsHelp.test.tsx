@@ -16,7 +16,7 @@ import ja from "../../../locales/ja.json";
 import type { HelpEvent, Participant } from "../../lib/tauri";
 import { ChatMessage } from "../ChatPanel/ChatMessage";
 import { ALLOW_DELAY_MS } from "./SettingsHelpQuestion";
-import { ASK_WAIT_MS, useSettingsHelp, type SettingsHelp } from "./useSettingsHelp";
+import { useSettingsHelp, type SettingsHelp } from "./useSettingsHelp";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -95,7 +95,7 @@ beforeEach(async () => {
   invoke.mockReset();
   invoke.mockImplementation(async (command: string, args?: unknown) => {
     calls.push({ command, args });
-    return undefined;
+    return command === "help_record_get" ? null : undefined;
   });
   await i18n.changeLanguage("en");
 });
@@ -243,7 +243,11 @@ describe("asking for help", () => {
       void send;
 
       await act(async () => {
-        vi.advanceTimersByTime(ASK_WAIT_MS + 1);
+        vi.advanceTimersByTime(119_999);
+      });
+      expect(calls.filter((c) => c.command === "settings_help_stop")).toEqual([]);
+      await act(async () => {
+        vi.advanceTimersByTime(1);
       });
 
       expect(calls).toContainEqual({ command: "settings_help_stop", args: { connId: CONN, role: "helped" } });

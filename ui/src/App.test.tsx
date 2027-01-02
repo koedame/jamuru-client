@@ -12,15 +12,23 @@ import '@testing-library/jest-dom/vitest';
 import i18n from './i18n';
 
 const mainScreenMounted = vi.fn();
+const windowOpenSettings = vi.fn();
 
 vi.mock('./screens/MainScreen', async () => {
   const React = await import('react');
   return {
-    MainScreen: () => {
+    MainScreen: ({ onCheckConnectionClick }: { onCheckConnectionClick?: () => void }) => {
       React.useEffect(() => {
         mainScreenMounted();
       }, []);
-      return <div>main screen</div>;
+      return (
+        <div>
+          main screen
+          <button type="button" onClick={onCheckConnectionClick}>
+            check connection
+          </button>
+        </div>
+      );
     },
   };
 });
@@ -39,7 +47,7 @@ const termsGet = vi.fn();
 const termsAccept = vi.fn();
 const updateAppReady = vi.fn();
 vi.mock('./lib/tauri', () => ({
-  windowOpenSettings: vi.fn(),
+  windowOpenSettings: (...args: unknown[]) => windowOpenSettings(...args),
   updateAppReady: (...args: unknown[]) => updateAppReady(...args),
   configGetLanguage: (...args: unknown[]) => configGetLanguage(...args),
   termsGet: (...args: unknown[]) => termsGet(...args),
@@ -97,6 +105,15 @@ describe('App', () => {
     // The mount is recorded in an effect, which runs after the element is
     // already in the document.
     await waitFor(() => expect(mainScreenMounted).toHaveBeenCalledTimes(1));
+  });
+
+  it('the main screen asks to check the connection, the settings window opens on the Troubleshooting tab', async () => {
+    windowOpenSettings.mockClear();
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'check connection' }));
+
+    expect(windowOpenSettings).toHaveBeenCalledWith('diagnostics');
   });
 
   it('the window is opened with the updating hash, the updating screen shows and the main screen never mounts', () => {

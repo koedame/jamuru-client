@@ -60,6 +60,26 @@ describe("ChatMessageList follow", () => {
     expect(list.scrollTop).toBe(1000);
   });
 
+  it.each([
+    ["ちょうど 48px", 752, 1000],
+    ["49px", 751, 751],
+  ])("末尾から%s の位置にいるとき、新しいメッセージのあとの位置が決まること", (_distance, scrolledTo, after) => {
+    const now = Date.now();
+    const messages = [msg("a", now - 3 * HOUR)];
+    const { container, rerender } = render(
+      <ChatMessageList messages={messages} renderMessage={render1} />
+    );
+    const list = container.querySelector(".chat-message-list") as HTMLElement;
+    setGeometry(list, 1000, 200);
+    list.scrollTop = scrolledTo;
+    fireEvent.scroll(list);
+
+    rerender(
+      <ChatMessageList messages={[...messages, msg("b", now - HOUR)]} renderMessage={render1} />
+    );
+    expect(list.scrollTop).toBe(after);
+  });
+
   it("読み返している途中で自分が送ったとき、末尾へ移ること", () => {
     const now = Date.now();
     const messages = [msg("a", now - 3 * HOUR)];

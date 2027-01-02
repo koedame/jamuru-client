@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
 use jamjam::network::{
-    AddressCandidate, CandidateType, InviteCode, PeerInfo, SignalingMessage, DEVICE_ID_HEADER,
-    PING_TEXT, PONG_TEXT, REPLACED_CLOSE_REASON,
+    AddressCandidate, AudioVersions, CandidateType, InviteCode, PeerInfo, SignalingMessage,
+    DEVICE_ID_HEADER, PING_TEXT, PONG_TEXT, REPLACED_CLOSE_REASON,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
@@ -104,6 +104,21 @@ impl FakeSignaling {
                 })
                 .collect(),
         )
+    }
+
+    pub fn start_with_outdated_resident(name: &str) -> Self {
+        Self::start_with_residents(vec![PeerInfo {
+            id: Uuid::new_v4(),
+            name: name.to_string(),
+            candidates: Vec::new(),
+            joined_at: 0,
+            features: Vec::new(),
+            link_key: String::new(),
+            audio: Some(AudioVersions {
+                version: 1,
+                min_version: 1,
+            }),
+        }])
     }
 
     fn start_with_residents(residents: Vec<PeerInfo>) -> Self {

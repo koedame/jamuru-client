@@ -99,7 +99,102 @@ fn start_new_instance<R: Runtime>(app: &AppHandle<R>, reporter: Option<UsageRepo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::streaming::StreamingCommand;
+    use std::path::{Path, PathBuf};
     use std::sync::mpsc;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tauri::test::MockRuntime;
+
+    const RESTART_DIR_ENV: &str = "JAMURU_TEST_RESTART_DIR";
+
+    fn now_ms() -> u128 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    }
+
+    fn noted_at(dir: &Path, what: &str) -> u128 {
+        std::fs::read_to_string(dir.join(what))
+            .unwrap_or_else(|_| panic!("the app never {what}"))
+            .parse()
+            .unwrap()
+    }
+
+    fn act_as_the_app(dir: PathBuf, begin: impl FnOnce(AppHandle<MockRuntime>) + Send + 'static) {
+        if dir.join("launched").exists() {
+            std::fs::write(dir.join("started_again"), now_ms().to_string()).unwrap();
+            return;
+        }
+        std::fs::write(dir.join("launched"), "").unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(StreamingState::new());
+        let commands =
+            tauri::async_runtime::block_on(app.state::<StreamingState>().attach_session_for_test());
+        let handle = app.handle().clone();
+        std::thread::spawn(move || begin(handle));
+        if let Ok(StreamingCommand::Stop) = commands.recv_timeout(Duration::from_secs(10)) {
+            std::fs::write(dir.join("stopped_the_audio"), now_ms().to_string()).unwrap();
+            app.state::<StreamingState>().end_session_for_test();
+        }
+        std::thread::park_timeout(Duration::from_secs(40));
+        std::process::exit(3);
+    }
+
+    fn restarted_with_a_stuck_main_thread(
+        test: &str,
+        begin: impl FnOnce(AppHandle<MockRuntime>) + Send + 'static,
+    ) {
+        if let Some(dir) = std::env::var_os(RESTART_DIR_ENV) {
+            return act_as_the_app(PathBuf::from(dir), begin);
+        }
+        let dir = tempfile::tempdir().unwrap();
+
+        let old = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([test, "--exact", "--nocapture"])
+            .env(RESTART_DIR_ENV, dir.path())
+            .output()
+            .unwrap();
+
+        assert!(old.status.success(), "the old process: {old:?}");
+        let stopped = noted_at(dir.path(), "stopped_the_audio");
+        let started_again = noted_at(dir.path(), "started_again");
+        let waited = started_again.saturating_sub(stopped);
+        assert!(
+            (10_000..20_000).contains(&waited),
+            "the new instance started {waited} ms after the audio stopped"
+        );
+    }
+
+    #[test]
+    fn the_main_thread_does_not_restart_the_app_so_after_ten_seconds_a_new_one_starts_and_the_old_one_ends(
+    ) {
+        restarted_with_a_stuck_main_thread(
+            "restart::tests::the_main_thread_does_not_restart_the_app_so_after_ten_seconds_a_new_one_starts_and_the_old_one_ends",
+            |app| tauri::async_runtime::block_on(restart(&app)),
+        );
+    }
+
+    #[cfg(feature = "debug-tools")]
+    #[test]
+    fn the_debug_portal_restarts_the_app_stopping_the_audio_first() {
+        restarted_with_a_stuck_main_thread(
+            "restart::tests::the_debug_portal_restarts_the_app_stopping_the_audio_first",
+            |app| {
+                let answer = tauri::async_runtime::block_on(crate::rpc::dispatch(
+                    &app,
+                    crate::rpc::Portal::Debug,
+                    crate::rpc::Call {
+                        method: "debug.restart".to_string(),
+                        params: serde_json::Value::Null,
+                        window: None,
+                        timeout: Duration::from_secs(5),
+                    },
+                ));
+                assert_eq!(answer.unwrap(), serde_json::json!({ "restarting": true }));
+            },
+        );
+    }
 
     #[test]
     fn when_the_time_has_passed_the_action_runs() {

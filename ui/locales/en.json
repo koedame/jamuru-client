@@ -204,6 +204,11 @@
       "pan": "Pan",
       "volume": "Volume",
       "panLabel": "{{name}} pan",
+      "panValue": {
+        "left": "Left {{percent}}%",
+        "center": "Center",
+        "right": "Right {{percent}}%"
+      },
       "volumeLabel": "{{name}} volume"
     }
   },
@@ -609,7 +614,8 @@
     "unstable": "Unstable",
     "error": "Disconnected",
     "latency": "{{ms}}ms",
-    "deviceLatency": "in {{input}}ms / out {{output}}ms"
+    "deviceLatency": "in {{input}}ms / out {{output}}ms",
+    "readout": "Connection: {{status}}"
   },
   "preset": {
     "recommended": "Recommended"

@@ -8,13 +8,14 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import i18n from '../i18n';
 import en from '../../locales/en.json';
 import { setBackend, tauriBackend } from '../lib/backend';
 import { helperBackend, REMOTE_EVENT } from '../lib/helperBackend';
 import type { SessionSnapshot } from '../lib/tauri';
+import type { MixerSnapshot } from '../lib/tauri';
 import { presenceIdOf } from '../lib/presence';
 import { audioSettings } from '../components/SettingsPanel/audioSettingsFixture';
 import { HelperScreen } from './HelperScreen';
@@ -63,6 +64,7 @@ let own: string[];
 let helpedSettings = audioSettings();
 /** Whether the helped app says it took what the helper pointed at. */
 let presenceDelivered = true;
+let helpedMixer: MixerSnapshot;
 /** What the helped app answers `settings_change` with, or fails with. */
 let onChange: (params: Record<string, unknown>) => unknown;
 
@@ -82,6 +84,11 @@ beforeAll(async () => {
 beforeEach(() => {
   asked = [];
   own = [];
+  helpedMixer = {
+    revision: 1,
+    local: { volume: 80, pan: 0 },
+    peers: { 'aki-id': { volume: 80, pan: 0, muted: false } },
+  };
   helpedSettings = audioSettings({ revision: 1, buffer_size: 64 });
   presenceDelivered = true;
   onChange = () => audioSettings({ revision: 2, buffer_size: 128 });
@@ -114,6 +121,10 @@ beforeEach(() => {
         return 48000;
       case 'config_get_transmit_channels':
         return 2;
+      case 'mixer_get':
+      case 'mixer_set_peer_volume':
+      case 'mixer_set_peer_pan':
+        return helpedMixer;
       default:
         return undefined;
     }
@@ -185,6 +196,24 @@ describe('HelperScreen', () => {
     const panel = await screen.findByTestId('settings-help-panel');
     await waitFor(() => expect((panel.querySelector('#buffer-size') as HTMLSelectElement).value).toBe('64'));
     expect(askedOf('settings_get')).toHaveLength(1);
+  });
+
+  it.each([
+    ['devices-input-limiter-toggle', 'input_limiter'],
+    ['devices-output-limiter-toggle', 'output_limiter'],
+  ])('パネルで %s を切ったとき、%s の切り替えが相手のアプリへ送られること', async (testId, setting) => {
+    render(<HelperScreen />);
+    await screen.findByTestId('room-code');
+    fireEvent.click(screen.getByRole('button', { name: en.settings.title }));
+    await screen.findByTestId('settings-help-panel');
+
+    fireEvent.click(await screen.findByTestId(testId));
+
+    await waitFor(() =>
+      expect(askedOf('settings_change')).toEqual([
+        { method: 'settings_change', params: { change: { setting, enabled: false } } },
+      ])
+    );
   });
 
   it('パネルで設定を選んだとき、その 1 件が相手のアプリの settings_change として送られ、返った設定が出ること', async () => {
@@ -283,6 +312,47 @@ describe('HelperScreen', () => {
     }
   });
 
+  it('相手のメーターがすぐ返るとき、読み取りは 1 秒に 10 回を超えないこと', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const readAt: number[] = [];
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'help_call' && (args as { method: string }).method === 'streaming_status') readAt.push(Date.now());
+      return base(cmd, args);
+    });
+    try {
+      render(<HelperScreen />);
+      await screen.findByTestId('room-code');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(readAt.length).toBeGreaterThan(10);
+      const tooClose = readAt.slice(10).filter((at, i) => at - readAt[i] < 1000);
+      expect(tooClose).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('相手が録音しているとき、手伝う人の画面には録音のカードも通知も出さず、録音の状態を聞かないこと', async () => {
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'help_call' && (args as { method: string }).method === 'recording_status') {
+        asked.push({ method: 'recording_status', params: {} });
+        return { recording: true, seconds: 5, dropped_frames: 0, self_dropped_frames: 0, file_name: 'a.wav', last: null, peers: [] };
+      }
+      return base(cmd, args);
+    });
+    render(<HelperScreen />);
+    await screen.findByTestId('room-code');
+    await waitFor(() => expect(askedOf('streaming_status').length).toBeGreaterThan(1));
+
+    expect(screen.queryByTestId('recording-panel')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('recording-mark')).not.toBeInTheDocument();
+    expect(askedOf('recording_status')).toHaveLength(0);
+  });
+
   it('手伝いの画面を開いたとき、動きが相手にも見えていることが示され、相手の画面に届いたときだけ印が点くこと', async () => {
     presenceDelivered = false;
     render(<HelperScreen />);
@@ -357,5 +427,61 @@ describe('HelperScreen', () => {
     hear('help:presence', { hover: { id: 'no-such-part', x: 0.5, y: 0.5 }, focus: { id: 'nor-this', x: 0.5, y: 0.5 } });
 
     expect(screen.queryByTestId('presence-marks')).not.toBeInTheDocument();
+  });
+
+  const fader = (key: 'volumeLabel' | 'panLabel') =>
+    screen.findByLabelText(i18n.t(`mixer.channel.${key}`, { name: 'Aki' }));
+
+  it('手伝う人が相手のマイクのミュートを押したとき、相手のアプリへ streaming_set_mute が送られること', async () => {
+    render(<HelperScreen />);
+    const [own] = await screen.findAllByTestId('channel-strip');
+
+    fireEvent.click(within(own).getByTestId('channel-mute'));
+
+    await waitFor(() =>
+      expect(askedOf('streaming_set_mute').map((c) => c.params)).toEqual([{ muted: true }])
+    );
+  });
+
+  it('手伝う人が参加者の音量と左右の位置を動かしたとき、相手のアプリへその値が送られること', async () => {
+    render(<HelperScreen />);
+
+    fireEvent.change(await fader('volumeLabel'), { target: { value: '30' } });
+    fireEvent.change(await fader('panLabel'), { target: { value: '-40' } });
+
+    await waitFor(() =>
+      expect(askedOf('mixer_set_peer_volume').map((c) => c.params)).toEqual([{ peerId: 'aki-id', volume: 30 }])
+    );
+    await waitFor(() =>
+      expect(askedOf('mixer_set_peer_pan').map((c) => c.params)).toEqual([{ peerId: 'aki-id', pan: -40 }])
+    );
+  });
+
+  it('相手のアプリが音量と左右の位置の変化を知らせてきたとき、手伝う人の画面のフェーダーが追いつくこと', async () => {
+    render(<HelperScreen />);
+    await waitFor(async () => expect(await fader('volumeLabel')).toHaveValue('80'));
+
+    hear('mixer:changed', {
+      ...helpedMixer,
+      revision: 2,
+      peers: { 'aki-id': { volume: 55, pan: 35, muted: false } },
+    });
+
+    await waitFor(async () => expect(await fader('volumeLabel')).toHaveValue('55'));
+    expect(await fader('panLabel')).toHaveValue('35');
+  });
+
+  it('相手が部品にフォーカスしていると知らせてきたとき、その部品にフォーカスの枠が出ること', async () => {
+    render(<HelperScreen />);
+    const button = await screen.findByRole('button', { name: en.settings.title });
+    const id = presenceIdOf(button)!;
+    button.getBoundingClientRect = () =>
+      ({ left: 10, top: 20, width: 40, height: 30, right: 50, bottom: 50, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+
+    hear('help:presence', { hover: null, focus: { id, x: 0.5, y: 0.5 } });
+
+    const mark = await screen.findByTestId('presence-mark-focus');
+    expect(mark).toHaveStyle({ left: '10px', top: '20px', width: '40px', height: '30px' });
+    expect(screen.queryByTestId('presence-mark-hover')).not.toBeInTheDocument();
   });
 });

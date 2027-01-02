@@ -85,6 +85,21 @@ impl<'a> SessionScreen<'a> {
 
     // --- participants ---
 
+    pub fn visible_text(&self) -> DriverResult<String> {
+        self.element("body", "window").text()
+    }
+
+    pub fn participant_detail_toggle(&self) -> Element<'a> {
+        self.element(
+            "[data-testid='participant-toggle']",
+            "participant detail toggle",
+        )
+    }
+
+    pub fn participant_detail(&self) -> Element<'a> {
+        self.element("[data-testid='peer-link-dialog']", "participant detail")
+    }
+
     /// How many people the sidebar shows, including the user themselves.
     pub fn participant_count(&self) -> DriverResult<usize> {
         self.element("[data-testid='participant-list'] > li", "participant")
