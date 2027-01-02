@@ -9,8 +9,11 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::error::ProtocolError;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::{connect_async_with_config, tungstenite::Message};
+use tokio_tungstenite::{
+    connect_async_with_config, tungstenite::Error as WsError, tungstenite::Message,
+};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -516,6 +519,8 @@ pub const PING_TEXT: &str = "ping";
 /// What the server answers [`PING_TEXT`] with.
 pub const PONG_TEXT: &str = "pong";
 
+pub const REPLACED_CLOSE_REASON: &str = "Replaced by a newer connection of the same device";
+
 /// Rustls 0.23 requires exactly one process-wide default `CryptoProvider`
 /// and refuses to auto-select one when more than one crypto backend crate
 /// is linked in. Rather than depend on which backends happen to be linked
@@ -862,6 +867,11 @@ impl SignalingConnection {
                         )));
                     }
                 },
+                Some(Ok(Message::Close(Some(frame))))
+                    if frame.reason.as_str() == REPLACED_CLOSE_REASON =>
+                {
+                    return Err(NetworkError::Replaced);
+                }
                 Some(Ok(Message::Close(_))) | None => {
                     return Err(NetworkError::ConnectionClosed);
                 }
@@ -878,11 +888,13 @@ impl SignalingConnection {
 
     /// Close the connection
     pub async fn close(mut self) -> Result<(), NetworkError> {
-        self.ws_stream
-            .close(None)
-            .await
-            .map_err(|e| NetworkError::SignalingError(format!("Close failed: {}", e)))?;
-        Ok(())
+        match self.ws_stream.close(None).await {
+            Ok(())
+            | Err(WsError::ConnectionClosed)
+            | Err(WsError::AlreadyClosed)
+            | Err(WsError::Protocol(ProtocolError::SendAfterClosing)) => Ok(()),
+            Err(e) => Err(NetworkError::SignalingError(format!("Close failed: {}", e))),
+        }
     }
 }
 
@@ -1366,6 +1378,66 @@ mod tests {
             .await
             .err()
             .expect("the server refuses the connection")
+    }
+
+    async fn connection_the_server_closes_with(
+        reason: &'static str,
+    ) -> (SignalingConnection, NetworkError) {
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            ws.close(Some(CloseFrame {
+                code: CloseCode::Normal,
+                reason: reason.into(),
+            }))
+            .await
+            .unwrap();
+            while ws.next().await.is_some() {}
+        });
+        let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (ws_stream, _) = tokio_tungstenite::client_async(
+            format!("ws://{addr}/"),
+            tokio_tungstenite::MaybeTlsStream::Plain(stream),
+        )
+        .await
+        .unwrap();
+        let mut connection = SignalingConnection {
+            ws_stream,
+            last_heard: Instant::now(),
+        };
+        let error = connection.recv().await.unwrap_err();
+        (connection, error)
+    }
+
+    #[tokio::test]
+    async fn when_the_server_closes_because_the_same_device_joined_again_the_error_says_replaced() {
+        let (_, error) = connection_the_server_closes_with(REPLACED_CLOSE_REASON).await;
+
+        assert!(matches!(error, NetworkError::Replaced), "got {error:?}");
+    }
+
+    #[tokio::test]
+    async fn when_the_server_closes_for_another_reason_the_connection_is_just_closed() {
+        let (_, error) = connection_the_server_closes_with("Restarting").await;
+
+        assert!(
+            matches!(error, NetworkError::ConnectionClosed),
+            "got {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn when_the_server_has_already_closed_the_connection_closing_it_succeeds() {
+        let (connection, _) = connection_the_server_closes_with(REPLACED_CLOSE_REASON).await;
+
+        let closed = connection.close().await;
+
+        assert!(closed.is_ok(), "got {closed:?}");
     }
 
     #[tokio::test]

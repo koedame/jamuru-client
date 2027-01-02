@@ -363,6 +363,45 @@ async fn ほかの参加者の名前と通信先を端末に残さないこと()
 }
 
 #[tokio::test]
+async fn 同じ端末の別のjamuruが同じルームに入ったとき理由を画面へ渡して退室し入り直さないこと() {
+    let _alone = one_audio_session_at_a_time().await;
+    let server = FakeSignaling::start();
+    let jamuru = TheBox::start(&server);
+    jamuru.agree().await;
+    jamuru.done("create", json!({ "name": "box" })).await;
+    let code = jamuru.get("state").await["room"]["invite_code"]
+        .as_str()
+        .expect("an invite code")
+        .to_string();
+
+    let newer = Running::start(
+        jamuru.home.path(),
+        &[
+            "join-room",
+            "--server",
+            server.url(),
+            "--room",
+            &code,
+            "--chat-only",
+        ],
+    );
+    newer.wait_for("Joined room:").expect("the newer one joins");
+    let state = jamuru
+        .state_when("told that it was replaced", |state| {
+            state["replaced"] == true
+        })
+        .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    assert!(state["room"].is_null(), "{state}");
+    assert_eq!(
+        server.entering_messages().len(),
+        2,
+        "the replaced box should not enter the room again"
+    );
+}
+
+#[tokio::test]
 async fn サーバーに入室を断られたとき断られた理由を画面へ返すこと() {
     let _alone = one_audio_session_at_a_time().await;
     let server = FakeSignaling::start();

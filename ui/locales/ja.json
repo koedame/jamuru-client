@@ -675,6 +675,10 @@
       "notFound": {
         "title": "ルームが見つかりません",
         "message": "招待コードを確認してください。"
+      },
+      "replaced": {
+        "title": "ルームから退室しました",
+        "message": "同じ端末の別の jamuru が、このルームに参加しました。"
       }
     },
     "invite": {

@@ -22,6 +22,7 @@ export type ErrorCategory =
   | "room.full"
   | "room.password"
   | "room.notFound"
+  | "room.replaced"
   | "invite.invalidLink"
   | "update.installing"
   | "update.required"
@@ -191,6 +192,7 @@ const REFUSAL_CATEGORIES: Record<Exclude<RefusalCode, "unknown">, ErrorCategory>
   rate_limited: "server.rateLimited",
   update_required: "update.required",
   invalid_message: "server.invalidMessage",
+  replaced: "room.replaced",
 };
 
 export function formatRefusalForDisplay(

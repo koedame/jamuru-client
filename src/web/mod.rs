@@ -52,7 +52,7 @@ pub async fn serve(server: String, listen: SocketAddr, stand_ins: StandIns) -> R
         station: station.clone(),
         access,
     });
-    let watch = tokio::spawn(station.clone().watch_for_being_alone());
+    let watch = tokio::spawn(station.clone().watch_the_room());
     let connections = Arc::new(Connections::default());
     let stop = stop_signal()?;
     tokio::pin!(stop);

@@ -26,8 +26,8 @@ use jamjam::network::{
     with_mappings_seen, AddressCandidate, AudioMismatch, AudioVersions, CandidateOrigins,
     ConnectionStats, EnterError, EnterRequest, Entered, EntryFailure, Gathered, LatencyBreakdown,
     LinkClaim, LinkHealth, LinkIdentity, LinkSnapshot, LocalLatencyInfo, NetworkError,
-    PeerLatencyInfo, PortMapping, RoomEntry, RoomInfo, SignalingClient, SignalingConnection,
-    SignalingMessage, UpnpResult, CLOCK_SKEW_NOTICE_SECS,
+    PeerLatencyInfo, PortMapping, RefusalCode, RoomEntry, RoomInfo, SignalingClient,
+    SignalingConnection, SignalingMessage, UpnpResult, CLOCK_SKEW_NOTICE_SECS,
 };
 use uuid::Uuid;
 
@@ -1105,7 +1105,10 @@ async fn run_room_session(
     // Non-interactive: say one thing, wait for a reply, leave. Used by scripts
     // and smoke tests.
     if let Some(msg_to_send) = message {
-        let result = run_single_message(&backend, &mut rx_chat, &msg_to_send, timeout_secs).await;
+        let result = tokio::select! {
+            result = run_single_message(&backend, &mut rx_chat, &msg_to_send, timeout_secs) => result,
+            _ = backend.replaced.notified() => Err(NetworkError::Replaced.into()),
+        };
         driver.end().await;
         return result;
     }
@@ -1123,11 +1126,17 @@ async fn run_room_session(
     let mut sample = tokio::time::interval(Duration::from_secs(1));
     sample.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut stdin_open = true;
+    let mut outcome = Ok(());
     loop {
         let session_ends = connected_at
             .zip(run.duration)
             .map(|(at, seconds)| at + Duration::from_secs(seconds));
         tokio::select! {
+            _ = backend.replaced.notified() => {
+                println!();
+                outcome = Err(NetworkError::Replaced.into());
+                break;
+            }
             _ = tokio::signal::ctrl_c() => {
                 info!("Shutting down...");
                 break;
@@ -1219,7 +1228,7 @@ async fn run_room_session(
         }
     }
 
-    Ok(())
+    outcome
 }
 
 async fn open_room(
@@ -1292,6 +1301,7 @@ struct CliBackend {
     names: Mutex<HashMap<Uuid, String>>,
     /// Where what the others say goes
     chat: tokio::sync::mpsc::UnboundedSender<ChatLine>,
+    replaced: tokio::sync::Notify,
     /// None in a session without audio, and once it was finished
     audio: Mutex<Option<AudioSession>>,
     at_a_terminal: bool,
@@ -1315,6 +1325,7 @@ impl CliBackend {
             my_peer_id: Mutex::new(None),
             names: Mutex::new(HashMap::new()),
             chat,
+            replaced: tokio::sync::Notify::new(),
             audio: Mutex::new(None),
             at_a_terminal,
         }
@@ -1540,6 +1551,10 @@ impl Backend for CliBackend {
                     events.push(Polled::Room(RoomEvent::PeerLeft(peer_id)))
                 }
                 Ok(other) => events.push(Polled::Other(other)),
+                Err(NetworkError::Replaced) => {
+                    events.push(Polled::Room(RoomEvent::Replaced));
+                    break;
+                }
                 Err(e) => {
                     events.push(Polled::Room(RoomEvent::ConnectionLost(e.to_string())));
                     break;
@@ -1594,7 +1609,7 @@ impl Backend for CliBackend {
                     self.prompt();
                 }
             }
-            RoomEvent::ConnectionLost(_) => {}
+            RoomEvent::ConnectionLost(_) | RoomEvent::Replaced => {}
         }
     }
 
@@ -1715,7 +1730,11 @@ impl Backend for CliBackend {
         Ok(())
     }
 
-    fn announce(&self, _snapshot: &jamjam::network::room_session::Snapshot) {}
+    fn announce(&self, snapshot: &jamjam::network::room_session::Snapshot) {
+        if snapshot.error_code == Some(RefusalCode::Replaced) {
+            self.replaced.notify_one();
+        }
+    }
 }
 
 /// What one link looked like when it was asked about or ended

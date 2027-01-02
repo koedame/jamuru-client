@@ -14,17 +14,35 @@ use std::sync::{Arc, Mutex};
 use futures_util::{SinkExt, StreamExt};
 use jamjam::network::{
     AddressCandidate, AudioVersions, CandidateType, InviteCode, PeerInfo, SignalingMessage,
-    PING_TEXT, PONG_TEXT,
+    DEVICE_ID_HEADER, PING_TEXT, PONG_TEXT, REPLACED_CLOSE_REASON,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request, Response,
+};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
+
+struct ReadDevice<'a>(&'a mut String);
+
+impl Callback for ReadDevice<'_> {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        if let Some(value) = request.headers().get(DEVICE_ID_HEADER) {
+            *self.0 = value.to_str().unwrap_or_default().to_string();
+        }
+        Ok(response)
+    }
+}
 
 struct Member {
     info: PeerInfo,
     tx: UnboundedSender<SignalingMessage>,
+    device: String,
+    frames: UnboundedSender<Message>,
 }
 
 struct Room {
@@ -185,7 +203,8 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
         return;
     }
 
-    let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
+    let mut device = String::new();
+    let Ok(ws) = tokio_tungstenite::accept_hdr_async(stream, ReadDevice(&mut device)).await else {
         return;
     };
     let (mut sink, mut incoming) = ws.split();
@@ -252,6 +271,8 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
                     members: vec![Member {
                         info: new_peer(peer_id, peer_name, link_key, features),
                         tx: tx.clone(),
+                        device: device.clone(),
+                        frames: pong.clone(),
                     }],
                 });
                 me = Some((room_id.clone(), peer_id));
@@ -287,6 +308,7 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
                     });
                     continue;
                 };
+                replace_the_device(room, &device);
                 let peer_id = Uuid::new_v4();
                 let info = new_peer(peer_id, peer_name, link_key, features);
                 let peers: Vec<PeerInfo> = room
@@ -303,6 +325,8 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
                 room.members.push(Member {
                     info,
                     tx: tx.clone(),
+                    device: device.clone(),
+                    frames: pong.clone(),
                 });
                 me = Some((room.id.clone(), peer_id));
                 let _ = tx.send(SignalingMessage::RoomJoined {
@@ -372,11 +396,27 @@ async fn serve(mut stream: TcpStream, addr: SocketAddr, state: Arc<Mutex<State>>
     if let Some((room_id, peer_id)) = me {
         let mut state = state.lock().unwrap();
         if let Some(room) = state.rooms.iter_mut().find(|room| room.id == room_id) {
+            let before = room.members.len();
             room.members.retain(|member| member.info.id != peer_id);
-            tell_the_others(room, &peer_id, SignalingMessage::PeerLeft { peer_id });
+            if room.members.len() < before {
+                tell_the_others(room, &peer_id, SignalingMessage::PeerLeft { peer_id });
+            }
         }
     }
     writer.abort();
+}
+
+fn replace_the_device(room: &mut Room, device: &str) {
+    let Some(index) = room.members.iter().position(|m| m.device == device) else {
+        return;
+    };
+    let replaced = room.members.remove(index);
+    let _ = replaced.frames.send(Message::Close(Some(CloseFrame {
+        code: CloseCode::Normal,
+        reason: REPLACED_CLOSE_REASON.into(),
+    })));
+    let peer_id = replaced.info.id;
+    tell_the_others(room, &peer_id, SignalingMessage::PeerLeft { peer_id });
 }
 
 fn new_peer(id: Uuid, name: String, link_key: String, features: Vec<String>) -> PeerInfo {

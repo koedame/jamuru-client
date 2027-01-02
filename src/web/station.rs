@@ -93,6 +93,7 @@ pub struct Station {
     step: Mutex<Option<Step>>,
     agreed: AtomicBool,
     left_alone: AtomicBool,
+    replaced: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -100,6 +101,7 @@ pub struct State {
     terms_accepted: bool,
     step: Option<&'static str>,
     left_alone: bool,
+    replaced: bool,
     room: Option<RoomState>,
 }
 
@@ -201,6 +203,7 @@ impl Station {
             step: Mutex::new(None),
             agreed: AtomicBool::new(agreed),
             left_alone: AtomicBool::new(false),
+            replaced: AtomicBool::new(false),
         })
     }
 
@@ -258,6 +261,7 @@ impl Station {
         *lock(&self.step) = None;
         let room = entered.map_err(refused_entry)?;
         self.left_alone.store(false, Ordering::SeqCst);
+        self.replaced.store(false, Ordering::SeqCst);
         *lock(&self.room) = Some(Arc::new(room));
         Ok(())
     }
@@ -317,31 +321,34 @@ impl Station {
         Ok(())
     }
 
-    pub async fn watch_for_being_alone(self: Arc<Self>) {
+    pub async fn watch_the_room(self: Arc<Self>) {
         let mut check = tokio::time::interval(ALONE_CHECK_EVERY);
         loop {
             check.tick().await;
             let Some(room) = self.room() else {
                 continue;
             };
-            let others = room
-                .driver
-                .snapshot()
-                .room
-                .map_or(0, |view| view.participants.len());
+            let snapshot = room.driver.snapshot();
+            let replaced = snapshot.error_code == Some(RefusalCode::Replaced);
+            let others = snapshot.room.map_or(0, |view| view.participants.len());
             let now = Instant::now();
             let expired = {
                 let mut alone = lock(&room.alone);
                 alone.tick(others, now);
                 alone.remaining(now) == Some(Duration::ZERO)
             };
-            if expired {
-                let _flow = self.flow.lock().await;
-                if self.room().is_some_and(|held| Arc::ptr_eq(&held, &room)) {
+            if !replaced && !expired {
+                continue;
+            }
+            let _flow = self.flow.lock().await;
+            if self.room().is_some_and(|held| Arc::ptr_eq(&held, &room)) {
+                if replaced {
+                    self.replaced.store(true, Ordering::SeqCst);
+                } else {
                     tracing::info!("Nobody else has been in the room for too long: leaving");
                     self.left_alone.store(true, Ordering::SeqCst);
-                    self.close().await;
                 }
+                self.close().await;
             }
         }
     }
@@ -437,6 +444,7 @@ impl Station {
                 Step::Leaving => "leaving",
             }),
             left_alone: self.left_alone.load(Ordering::SeqCst),
+            replaced: self.replaced.load(Ordering::SeqCst),
             room: self.room().and_then(|room| room_state(&room)),
         }
     }

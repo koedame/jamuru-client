@@ -83,7 +83,7 @@ pub use signaling::{
     Gathered, InvalidInviteCode, InviteCode, PeerInfo, PeerPresence, RoomInfo, SignalingClient,
     SignalingConnection, SignalingMessage, DEVICE_ID_HEADER, DEVICE_PUBKEY_HEADER,
     DEVICE_SIGNATURE_HEADER, DEVICE_TIMESTAMP_HEADER, INVITE_URL_SCHEME, MAX_PEERS_PER_ROOM,
-    MAX_PEER_CANDIDATES, PEER_MESSAGE_FEATURE, PING_TEXT, PONG_TEXT,
+    MAX_PEER_CANDIDATES, PEER_MESSAGE_FEATURE, PING_TEXT, PONG_TEXT, REPLACED_CLOSE_REASON,
 };
 pub use stun::{StunClient, StunResult, DEFAULT_STUN_SERVERS};
 pub use transport::{bind_audio_std, bind_std, canonical_addr, IpFamilies, UdpTransport};

@@ -10,6 +10,7 @@ pub enum RefusalCode {
     RateLimited,
     UpdateRequired,
     InvalidMessage,
+    Replaced,
     Unknown,
 }
 
@@ -30,7 +31,7 @@ impl RefusalCode {
     pub fn is_final(self) -> bool {
         matches!(
             self,
-            Self::RoomNotFound | Self::UpdateRequired | Self::InvalidMessage
+            Self::RoomNotFound | Self::UpdateRequired | Self::InvalidMessage | Self::Replaced
         )
     }
 }

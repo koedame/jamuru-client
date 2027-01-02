@@ -676,6 +676,10 @@
       "notFound": {
         "title": "Room Not Found",
         "message": "Please check the invite code."
+      },
+      "replaced": {
+        "title": "You left the room",
+        "message": "Another jamuru on this device joined it."
       }
     },
     "invite": {

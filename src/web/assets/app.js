@@ -53,6 +53,7 @@ const TEXTS = {
     reconnect: "もう一度接続する",
     alone: (time) => `ほかに誰もいません。あと ${time} で退室します。`,
     leftAlone: "ひとりのまま 10 分たったので、自動で退室しました。",
+    replaced: "同じ端末の別の jamuru がルームに参加したため、退室しました。",
     reconnecting: "サーバーとの接続が切れました。つなぎ直しています。",
     reconnectFailed: "サーバーにつながりません。音声は、つながっている相手には届き続けます。",
     removed: "ルームから外れました。「退室する」を押してから、入り直してください。",
@@ -132,6 +133,7 @@ const TEXTS = {
     reconnect: "Reconnect",
     alone: (time) => `Nobody else is here. Leaving in ${time}.`,
     leftAlone: "The box left the room after 10 minutes alone.",
+    replaced: "Another jamuru on this device joined the room, so the box left it.",
     reconnecting: "Lost the connection to the server. Reconnecting.",
     reconnectFailed: "Cannot reach the server. Sound still goes to the people already connected.",
     removed: "The box is no longer in the room. Press Leave, then enter again.",
@@ -277,6 +279,7 @@ async function poll() {
 function drawLobby(state) {
   const busy = state.step !== null;
   $("left-alone").hidden = !state.left_alone;
+  $("replaced").hidden = !state.replaced;
   $("join").disabled = busy;
   $("create").disabled = busy;
   $("join").textContent = state.step === "joining" ? text.joining : text.join;

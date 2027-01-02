@@ -358,6 +358,7 @@ impl<R: Runtime> Backend for AppBackend<R> {
                 SignalingEvent::ConnectionLost { reason } => {
                     Some(Polled::Room(RoomEvent::ConnectionLost(reason)))
                 }
+                SignalingEvent::Replaced => Some(Polled::Room(RoomEvent::Replaced)),
                 other => Some(Polled::Other(other)),
             })
             .collect())
