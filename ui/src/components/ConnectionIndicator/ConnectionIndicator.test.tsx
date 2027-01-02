@@ -17,6 +17,7 @@ vi.mock('react-i18next', () => ({
         ms?: number;
         input?: number;
         output?: number;
+        status?: string;
         defaultValue?: string;
       }
     ) => {
@@ -35,6 +36,9 @@ vi.mock('react-i18next', () => ({
       }
       if (key === 'status.deviceLatency') {
         return `in ${options?.input}ms / out ${options?.output}ms`;
+      }
+      if (key === 'status.readout') {
+        return `Connection: ${options?.status}`;
       }
       return translations[key] || options?.defaultValue || key;
     },
@@ -88,6 +92,11 @@ describe('ConnectionIndicator', () => {
     it('displays latency when latencyMs is provided', () => {
       render(<ConnectionIndicator status="connected" latencyMs={15} />);
       expect(screen.getByText('(15ms)')).toBeInTheDocument();
+    });
+
+    it('displays a latency of zero when latencyMs is 0', () => {
+      render(<ConnectionIndicator status="connected" latencyMs={0} />);
+      expect(screen.getByText('(0ms)')).toBeInTheDocument();
     });
 
     it('does not display latency when latencyMs is undefined', () => {
@@ -193,13 +202,13 @@ describe('ConnectionIndicator', () => {
     it('has aria-label with status text', () => {
       render(<ConnectionIndicator status="connected" />);
       const element = screen.getByRole('status');
-      expect(element).toHaveAttribute('aria-label', 'Connected');
+      expect(element).toHaveAttribute('aria-label', 'Connection: Connected');
     });
 
     it('has aria-label with status and latency', () => {
       render(<ConnectionIndicator status="connected" latencyMs={15} />);
       const element = screen.getByRole('status');
-      expect(element).toHaveAttribute('aria-label', 'Connected (15ms)');
+      expect(element).toHaveAttribute('aria-label', 'Connection: Connected (15ms)');
     });
 
     it('icon is hidden from screen readers', () => {

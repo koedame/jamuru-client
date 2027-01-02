@@ -71,13 +71,31 @@ describe('report a problem in the settings panel', () => {
     await waitFor(() =>
       expect(calls).toContainEqual({
         command: 'report_problem_send',
-        args: { comment: '音が届きません' },
+        args: { comment: '音が届きません', log: LOG_TEXT },
       })
     );
     expect(await screen.findByTestId('diagnostics-report-problem')).toHaveTextContent(
       'Sent. Thank you.'
     );
   });
+
+  it.each([true, false])(
+    'usage reporting is %s, a report is sent and the setting is left as it was',
+    async (usage) => {
+      const calls = fakeBackend({ config_load: () => ({ usage_reporting: usage, buffer_size: 64 }) });
+      render(<SettingsPanelAdapter initialTab="diagnostics" />);
+      fireEvent.click(await screen.findByTestId('diagnostics-report-problem-start'));
+      await screen.findByTestId('diagnostics-report-problem-preview');
+
+      fireEvent.click(screen.getByTestId('diagnostics-report-problem-send'));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('diagnostics-report-problem')).toHaveTextContent('Sent. Thank you.')
+      );
+      expect(calls.filter((c) => c.command === 'report_problem_send')).toHaveLength(1);
+      expect(calls.some((c) => c.command === 'config_set_usage_reporting')).toBe(false);
+    }
+  );
 
   it('the send fails, the reason is shown and the comment is kept for a retry', async () => {
     fakeBackend({
@@ -107,6 +125,53 @@ describe('report a problem in the settings panel', () => {
     fireEvent.click(screen.getByTestId('diagnostics-report-problem-cancel'));
 
     expect(await screen.findByTestId('diagnostics-report-problem-start')).toBeInTheDocument();
+    expect(calls.some((c) => c.command === 'report_problem_send')).toBe(false);
+  });
+
+  it('the log grows after it was shown, every send carries the text on the screen', async () => {
+    let log = LOG_TEXT;
+    let refusals = 1;
+    const calls = fakeBackend({
+      report_problem_preview: () => log,
+      report_problem_send: () => {
+        if (refusals-- > 0) throw 'network error';
+      },
+    });
+    render(<SettingsPanelAdapter initialTab="diagnostics" />);
+    fireEvent.click(await screen.findByTestId('diagnostics-report-problem-start'));
+    const shown = (await screen.findByTestId('diagnostics-report-problem-preview')).textContent;
+    log = `${LOG_TEXT}\n[2026-09-27T12:00:05Z INFO jamuru] never shown`;
+
+    fireEvent.click(screen.getByTestId('diagnostics-report-problem-send'));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByTestId('diagnostics-report-problem-send'));
+    await waitFor(() =>
+      expect(screen.getByTestId('diagnostics-report-problem')).toHaveTextContent('Sent. Thank you.')
+    );
+
+    const sent = calls.filter((c) => c.command === 'report_problem_send').map((c) => c.args);
+    expect(sent).toEqual([
+      { comment: '', log: shown },
+      { comment: '', log: shown },
+    ]);
+  });
+
+  it('the log could not be read, trying again shows it before anything is sent', async () => {
+    let unreadable = true;
+    const calls = fakeBackend({
+      report_problem_preview: () => {
+        if (unreadable) throw 'could not read jamuru.log';
+        return LOG_TEXT;
+      },
+    });
+    render(<SettingsPanelAdapter initialTab="diagnostics" />);
+    fireEvent.click(await screen.findByTestId('diagnostics-report-problem-start'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not read jamuru.log');
+    unreadable = false;
+
+    fireEvent.click(screen.getByTestId('diagnostics-report-problem-send'));
+
+    expect(await screen.findByTestId('diagnostics-report-problem-preview')).toHaveTextContent(LOG_TEXT);
     expect(calls.some((c) => c.command === 'report_problem_send')).toBe(false);
   });
 });

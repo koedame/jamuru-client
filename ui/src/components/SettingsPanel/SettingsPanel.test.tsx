@@ -133,6 +133,34 @@ describe('SettingsPanel tabs', () => {
     expect(document.getElementById('buffer-size')).not.toBeNull();
   });
 
+  it('the Audio tab is chosen, both devices, both channel pairs and the delay estimate are there', () => {
+    render(<SettingsPanel {...baseProps} />);
+
+    open('Audio');
+
+    expect(document.getElementById('output-device')).not.toBeNull();
+    for (const channel of ['input-channel-l', 'input-channel-r', 'output-channel-l', 'output-channel-r']) {
+      expect(document.getElementById(channel)).not.toBeNull();
+    }
+    expect(document.querySelector('.latency-card')).not.toBeNull();
+  });
+
+  it('the launch before did not end cleanly, its report is in the Privacy tab and not in Troubleshooting', () => {
+    render(
+      <SettingsPanel
+        {...baseProps}
+        previousHang={{ stage: 'device_open', stalled_ms: 20000 }}
+        onSendPreviousHang={noop}
+      />
+    );
+
+    open('Privacy');
+    expect(screen.getByTestId('privacy-previous-hang')).toBeInTheDocument();
+
+    open('Troubleshooting');
+    expect(screen.queryByTestId('privacy-previous-hang')).not.toBeInTheDocument();
+  });
+
   it('no rows for the terms are given, there is no About tab', () => {
     render(<SettingsPanel {...baseProps} legal={undefined} />);
 

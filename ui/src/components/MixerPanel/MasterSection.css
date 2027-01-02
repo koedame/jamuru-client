@@ -69,9 +69,10 @@
   background: linear-gradient(
     to right,
     var(--color-meter-low) 0%,
-    var(--color-meter-low) 80%,
-    var(--color-meter-mid) 86%,
-    var(--color-meter-high) 90%,
+    var(--color-meter-low) 78%,
+    var(--color-meter-mid) 82%,
+    var(--color-meter-mid) 93%,
+    var(--color-meter-high) 97%,
     var(--color-meter-high) 100%
   );
 }

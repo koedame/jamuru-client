@@ -133,3 +133,43 @@ async fn a_message_from_the_signaling_server_is_larger_than_a_room_needs_ends_th
         .expect("the connection ends");
     assert!(message.is_err(), "a message of the size arrived");
 }
+
+/// A relay that announces a message of `declared` bytes and sends none of them
+async fn relay_announcing(declared: u64) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let scheme = ["w", "s"].concat();
+    let url = format!("{scheme}://{}/v1/remote/x", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let mut header = vec![0x81, 127];
+        header.extend_from_slice(&declared.to_be_bytes());
+        ws.get_mut().write_all(&header).await.unwrap();
+        std::future::pending::<()>().await;
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_message_announced_as_over_one_mebibyte_ends_the_connection_before_the_rest_is_read() {
+    let identity = DeviceIdentity::generate();
+    let url = relay_announcing(1024 * 1024 + 1).await;
+    let (_writer, mut reader) = connect_remote(&url, &identity).await.unwrap();
+
+    let received = tokio::time::timeout(Duration::from_secs(5), reader.recv_text())
+        .await
+        .expect("the connection ends with nothing of the message sent");
+
+    assert!(received.is_err(), "{received:?}");
+}
+
+#[tokio::test]
+async fn a_message_from_the_relay_of_exactly_one_mebibyte_arrives() {
+    let identity = DeviceIdentity::generate();
+    let url = relay_sending("x".repeat(1024 * 1024)).await;
+    let (_writer, mut reader) = connect_remote(&url, &identity).await.unwrap();
+
+    let received = reader.recv_text().await.unwrap().unwrap();
+
+    assert_eq!(received.len(), 1024 * 1024);
+}

@@ -809,13 +809,13 @@ fn a_cli_leaves_a_room_of_three_the_other_two_go_on_hearing_each_other() {
         .expect("the room should tell that the third left");
     // What the third sent is still in the play-out buffers for a moment
     std::thread::sleep(Duration::from_millis(2500));
-    let after_leaving = first.heard().0.len();
+    let after_leaving = [&first, &second].map(|member| member.heard().0.len());
     std::thread::sleep(Duration::from_millis(3000));
     let (heard_by_first, heard_by_second) = (first.heard(), second.heard());
     drop((first, second));
 
     for (me, heard) in [(0, &heard_by_first), (1, &heard_by_second)] {
-        let later = heard.after(after_leaving);
+        let later = heard.after(after_leaving[me]);
         let stays = 1 - me;
         let still = loudest(later, stays);
         assert!(

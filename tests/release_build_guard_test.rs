@@ -124,3 +124,54 @@ e2e-control = ["dep:axum"]
         vec!["custom-protocol".to_string(), "other".to_string()]
     );
 }
+
+fn release_workflow_lines() -> Vec<String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release.yml");
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("could not read {}: {}", path.display(), e))
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn the_release_workflow_turns_the_debug_features_on_for_a_tag_with_a_hyphen_only() {
+    let for_a_beta_only = "${{ contains(needs.prepare.outputs.tag, '-') && format(";
+    let lines = release_workflow_lines();
+
+    assert!(lines.iter().any(|line| line.contains("cargo tauri build")));
+    for line in lines {
+        let line = line.replace("check-debug-remote.sh", "");
+        let for_every_tag = line.split(for_a_beta_only).next().unwrap();
+        for feature in ["debug-remote", "debug-tools", "e2e-control"] {
+            assert!(!for_every_tag.contains(feature), "{line}");
+        }
+    }
+}
+
+#[test]
+fn the_release_workflow_puts_the_element_picker_in_the_screen_for_a_tag_with_a_hyphen_only() {
+    let settings: Vec<String> = release_workflow_lines()
+        .into_iter()
+        .filter(|line| line.contains("VITE_ELEMENT_GRAB"))
+        .collect();
+
+    assert_eq!(
+        settings,
+        ["VITE_ELEMENT_GRAB: ${{ contains(needs.prepare.outputs.tag, '-') && 'true' || '' }}"]
+    );
+}
+
+#[test]
+fn the_screen_loads_the_element_picker_only_in_development_or_when_the_build_asks_for_it() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/src/main.tsx");
+    let main = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("could not read {}: {}", path.display(), e));
+
+    assert_eq!(main.matches("lib/elementGrab").count(), 1);
+    assert!(main.contains(
+        "if (import.meta.env.DEV || import.meta.env.VITE_ELEMENT_GRAB === \"true\") {\n  void import(\"./lib/elementGrab\")"
+    ));
+}

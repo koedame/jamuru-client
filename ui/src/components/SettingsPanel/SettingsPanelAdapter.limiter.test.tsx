@@ -56,6 +56,27 @@ describe('the limiter switches in the settings panel', () => {
     expect(screen.getByTestId('devices-output-limiter-toggle')).toBeChecked();
   });
 
+  it('the Audio tab is open, the Limiter section comes last and says what each switch holds at 0 dBFS', async () => {
+    fakeBackend(audioSettings());
+    render(<SettingsPanelAdapter initialTab="devices" />);
+    const input = await screen.findByTestId('devices-input-limiter-toggle');
+    const output = screen.getByTestId('devices-output-limiter-toggle');
+
+    const headings = screen.getAllByRole('heading', { level: 2 });
+    const last = headings[headings.length - 1];
+
+    expect(last).toHaveTextContent('Limiter');
+    expect(last.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(input.closest('label')).toHaveTextContent(
+      'Input limiterKeeps the sound you send from going over 0 dBFS. Adds no delay'
+    );
+    expect(output.closest('label')).toHaveTextContent(
+      'Output limiterKeeps the sound you hear from going over 0 dBFS, even when everyone plays at once. Adds no delay'
+    );
+    const controls = document.querySelectorAll('.tab-content input, .tab-content select, .tab-content button');
+    expect(Array.from(controls).slice(-2)).toEqual([input, output]);
+  });
+
   it('the user switches the input limiter off, the app is asked for that one change and the panel shows it off', async () => {
     const calls = fakeBackend(audioSettings({ input_limiter: true, output_limiter: true }));
     render(<SettingsPanelAdapter initialTab="devices" />);

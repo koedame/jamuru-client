@@ -202,4 +202,47 @@ describe("buildElementReport of the app and its settings", () => {
     expect(report).toContain("in a room: false");
     expect(report).not.toContain("participants:");
   });
+
+  it("reports that a checkbox is checked and has the focus, when it is", () => {
+    const { getByRole } = render(<input type="checkbox" defaultChecked />);
+    getByRole("checkbox").focus();
+
+    const report = buildElementReport(getByRole("checkbox"), {});
+
+    expect(report).toContain("checked: true");
+    expect(report).toContain("focused: true");
+  });
+
+  it("reports that a checkbox is neither checked nor focused, when it is not", () => {
+    const { getByRole } = render(<input type="checkbox" />);
+
+    const report = buildElementReport(getByRole("checkbox"), {});
+
+    expect(report).toContain("checked: false");
+    expect(report).toContain("focused: false");
+  });
+
+  it("reports whether the element can be seen, its place and its size, when it is copied", () => {
+    const { getByRole } = render(<button style={{ display: "none" }}>Go</button>);
+    const button = getByRole("button", { hidden: true });
+    button.getBoundingClientRect = () => ({ x: 12, y: 34, width: 100, height: 40 }) as DOMRect;
+
+    const report = buildElementReport(button, {});
+
+    expect(report).toContain("visible: false");
+    expect(report).toContain("rect: x=12 y=34 w=100 h=40");
+  });
+
+  it("reports the address, the language, the viewport and the time, when an element is copied", () => {
+    document.documentElement.lang = "ja";
+    const { getByRole } = render(<button>Go</button>);
+
+    const report = buildElementReport(getByRole("button"), {});
+
+    document.documentElement.lang = "";
+    expect(report).toContain(`url: ${window.location.href}`);
+    expect(report).toContain("language: ja");
+    expect(report).toContain(`viewport: ${window.innerWidth}x${window.innerHeight}`);
+    expect(report).toMatch(/time: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+  });
 });

@@ -90,10 +90,6 @@ fn function_from_backtrace(backtrace: &str) -> Option<String> {
         if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        let ours = symbol.starts_with("jamjam::") || symbol.starts_with("jamjam_app_lib::");
-        if !ours || symbol.contains("::telemetry::") {
-            return None;
-        }
         let without_hash = match symbol.rsplit_once("::h") {
             Some((head, hash))
                 if hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()) =>
@@ -102,8 +98,54 @@ fn function_from_backtrace(backtrace: &str) -> Option<String> {
             }
             _ => symbol,
         };
-        Some(without_hash.to_string())
+        let name = plain_path(without_hash);
+        let ours = name.starts_with("jamjam::") || name.starts_with("jamjam_app_lib::");
+        (ours && !name.contains("::telemetry::")).then_some(name)
     })
+}
+
+fn plain_path(symbol: &str) -> String {
+    let (owner, rest) = match symbol.strip_prefix('<') {
+        Some(inner) => {
+            let end = closing_bracket(inner).unwrap_or(inner.len());
+            (&inner[..end], inner.get(end + 1..).unwrap_or(""))
+        }
+        None => ("", symbol),
+    };
+    let owner = without_generics(owner);
+    let owner = owner.split(" as ").next().unwrap_or("");
+    format!("{owner}{}", without_generics(rest))
+        .replace("::::", "::")
+        .trim_end_matches("::")
+        .to_string()
+}
+
+fn closing_bracket(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    let mut before = ' ';
+    for (at, c) in text.char_indices() {
+        let is_arrow = before == '-' && c == '>';
+        match c {
+            '<' => depth += 1,
+            '>' if is_arrow => {}
+            '>' if depth == 0 => return Some(at),
+            '>' => depth -= 1,
+            _ => {}
+        }
+        before = c;
+    }
+    None
+}
+
+fn without_generics(text: &str) -> String {
+    let mut kept = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        kept.push_str(&rest[..open]);
+        let inner = &rest[open + 1..];
+        rest = closing_bracket(inner).map_or("", |end| &inner[end + 1..]);
+    }
+    kept + rest
 }
 
 /// Makes a panic leave a crash record, while the reporter is on. The hook
@@ -174,6 +216,50 @@ mod tests {
             clean_function(&function).as_deref(),
             Some("jamjam::network::connection::poll::closure")
         );
+    }
+
+    #[test]
+    fn the_function_is_named_when_the_symbol_puts_its_type_in_brackets() {
+        for (symbol, expected) in [
+            (
+                "<jamjam::audio::Resampler>::process::<jamjam::cli::run::{{closure}}>",
+                "jamjam::audio::Resampler::process",
+            ),
+            (
+                "<jamjam::audio::Ring<f32> as core::ops::drop::Drop>::drop::h0123456789abcdef",
+                "jamjam::audio::Ring::drop",
+            ),
+            (
+                "<jamjam::audio::Tap<fn(u8) -> u8>>::push::{{closure}}",
+                "jamjam::audio::Tap::push::{{closure}}",
+            ),
+            (
+                "jamjam::audio::mix::<f32>::{{closure}}",
+                "jamjam::audio::mix::{{closure}}",
+            ),
+        ] {
+            assert_eq!(
+                function_from_backtrace(&format!("   3: {symbol}\n")).as_deref(),
+                Some(expected),
+                "{symbol}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_function_is_not_ours_when_our_name_is_only_a_type_argument() {
+        for symbol in [
+            "<core::option::Option<jamjam::audio::Ring>>::unwrap",
+            "core::ptr::drop_in_place::<jamjam::audio::Ring>",
+            "<alloc::vec::Vec<u8> as jamjam::audio::Sink>::push",
+            "<jamjam::telemetry::crash::Hook>::run::<u8>",
+        ] {
+            assert_eq!(
+                function_from_backtrace(&format!("   3: {symbol}\n")),
+                None,
+                "{symbol}"
+            );
+        }
     }
 
     #[test]

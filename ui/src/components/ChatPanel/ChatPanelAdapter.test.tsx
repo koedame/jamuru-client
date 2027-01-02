@@ -25,6 +25,7 @@ vi.mock("./ChatPanel", async () => {
 });
 
 import { ChatPanelAdapter } from "./ChatPanelAdapter";
+import { chatOpenLink } from "../../lib/tauri";
 
 const sample = (id: string, content: string) => ({
   id,
@@ -66,6 +67,16 @@ describe("ChatPanelAdapter", () => {
 
     expect(invokeMock.mock.calls.length).toBeGreaterThan(2);
     expect(seenMessages.length).toBe(before);
+  });
+
+  it("本文のリンクを押したとき、そのアドレスを開くようアプリに頼むこと", async () => {
+    invokeMock.mockResolvedValue([sample("m1", "https://example.com/a")]);
+    render(<ChatPanelAdapter connId={1} myPeerId="peer-a" />);
+    await flush();
+
+    fireEvent.click(screen.getByRole("link", { name: "https://example.com/a" }));
+
+    expect(chatOpenLink).toHaveBeenCalledWith("https://example.com/a");
   });
 
   it("送信に成功したとき、次の定期取得を待たずに自分のメッセージが表示されること", async () => {

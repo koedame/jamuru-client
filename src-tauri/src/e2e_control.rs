@@ -332,4 +332,23 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn the_control_channel_reaches_the_app_only_through_the_permission_table() {
+        let source = include_str!("e2e_control.rs");
+        let served = source.split("#[cfg(test)]").next().unwrap();
+
+        assert_eq!(served.matches("rpc::dispatch(").count(), 1);
+        for way_around in [
+            ".eval(",
+            "rpc::ui::",
+            "rpc::debug::",
+            "webview::",
+            "crate::session::",
+            "crate::streaming::",
+            "crate::settings::",
+        ] {
+            assert!(!served.contains(way_around), "{}", way_around);
+        }
+    }
 }

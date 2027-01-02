@@ -23,8 +23,14 @@ pub struct AudioDeviceId(pub String);
 /// Not the display name: on ALSA several devices share one name, so the name
 /// cannot pick a device.
 pub(crate) fn stable_device_id(device: &cpal::Device) -> Option<String> {
-    device.id().ok().map(|id| id.to_string())
+    device
+        .id()
+        .ok()
+        .map(|id| id.to_string())
+        .filter(|id| id != ALSA_CLOCKLESS_ID)
 }
+
+const ALSA_CLOCKLESS_ID: &str = "alsa:null";
 
 /// Name to show the user for a device
 pub(crate) fn display_name(device: &cpal::Device) -> Option<String> {
@@ -526,6 +532,18 @@ mod tests {
                 device
             );
         }
+    }
+
+    #[test]
+    fn a_device_without_a_clock_is_neither_listed_nor_opened() {
+        let null = AudioDeviceId("alsa:null".to_string());
+
+        let inputs = list_input_devices().unwrap_or_default();
+        let outputs = list_output_devices().unwrap_or_default();
+
+        assert!(!inputs.iter().chain(&outputs).any(|d| d.id == null));
+        assert!(resolve_input_device(Some(&null)).is_err());
+        assert!(resolve_output_device(Some(&null)).is_err());
     }
 
     #[test]
