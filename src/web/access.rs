@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::net::IpAddr;
 use std::path::Path;
@@ -25,9 +25,9 @@ pub struct Connection {
 }
 
 impl Connections {
-    pub fn open(self: &Arc<Self>, from: IpAddr) -> Option<Connection> {
+    pub fn open(self: &Arc<Self>, from: IpAddr, has_the_code: bool) -> Option<Connection> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        if open.values().sum::<usize>() >= MAX_CONNECTIONS {
+        if !has_the_code && open.values().sum::<usize>() >= MAX_CONNECTIONS {
             return None;
         }
         let from_there = open.entry(from).or_default();
@@ -64,6 +64,7 @@ pub enum Admission {
 pub struct Access {
     code: String,
     refused: Mutex<HashMap<IpAddr, Instant>>,
+    admitted: Mutex<HashSet<IpAddr>>,
 }
 
 impl Access {
@@ -77,11 +78,17 @@ impl Access {
         Self {
             code,
             refused: Mutex::new(HashMap::new()),
+            admitted: Mutex::new(HashSet::new()),
         }
     }
 
     pub fn code(&self) -> &str {
         &self.code
+    }
+
+    pub fn has_admitted(&self, from: IpAddr) -> bool {
+        let admitted = self.admitted.lock().unwrap_or_else(|e| e.into_inner());
+        admitted.contains(&from)
     }
 
     pub fn admit(&self, from: IpAddr, offered: Option<&str>) -> Admission {
@@ -98,6 +105,8 @@ impl Access {
             return Admission::TooSoon;
         }
         if normalized(offered) == self.code {
+            let mut admitted = self.admitted.lock().unwrap_or_else(|e| e.into_inner());
+            admitted.insert(from);
             return Admission::Admitted;
         }
         refused.insert(from, now);
@@ -163,25 +172,48 @@ mod tests {
         let greedy = IpAddr::from([192, 168, 1, 99]);
 
         let held: Vec<_> = (0..MAX_CONNECTIONS)
-            .filter_map(|_| connections.open(greedy))
+            .filter_map(|_| connections.open(greedy, false))
             .collect();
 
         assert_eq!(held.len(), MAX_CONNECTIONS_FROM_ONE_ADDRESS);
-        assert!(connections.open(phone()).is_some());
+        assert!(connections.open(phone(), false).is_some());
     }
 
     #[test]
     fn 接続が全部埋まっているときは断り終わった分はまた受けること() {
         let connections = Arc::new(Connections::default());
         let mut held: Vec<_> = (0..MAX_CONNECTIONS)
-            .filter_map(|n| connections.open(IpAddr::from([10, 0, 0, n as u8])))
+            .filter_map(|n| connections.open(IpAddr::from([10, 0, 0, n as u8]), false))
             .collect();
 
-        let refused = connections.open(phone()).is_none();
+        let refused = connections.open(phone(), false).is_none();
         held.pop();
 
         assert!(refused);
-        assert!(connections.open(phone()).is_some());
+        assert!(connections.open(phone(), false).is_some());
+    }
+
+    #[test]
+    fn コードを知らない端末が接続を埋めてもコードを通した端末は接続できること() {
+        let access = Access::with_code(CODE.to_string());
+        access.admit(phone(), Some(CODE));
+        let connections = Arc::new(Connections::default());
+        let _held: Vec<_> = (0..MAX_CONNECTIONS)
+            .filter_map(|n| connections.open(IpAddr::from([10, 0, 0, n as u8]), false))
+            .collect();
+
+        assert!(connections
+            .open(phone(), access.has_admitted(phone()))
+            .is_some());
+    }
+
+    #[test]
+    fn コードを間違えた端末はコードを通した端末として扱わないこと() {
+        let access = Access::with_code(CODE.to_string());
+
+        access.admit(phone(), Some("ZZZZ9999"));
+
+        assert!(!access.has_admitted(phone()));
     }
 
     #[test]

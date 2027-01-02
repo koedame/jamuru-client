@@ -69,7 +69,8 @@ pub async fn serve(server: String, listen: SocketAddr, stand_ins: StandIns) -> R
                         continue;
                     }
                 };
-                let Some(connection) = connections.open(peer.ip()) else {
+                let has_the_code = app.access.has_admitted(peer.ip());
+                let Some(connection) = connections.open(peer.ip(), has_the_code) else {
                     continue;
                 };
                 let app = app.clone();
