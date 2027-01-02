@@ -79,8 +79,9 @@ pub fn list_input_devices() -> Result<Vec<AudioDevice>, AudioError> {
             let id = stable_device_id(&device)?;
             let name = display_name(&device)?;
             let is_default = default_id.as_ref() == Some(&id);
-            let (sample_rates, channels) =
-                capabilities(device.supported_input_configs().into_iter().flatten());
+            let (sample_rates, channels) = listed_capabilities(&id, || {
+                device.supported_input_configs().into_iter().flatten()
+            });
             Some(AudioDevice {
                 id: AudioDeviceId(id),
                 is_bluetooth: is_bluetooth(&device, &name),
@@ -118,8 +119,9 @@ pub fn list_output_devices() -> Result<Vec<AudioDevice>, AudioError> {
             let id = stable_device_id(&device)?;
             let name = display_name(&device)?;
             let is_default = default_id.as_ref() == Some(&id);
-            let (sample_rates, channels) =
-                capabilities(device.supported_output_configs().into_iter().flatten());
+            let (sample_rates, channels) = listed_capabilities(&id, || {
+                device.supported_output_configs().into_iter().flatten()
+            });
             Some(AudioDevice {
                 id: AudioDeviceId(id),
                 is_bluetooth: is_bluetooth(&device, &name),
@@ -380,6 +382,31 @@ fn rate_to_open(
     nearest.unwrap_or(wanted)
 }
 
+/// Whether opening `id` starts the hardware under it. ALSA's sharing plugins
+/// (`dmix`, `dsnoop`, `dshare`) configure and start the device they share as
+/// soon as they are opened, and a driver whose devices share one codec can stop
+/// the stream already playing on another of them without reporting an error.
+fn starts_hardware_when_opened(id: &str) -> bool {
+    id.strip_prefix("alsa:")
+        .and_then(|pcm| pcm.split(':').next())
+        .is_some_and(|plugin| matches!(plugin, "dmix" | "dsnoop" | "dshare"))
+}
+
+/// The capabilities the list shows for `id`. `probe` opens the device, so it is
+/// not run where that would disturb audio already running: the list is made
+/// while a session plays. Such a device is listed like a busy one, which could
+/// not be asked either.
+fn listed_capabilities<I>(id: &str, probe: impl FnOnce() -> I) -> (Vec<u32>, Vec<u16>)
+where
+    I: IntoIterator<Item = cpal::SupportedStreamConfigRange>,
+{
+    if starts_hardware_when_opened(id) {
+        capabilities(std::iter::empty())
+    } else {
+        capabilities(probe())
+    }
+}
+
 /// Sample rates and channel counts offered by `configs`, the stream
 /// configurations of one direction of a device.
 ///
@@ -544,6 +571,45 @@ mod tests {
         assert!(!inputs.iter().chain(&outputs).any(|d| d.id == null));
         assert!(resolve_input_device(Some(&null)).is_err());
         assert!(resolve_output_device(Some(&null)).is_err());
+    }
+
+    #[test]
+    fn a_sharing_plugin_is_listed_without_being_opened() {
+        for id in [
+            "alsa:dmix:CARD=Codec,DEV=3",
+            "alsa:dsnoop:CARD=Codec,DEV=0",
+            "alsa:dshare:CARD=Codec,DEV=0",
+            "alsa:dmix",
+        ] {
+            let mut opened = false;
+            let (sample_rates, channels) = listed_capabilities(id, || {
+                opened = true;
+                Vec::new()
+            });
+
+            assert!(!opened, "{id} was opened to list it");
+            assert_eq!(sample_rates, [44100, 48000], "{id}");
+            assert!(channels.is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn any_other_device_is_asked_what_it_supports() {
+        for id in [
+            "alsa:hw:CARD=Codec,DEV=3",
+            "alsa:plughw:CARD=Codec,DEV=0",
+            "alsa:default",
+            "alsa:sysdefault:CARD=Codec",
+            "coreaudio:dmix",
+        ] {
+            let mut opened = false;
+            listed_capabilities(id, || {
+                opened = true;
+                Vec::new()
+            });
+
+            assert!(opened, "{id} was not asked");
+        }
     }
 
     #[test]
