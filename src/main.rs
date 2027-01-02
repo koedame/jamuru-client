@@ -31,6 +31,8 @@ use jamjam::network::{
 };
 use uuid::Uuid;
 
+mod web;
+
 #[derive(Parser)]
 #[command(name = "jamuru")]
 #[command(about = "Low-latency P2P audio communication for musicians")]
@@ -188,6 +190,36 @@ enum Commands {
         #[arg(long)]
         chat_only: bool,
     },
+
+    #[command(
+        about = "Run as a box without a screen: serve a page that a phone's browser on the same network opens to create or join a room, set volumes and leave"
+    )]
+    Serve {
+        #[arg(short, long, help = "jamuru server URL (e.g., https://example.com)")]
+        server: String,
+
+        #[arg(
+            long,
+            value_name = "ADDR:PORT",
+            default_value = "0.0.0.0:7878",
+            help = "Address and port the page is served on"
+        )]
+        listen: SocketAddr,
+
+        #[arg(
+            long,
+            value_name = "HZ",
+            help = "Send a sine tone of this frequency instead of capturing from a device"
+        )]
+        input_tone: Option<f32>,
+
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "Write what would be played to a file instead of an output device"
+        )]
+        output_file: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -219,8 +251,8 @@ enum PresetAction {
     },
 }
 
-fn setup_logging(verbose: bool) {
-    let level = if verbose { Level::DEBUG } else { Level::INFO };
+fn setup_logging(verbose: bool, quiet: Level) {
+    let level = if verbose { Level::DEBUG } else { quiet };
 
     let subscriber = FmtSubscriber::builder()
         .with_max_level(level)
@@ -376,18 +408,7 @@ fn set_devices(input: Option<String>, output: Option<String>) -> Result<()> {
         );
     }
 
-    let mut config = saved_config()?;
-
-    if let Some(name) = input {
-        let available = input_devices().map_err(anyhow::Error::msg)?;
-        config.input_device_id = resolve_device_choice(&name, &available, "input")?;
-    }
-    if let Some(name) = output {
-        let available = output_devices().map_err(anyhow::Error::msg)?;
-        config.output_device_id = resolve_device_choice(&name, &available, "output")?;
-    }
-
-    jamjam::config::save_config(&config).map_err(anyhow::Error::msg)?;
+    let config = save_device_choice(input.as_deref(), output.as_deref())?;
 
     println!(
         "input:  {}",
@@ -404,6 +425,25 @@ fn set_devices(input: Option<String>, output: Option<String>) -> Result<()> {
             .unwrap_or("(system default)")
     );
     Ok(())
+}
+
+fn save_device_choice(
+    input: Option<&str>,
+    output: Option<&str>,
+) -> Result<jamjam::config::AppConfig> {
+    let mut config = saved_config()?;
+
+    if let Some(name) = input {
+        let available = input_devices().map_err(anyhow::Error::msg)?;
+        config.input_device_id = resolve_device_choice(name, &available, "input")?;
+    }
+    if let Some(name) = output {
+        let available = output_devices().map_err(anyhow::Error::msg)?;
+        config.output_device_id = resolve_device_choice(name, &available, "output")?;
+    }
+
+    jamjam::config::save_config(&config).map_err(anyhow::Error::msg)?;
+    Ok(config)
 }
 
 /// What `devices set` saves for `wanted`: nothing for the default keyword,
@@ -477,6 +517,19 @@ fn list_presets() -> Result<()> {
 
 /// Saves the preset both the CLI and the GUI start from.
 fn use_preset(name: &str) -> Result<()> {
+    let preset = save_preset_choice(name)?;
+
+    println!(
+        "preset: {} ({} samples/frame, {} jitter frame(s), {:.2}ms designed at 48kHz)",
+        preset.name(),
+        preset.frame_size(),
+        preset.jitter_buffer_frames(),
+        preset.designed_app_latency_ms(48000)
+    );
+    Ok(())
+}
+
+fn save_preset_choice(name: &str) -> Result<AudioPreset> {
     let preset = AudioPreset::from_name(name).ok_or_else(|| {
         anyhow::anyhow!(
             "unknown preset {:?}. `jamuru preset list` shows the available ones",
@@ -490,15 +543,7 @@ fn use_preset(name: &str) -> Result<()> {
     // at a frame size this preset never chose.
     config.buffer_size = preset.frame_size();
     jamjam::config::save_config(&config).map_err(anyhow::Error::msg)?;
-
-    println!(
-        "preset: {} ({} samples/frame, {} jitter frame(s), {:.2}ms designed at 48kHz)",
-        preset.name(),
-        preset.frame_size(),
-        preset.jitter_buffer_frames(),
-        preset.designed_app_latency_ms(48000)
-    );
-    Ok(())
+    Ok(preset)
 }
 
 struct Untrusted<'a>(&'a str);
@@ -1037,30 +1082,23 @@ async fn run_room_session(
         RoomEntry::Create { room_name } => room_name.clone(),
         RoomEntry::Join { .. } => String::new(),
     };
-    let backend = Arc::new(CliBackend::new(server, peer_name.clone(), room_name, chat));
+    let backend = Arc::new(CliBackend::new(
+        server,
+        peer_name.clone(),
+        room_name,
+        chat,
+        true,
+    ));
 
-    // Audio setup happens before any peer is known: the socket has to be bound and published for
-    // the *other* side to have somewhere to send to.
     let probe = settings.input_bursts.then(|| Arc::new(BurstProbe::new()));
-    if chat_only {
+    let audio = if chat_only {
         println!("\n📝 Chat-only mode (no audio)");
+        None
     } else {
         print_audio_settings(&settings);
-        let session =
-            AudioSession::start(&settings, backend.identity.clone(), probe.clone()).await?;
-        *backend.audio() = Some(session);
-    }
-
-    let driver = Driver::new(
-        Arc::new(RoomSession::new(Timing::default())),
-        backend.clone(),
-    );
-    driver.connect_afresh().await.map_err(anyhow::Error::msg)?;
-    match entry {
-        RoomEntry::Create { .. } => driver.create().await,
-        RoomEntry::Join { room_id } => driver.join(room_id).await,
-    }
-    .map_err(anyhow::Error::msg)?;
+        Some(&settings)
+    };
+    let driver = open_room(backend.clone(), entry, audio, probe.clone()).await?;
     let entered_at = Instant::now();
     let mut observed = Observed::default();
 
@@ -1163,10 +1201,7 @@ async fn run_room_session(
         }
     }
 
-    let session = backend.audio().take();
-    if let Some(session) = session {
-        let reports = session.finish().await;
-
+    if let Some(reports) = close_room(&backend, &driver).await {
         if let Some(path) = &run.report_json {
             let round_trip =
                 probe.map(|probe| probe.report(Duration::from_millis(run.echo_delay_ms)));
@@ -1184,8 +1219,49 @@ async fn run_room_session(
         }
     }
 
-    driver.end().await;
     Ok(())
+}
+
+async fn open_room(
+    backend: Arc<CliBackend>,
+    entry: RoomEntry,
+    audio: Option<&AudioSettings>,
+    probe: Option<Arc<BurstProbe>>,
+) -> Result<Driver<CliBackend>> {
+    // Audio setup happens before any peer is known: the socket has to be bound and published for
+    // the *other* side to have somewhere to send to.
+    if let Some(settings) = audio {
+        let session = AudioSession::start(settings, backend.identity.clone(), probe).await?;
+        *backend.audio() = Some(session);
+    }
+
+    let driver = Driver::new(
+        Arc::new(RoomSession::new(Timing::default())),
+        backend.clone(),
+    );
+    let entered = match driver.connect_afresh().await {
+        Ok(_) => match entry {
+            RoomEntry::Create { .. } => driver.create().await,
+            RoomEntry::Join { room_id } => driver.join(room_id).await,
+        },
+        Err(e) => Err(e),
+    };
+    if let Err(message) = entered {
+        let code = driver.snapshot().error_code;
+        close_room(&backend, &driver).await;
+        return Err(anyhow::Error::msg(EntryFailure { code, message }));
+    }
+    Ok(driver)
+}
+
+async fn close_room(backend: &CliBackend, driver: &Driver<CliBackend>) -> Option<Vec<LinkSummary>> {
+    let session = backend.audio().take();
+    let reports = match session {
+        Some(session) => Some(session.finish(backend.at_a_terminal).await),
+        None => None,
+    };
+    driver.end().await;
+    reports
 }
 
 fn print_prompt() {
@@ -1218,6 +1294,7 @@ struct CliBackend {
     chat: tokio::sync::mpsc::UnboundedSender<ChatLine>,
     /// None in a session without audio, and once it was finished
     audio: Mutex<Option<AudioSession>>,
+    at_a_terminal: bool,
 }
 
 impl CliBackend {
@@ -1226,6 +1303,7 @@ impl CliBackend {
         peer_name: String,
         room_name: String,
         chat: tokio::sync::mpsc::UnboundedSender<ChatLine>,
+        at_a_terminal: bool,
     ) -> Self {
         Self {
             server,
@@ -1238,6 +1316,41 @@ impl CliBackend {
             names: Mutex::new(HashMap::new()),
             chat,
             audio: Mutex::new(None),
+            at_a_terminal,
+        }
+    }
+
+    fn print_room(&self, entered: &Entered) {
+        if entered.created {
+            println!("\nRoom created: {}", entered.room_id);
+        } else {
+            println!("\nJoined room: {}", entered.room_id);
+        }
+        println!("Invite code:  {}", entered.invite_code);
+        if entered.created {
+            println!(
+                "Others join with:\n  jamuru join-room --server {} --room {}",
+                self.server, entered.invite_code
+            );
+        }
+        println!("Your peer ID: {}", entered.peer_id);
+        if !entered.created {
+            println!("\nPeers in room ({}):", entered.peers.len());
+            for peer in &entered.peers {
+                println!(
+                    "  - {} (id: {}, addr: {:?}){}",
+                    Untrusted(&peer.name),
+                    peer.id,
+                    peer.get_sorted_candidates().first(),
+                    audio_note(peer.audio)
+                );
+            }
+        }
+    }
+
+    fn prompt(&self) {
+        if self.at_a_terminal {
+            print_prompt();
         }
     }
 
@@ -1325,30 +1438,8 @@ impl CliBackend {
                 .iter()
                 .map(|peer| (peer.id, peer.name.clone())),
         );
-        if entered.created {
-            println!("\nRoom created: {}", entered.room_id);
-        } else {
-            println!("\nJoined room: {}", entered.room_id);
-        }
-        println!("Invite code:  {}", entered.invite_code);
-        if entered.created {
-            println!(
-                "Others join with:\n  jamuru join-room --server {} --room {}",
-                self.server, entered.invite_code
-            );
-        }
-        println!("Your peer ID: {}", entered.peer_id);
-        if !entered.created {
-            println!("\nPeers in room ({}):", entered.peers.len());
-            for peer in &entered.peers {
-                println!(
-                    "  - {} (id: {}, addr: {:?}){}",
-                    Untrusted(&peer.name),
-                    peer.id,
-                    peer.get_sorted_candidates().first(),
-                    audio_note(peer.audio)
-                );
-            }
+        if self.at_a_terminal {
+            self.print_room(&entered);
         }
         Ok(entered)
     }
@@ -1485,19 +1576,23 @@ impl Backend for CliBackend {
         match event {
             RoomEvent::PeerJoined(peer) => {
                 self.names().insert(peer.id, peer.name.clone());
-                println!(
-                    "\n📥 {} joined the room{}",
-                    Untrusted(&peer.name),
-                    audio_note(peer.audio)
-                );
-                print_prompt();
+                if self.at_a_terminal {
+                    println!(
+                        "\n📥 {} joined the room{}",
+                        Untrusted(&peer.name),
+                        audio_note(peer.audio)
+                    );
+                    self.prompt();
+                }
             }
             RoomEvent::PeerUpdated(peer) => {
                 self.names().insert(peer.id, peer.name.clone());
             }
             RoomEvent::PeerLeft(peer_id) => {
-                println!("\n📤 Peer {} left the room", peer_id);
-                print_prompt();
+                if self.at_a_terminal {
+                    println!("\n📤 Peer {} left the room", peer_id);
+                    self.prompt();
+                }
             }
             RoomEvent::ConnectionLost(_) => {}
         }
@@ -1587,11 +1682,13 @@ impl Backend for CliBackend {
         let Some(session) = audio.as_mut() else {
             return Ok(());
         };
-        println!(
-            "\nConnecting to {} ({} address candidate(s))...",
-            Untrusted(&name),
-            candidates.len()
-        );
+        if self.at_a_terminal {
+            println!(
+                "\nConnecting to {} ({} address candidate(s))...",
+                Untrusted(&name),
+                candidates.len()
+            );
+        }
         session
             .link(
                 peer,
@@ -1948,8 +2045,7 @@ impl AudioSession {
         }
     }
 
-    /// Stops the audio, closes every link and prints what each looked like.
-    async fn finish(self) -> Vec<LinkSummary> {
+    async fn finish(self, print: bool) -> Vec<LinkSummary> {
         let Self {
             controls,
             thread,
@@ -1966,8 +2062,10 @@ impl AudioSession {
             port_mapping.close().await;
         }
         let reports = summaries(&names, controls.shared.ended_reports(), os_periods_us);
-        for report in &reports {
-            print_link_stats(report, &settings);
+        if print {
+            for report in &reports {
+                print_link_stats(report, &settings);
+            }
         }
         reports
     }
@@ -2072,7 +2170,11 @@ fn main() -> Result<()> {
 async fn run() -> Result<()> {
     let cli = Cli::parse();
 
-    setup_logging(cli.verbose);
+    let quiet = match cli.command {
+        Commands::Serve { .. } => Level::WARN,
+        _ => Level::INFO,
+    };
+    setup_logging(cli.verbose, quiet);
 
     match cli.command {
         Commands::Devices { action } => match action {
@@ -2122,6 +2224,22 @@ async fn run() -> Result<()> {
                 message,
                 timeout,
                 chat_only,
+            )
+            .await?;
+        }
+        Commands::Serve {
+            server,
+            listen,
+            input_tone,
+            output_file,
+        } => {
+            web::serve(
+                server,
+                listen,
+                web::StandIns {
+                    input_tone,
+                    output_file,
+                },
             )
             .await?;
         }
