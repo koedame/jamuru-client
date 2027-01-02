@@ -711,20 +711,15 @@ impl StreamingState {
     }
 
     /// What went wrong with the audio received from each participant in this
-    /// session, or the last one, and when, in the order the links were
-    /// opened. Empty before any session has opened a link.
+    /// session, or the last one, and when: the links that ended (the latest
+    /// ones), then the running ones. Empty before any session has opened a link.
     #[cfg(feature = "debug-tools")]
     pub(crate) fn flight_reports(&self) -> Vec<(Uuid, jamjam::audio::FlightReport)> {
         self.shared
-            .flights
-            .read()
-            .map(|flights| {
-                flights
-                    .iter()
-                    .map(|(peer, flight)| (*peer, flight.report()))
-                    .collect()
-            })
-            .unwrap_or_default()
+            .flight_records()
+            .into_iter()
+            .map(|(peer, flight)| (peer, flight.report()))
+            .collect()
     }
 
     /// Stands in for the audio thread: a link to `peer` in `state`

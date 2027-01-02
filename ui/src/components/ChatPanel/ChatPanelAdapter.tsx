@@ -14,6 +14,7 @@ import {
   type ChatMessage as TauriChatMessage,
   type Reaction as TauriReaction,
 } from "../../lib/tauri";
+import { pollEvery } from "../../lib/polling";
 
 // LocalStorage key for recent emojis
 const RECENT_EMOJIS_KEY = "chatPanel:recentEmojis";
@@ -136,8 +137,7 @@ function ChatPanelAdapterImpl({
     pollMessages();
 
     // Poll every 500ms
-    const interval = setInterval(pollMessages, 500);
-    return () => clearInterval(interval);
+    return pollEvery(500, pollMessages);
   }, [connId, fetchMessages]);
 
   // Rejects when the message could not be sent, so the input keeps the text

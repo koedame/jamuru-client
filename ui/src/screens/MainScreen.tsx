@@ -104,6 +104,7 @@ import {
 import { JOIN_WINDOW_SIZE, MIXER_WINDOW_SIZE, JOIN_MIN_SIZE, MIXER_MIN_SIZE } from "../lib/windowSizes";
 
 import "./MainScreen.css";
+import { pollEvery } from "../lib/polling";
 
 /** How long the "buffer size adjusted" notice stays up. */
 const DELAY_NOTICE_MS = 5000;
@@ -674,9 +675,7 @@ export function MainScreen({ onSettingsClick, onCheckConnectionClick, helper }: 
     // Initial poll
     pollStats();
 
-    const interval = setInterval(pollStats, METER_INTERVAL_MS);
-
-    return () => clearInterval(interval);
+    return pollEvery(METER_INTERVAL_MS, pollStats);
   }, [phase, helping]);
 
   // Handle settings click

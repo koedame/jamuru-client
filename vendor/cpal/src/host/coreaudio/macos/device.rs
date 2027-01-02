@@ -1,3 +1,4 @@
+// Modified from cpal 0.18.2 by the jamuru project. See vendor/README.md for the changes.
 use std::{
     fmt,
     mem::{self, size_of},

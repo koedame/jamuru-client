@@ -38,7 +38,10 @@ version given up on is remembered.
     scripts/update-drill.py run --a drill/a --b drill/b
 
 On Linux the AppImages unpack themselves and run, unless `--fuse` has them
-mounted as on a person's desktop (it needs /dev/fuse and fusermount).
+mounted as on a person's desktop (it needs /dev/fuse and fusermount). There
+each scenario has a home and a session bus of its own, so several run side by
+side (it needs dbus-daemon): most of a scenario is waiting. On macOS and
+Windows they share the app's own places and run one after another.
 
 B is always this source. When A is the release before, what A and B say to
 each other (the records in `update/`, the signal that B has started) is what
@@ -57,6 +60,7 @@ only on a machine that is thrown away afterwards (CI).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import http.server
 import json
@@ -72,6 +76,8 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -80,11 +86,12 @@ VERSION_A = "0.0.1"
 VERSION_B = "0.0.2"
 DEFAULT_PORT = 18765
 # What a version that can keep the one before it is put through, and what one
-# that cannot (a release made before) is.
-SCENARIOS = ("good", "crash", "hang", "never-runs", "crash-on-screen", "unwatched")
+# that cannot (a release made before) is. The longest first, so that the ones
+# that run side by side end at about the same time.
+SCENARIOS = ("hang", "never-runs", "crash-on-screen", "crash", "good", "unwatched")
 SCENARIOS_WITHOUT_KEEPING = ("plain",)
-# The scenarios do not depend on each other, so CI runs them as two jobs
-# (--part 1 and --part 2) side by side. The two parts take about as long as
+# The scenarios do not depend on each other, so a release runs them as two
+# jobs (--part 1 and --part 2) side by side. The two parts take about as long as
 # each other, and together they are every scenario (checked below); the
 # release made before has only "plain", which part 1 takes.
 PARTS = {
@@ -113,10 +120,18 @@ NO_REINSTALL_WATCH = 40
 # How long the version kept must stay up once its screen is: past the 10 s a
 # new version's screen must stay up to count as started.
 STAYS_UP = 20
+SIDE_BY_SIDE = 3 if sys.platform == "linux" else 1
+PRINTING = threading.Lock()
+
+
+def show(*lines: str) -> None:
+    """Prints the lines together, whatever another scenario prints meanwhile."""
+    with PRINTING:
+        print(*lines, sep="\n", flush=True)
 
 
 def say(line: str) -> None:
-    print(f"[drill {datetime.now().strftime('%H:%M:%S')}] {line}", flush=True)
+    show(f"[drill {datetime.now().strftime('%H:%M:%S')}] {line}")
 
 
 class DrillFailed(Exception):
@@ -351,12 +366,39 @@ class Offer:
 # --- the app ----------------------------------------------------------------
 
 
+@contextlib.contextmanager
+def session_bus(home: Path) -> Iterator[dict[str, str]]:
+    """What the app is told to reach a session bus of its own, on Linux: a
+    second copy of the app on the same bus hands over to the first and exits
+    (src-tauri/src/single_instance.rs)."""
+    if sys.platform != "linux":
+        yield {}
+        return
+    bus = subprocess.Popen(
+        ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+        env={**os.environ, "HOME": str(home)},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        address = bus.stdout.readline().strip()
+        if not address:
+            raise DrillFailed("dbus-daemon gave no address")
+        yield {"DBUS_SESSION_BUS_ADDRESS": address}
+    finally:
+        bus.kill()
+        bus.wait()
+        bus.stdout.close()
+
+
 class App:
-    def __init__(self, places: Places, builds: Builds, work: Path, fuse: bool):
+    def __init__(self, places: Places, builds: Builds, work: Path, fuse: bool, bus: dict[str, str]):
         self.places = places
         self.builds = builds
         self.work = work
         self.fuse = fuse
+        self.bus = bus
         self.run_id = uuid.uuid4().hex
         self.output = work / "app-output.log"
 
@@ -372,6 +414,7 @@ class App:
             env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
         # Every process of this drill carries this, to be found and ended.
         env["JAMJAM_UPDATE_DRILL_RUN"] = self.run_id
+        env.update(self.bus)
         return env
 
     def install_a(self) -> None:
@@ -567,7 +610,7 @@ def fresh(places: Places, app: App, info: Info) -> None:
     app.install_a()
 
 
-def run_scenario(name: str, places: Places, app: App, offer: Offer, info: Info) -> None:
+def run_scenario(name: str, places: Places, app: App, info: Info) -> None:
     say(f"scenario {name}")
     look = Look(places)
     fresh(places, app, info)
@@ -580,8 +623,6 @@ def run_scenario(name: str, places: Places, app: App, offer: Offer, info: Info) 
         told.unlink(missing_ok=True)
     else:
         told.write_text(f"{VERSION_B}:{name}", encoding="utf-8")
-    offer.publish(reports_started=name != "unwatched")
-    offer.requests.clear()
     app.start()
     wait_for("A starts", 60, lambda: look.starts(VERSION_A) >= 1)
 
@@ -680,6 +721,45 @@ def expect(condition: bool, what: str) -> None:
         raise DrillFailed(f"expected: {what}")
 
 
+def passes(name: str, work: Path, builds: Builds, offer: Offer, info: Info, fuse: bool) -> bool:
+    """Runs one scenario, and shows what there is to see when it fails."""
+    if sys.platform == "linux":
+        work = work / name
+        home = work / "home"
+        home.mkdir(parents=True)
+    else:
+        home = Path.home()
+    places = Places.of(home, work)
+    with session_bus(home) as bus:
+        app = App(places, builds, work, fuse, bus)
+        try:
+            run_scenario(name, places, app, info)
+        except DrillFailed as e:
+            say(f"scenario {name}: FAILED: {e}")
+            show(
+                f"=== scenario {name}",
+                Look(places).report(),
+                "--- requests to the offer, of every scenario running",
+                *offer.requests[-20 * SIDE_BY_SIDE :],
+                "--- app output (end)",
+                read(app.output)[-4000:],
+            )
+            return False
+        finally:
+            app.end_all()
+    return True
+
+
+def offered_the_same(names: tuple[str, ...]) -> list[tuple[str, ...]]:
+    """The scenarios in groups that one release can be offered to: "unwatched"
+    is the one whose latest.json says something else."""
+    groups = (
+        tuple(n for n in names if n != "unwatched"),
+        tuple(n for n in names if n == "unwatched"),
+    )
+    return [group for group in groups if group]
+
+
 def run(args: argparse.Namespace) -> int:
     if sys.platform in ("darwin", "win32") and os.environ.get("CI") != "true":
         print(
@@ -691,19 +771,15 @@ def run(args: argparse.Namespace) -> int:
     # Without a symlink on the way: the updater does not replace an app whose
     # path has one, as the temporary folder's has on macOS (/var).
     work = Path(tempfile.mkdtemp(prefix="update-drill-")).resolve()
-    if sys.platform in ("darwin", "win32"):
-        home = Path.home()
-    else:
-        home = work / "home"
-        home.mkdir()
+    if sys.platform == "linux" and not shutil.which("dbus-daemon"):
+        print("the drill needs dbus-daemon", file=sys.stderr)
+        return 2
     if args.fuse and not (
         Path("/dev/fuse").exists() and (shutil.which("fusermount3") or shutil.which("fusermount"))
     ):
         print("--fuse needs /dev/fuse and fusermount3 or fusermount", file=sys.stderr)
         return 2
-    places = Places.of(home, work)
     builds = Builds.of(Path(args.a), Path(args.b))
-    app = App(places, builds, work, args.fuse)
     offer = Offer(builds, args.port, work)
     info = Info.of(Path(args.a))
     say(f"A {VERSION_A}: {builds.a_package} (made from {info.source}; it " + ("keeps" if info.keeps_previous else "cannot keep") + " the version it replaces)")
@@ -717,17 +793,15 @@ def run(args: argparse.Namespace) -> int:
         if args.part:
             names = tuple(n for n in names if n in PARTS[args.part])
             say(f"part {args.part} of {len(PARTS)}: " + (", ".join(names) or "no scenario of this build"))
-        for name in names:
-            try:
-                run_scenario(name, places, app, offer, info)
-            except DrillFailed as e:
-                failed.append(name)
-                say(f"scenario {name}: FAILED: {e}")
-                print(Look(places).report(), flush=True)
-                print("--- requests to the offer", *offer.requests[-20:], sep="\n", flush=True)
-                print("--- app output (end)", read(app.output)[-4000:], sep="\n", flush=True)
+        for group in offered_the_same(tuple(dict.fromkeys(names))):
+            offer.publish(reports_started="unwatched" not in group)
+            offer.requests.clear()
+            with ThreadPoolExecutor(SIDE_BY_SIDE) as side_by_side:
+                passed = list(
+                    side_by_side.map(lambda name: passes(name, work, builds, offer, info, args.fuse), group)
+                )
+            failed += [name for name, ok in zip(group, passed) if not ok]
     finally:
-        app.end_all()
         offer.close()
     if failed:
         say(f"FAILED: {', '.join(failed)}")
