@@ -72,7 +72,9 @@ describe("HelpLogScreen", () => {
   it("a help goes on, the window says who helps, when it ends by itself, and offers Stop", async () => {
     render(<HelpLogScreen />);
 
-    expect(await screen.findByTestId("settings-help-log-heading")).toHaveTextContent("Aki is helping");
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-help-log-heading")).toHaveTextContent("Aki is helping"),
+    );
     expect(screen.getByTestId("settings-help-log-remaining")).toHaveTextContent(
       en.settingsHelp.helped.remaining.replace("{{time}}", "20:00")
     );
@@ -100,7 +102,9 @@ describe("HelpLogScreen", () => {
 
   it("a line is announced while the window is open, it is added once even if announced twice", async () => {
     render(<HelpLogScreen />);
-    await screen.findByTestId("settings-help-log-heading");
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-help-log-heading")).toHaveTextContent("Aki is helping"),
+    );
 
     announce("help:log", { at_ms: 5_000, kind: "muted" });
     announce("help:log", { at_ms: 5_000, kind: "muted" });
@@ -134,7 +138,9 @@ describe("HelpLogScreen", () => {
 
     render(<HelpLogScreen />);
 
-    expect(await screen.findByTestId("settings-help-log-heading")).toHaveTextContent("The help from Aki is over");
+    await waitFor(() =>
+      expect(screen.getByTestId("settings-help-log-heading")).toHaveTextContent("The help from Aki is over"),
+    );
     expect(screen.getByText("Aki changed: Buffer Size")).toBeInTheDocument();
     expect(screen.getByTestId("settings-help-log-undo")).toBeInTheDocument();
     expect(screen.queryByTestId("settings-help-log-stop")).not.toBeInTheDocument();
