@@ -95,7 +95,7 @@ beforeEach(async () => {
   invoke.mockReset();
   invoke.mockImplementation(async (command: string, args?: unknown) => {
     calls.push({ command, args });
-    return undefined;
+    return command === "help_record_get" ? null : undefined;
   });
   await i18n.changeLanguage("en");
 });
