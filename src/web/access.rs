@@ -151,7 +151,11 @@ fn code_in(directory: &Path) -> Result<String> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options
         .open(&path)
-        .and_then(|mut file| writeln!(file, "{code}"))
+        .and_then(|mut file| {
+            #[cfg(unix)]
+            file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+            writeln!(file, "{code}")
+        })
         .with_context(|| format!("cannot write {}", path.display()))?;
     Ok(code)
 }
@@ -281,6 +285,21 @@ mod tests {
             .unwrap()
             .permissions()
             .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn 壊れた接続コードのファイルを作り直すときも持ち主だけが読めること() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(CODE_FILE);
+        std::fs::write(&path, "").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        code_in(directory.path()).unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 }
