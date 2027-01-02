@@ -97,6 +97,7 @@ jobs:
             librsvg2-dev \
             patchelf \
             fuse3 \
+            dbus \
             xvfb
 
       - name: Setup Rust
