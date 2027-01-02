@@ -94,8 +94,9 @@ pub use monitor::{LocalMonitor, MonitorTap, MONITOR_MARGIN_FRAMES};
 pub use open::open_asio;
 pub use open::{
     capture_or_silence, clear_device_problem, device_name, discard_queued, microphone_allows_input,
-    note_device_problem, note_trouble, on_captured_frame, playout_source, start_capture_ring,
-    start_playout, CaptureRing, DeviceProblem, DeviceSide, DeviceTrouble, MIC_ANSWER_WAIT,
+    note_device_problem, note_trouble, on_captured_frame, open_when_free, playout_source,
+    start_capture_ring, start_playout, CaptureRing, DeviceProblem, DeviceSide, DeviceTrouble,
+    MIC_ANSWER_WAIT, OUTPUT_OPEN_GAP, OUTPUT_OPEN_TRIES,
 };
 pub use packed::{
     decode_packed, encode_packed, encode_packed_exact, verbatim_len, PACKED_HEADER_BYTES,

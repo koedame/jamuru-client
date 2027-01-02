@@ -763,10 +763,12 @@ impl AudioEngine {
 
 /// What a device refusing to build a stream means to the caller: a format it
 /// will not open in (`UnsupportedConfig`) is told apart, because the user can
-/// change it, from a stream that failed for any other reason.
+/// change it, and so is a device that is merely busy (`DeviceBusy`), because
+/// it is tried again, from a stream that failed for any other reason.
 fn stream_open_error(error: cpal::Error) -> AudioError {
     match error.kind() {
         cpal::ErrorKind::UnsupportedConfig => AudioError::UnsupportedConfig(error.to_string()),
+        cpal::ErrorKind::DeviceBusy => AudioError::DeviceBusy(error.to_string()),
         _ => AudioError::StreamError(error.to_string()),
     }
 }
@@ -1181,6 +1183,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn when_a_device_is_busy_the_open_error_says_so() {
+        let busy = cpal::Error::new(cpal::ErrorKind::DeviceBusy);
+        let refused = cpal::Error::new(cpal::ErrorKind::UnsupportedConfig);
+
+        assert!(matches!(stream_open_error(busy), AudioError::DeviceBusy(_)));
+        assert!(matches!(
+            stream_open_error(refused),
+            AudioError::UnsupportedConfig(_)
+        ));
+    }
 
     #[test]
     fn test_audio_config_default() {
