@@ -232,6 +232,10 @@ beforeEach(() => {
         return savedConfig;
       case 'config_get_set_aside_file':
         return setAsideFile;
+      case 'buffer_request_snapshot':
+        return { policy: 'ask', asked: [], prompts: [], held: [] };
+      case 'help_record_get':
+        return null;
       case 'streaming_status': {
         const peers =
           statusLinks ??
