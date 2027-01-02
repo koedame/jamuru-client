@@ -104,16 +104,56 @@ fn the_update_drill_also_starts_from_the_release_before_this_one() {
     );
 }
 
-#[test]
-fn a_release_runs_both_parts_of_the_drill_and_any_other_run_all_of_it_in_one_job() {
-    let workflow = read(".github/workflows/update-drill.yml");
+fn listed_in(line: &str) -> Vec<serde_json::Value> {
+    line.split('\'')
+        .filter(|text| text.starts_with('['))
+        .map(|text| serde_json::from_str(text).expect("a list the workflow reads with fromJSON"))
+        .collect()
+}
 
-    assert!(
-        workflow.contains(
-            r#"part: ${{ fromJSON(github.ref_type == 'tag' && '["1", "2"]' || '["all"]') }}"#
-        ),
-        "the matrix leaves out some of the scenarios"
-    );
+#[test]
+fn a_release_runs_every_scenario_once_for_each_system_and_any_other_run_in_one_job() {
+    let workflow = read(".github/workflows/update-drill.yml");
+    let line = |key: &str| {
+        workflow
+            .lines()
+            .find(|line| line.trim_start().starts_with(key))
+            .unwrap_or_else(|| panic!("the matrix has no {}", key))
+    };
+    let parts = listed_in(line("part: ${{ fromJSON(github.ref_type == 'tag' &&"));
+    let excluded = listed_in(line("exclude: ${{ fromJSON(github.ref_type == 'tag' &&"));
+    assert_eq!((parts.len(), excluded.len()), (2, 2));
+    let jobs = |run: usize, os: &str| {
+        parts[run]
+            .as_array()
+            .expect("the parts are a list")
+            .iter()
+            .filter(|part| {
+                let job = serde_json::json!({ "os": os, "part": part });
+                !excluded[run]
+                    .as_array()
+                    .expect("the exclusions are a list")
+                    .contains(&job)
+            })
+            .map(|part| part.as_str().expect("a part is a string").to_owned())
+            .collect::<Vec<_>>()
+    };
+    let systems = line("os: [")
+        .trim_start()
+        .trim_start_matches("os: [")
+        .trim_end_matches(']')
+        .split(", ")
+        .collect::<Vec<_>>();
+    assert_eq!(systems.len(), 4, "{:?}", systems);
+    for os in systems {
+        let in_a_release: &[&str] = if os == "macos-latest" {
+            &["all"]
+        } else {
+            &["1", "2"]
+        };
+        assert_eq!(jobs(0, os), in_a_release, "a release, {}", os);
+        assert_eq!(jobs(1, os), ["all"], "any other run, {}", os);
+    }
     let drills = workflow
         .lines()
         .filter(|line| line.contains("scripts/update-drill.py run"))

@@ -14,10 +14,10 @@ name: Update drill
 #
 # A release waits for the drill, so for a tag the scenarios are run as two
 # jobs side by side (--part 1 and --part 2 of scripts/update-drill.py, which
-# together are every scenario), each building its own two versions. Every
-# other run does all of them in one job: the second build of the same two
-# versions costs more machines than the time it saves, and the jobs of other
-# pull requests wait for those machines.
+# together are every scenario), each building its own two versions. macOS and
+# every other run do all of them in one job: the second build costs machines
+# others wait for, and with four macOS drills a release kept its own macOS
+# builds waiting.
 on:
   workflow_call:
   pull_request:
@@ -56,7 +56,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-22.04-arm, macos-latest, windows-latest]
         a_source: [current, previous]
-        part: ${{ fromJSON(github.ref_type == 'tag' && '["1", "2"]' || '["all"]') }}
+        part: ${{ fromJSON(github.ref_type == 'tag' && '["1", "2", "all"]' || '["all"]') }}
+        exclude: ${{ fromJSON(github.ref_type == 'tag' && '[{"os":"macos-latest","part":"1"},{"os":"macos-latest","part":"2"},{"os":"ubuntu-latest","part":"all"},{"os":"ubuntu-22.04-arm","part":"all"},{"os":"windows-latest","part":"all"}]' || '[]') }}
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
