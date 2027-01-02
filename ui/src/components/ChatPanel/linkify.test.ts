@@ -25,6 +25,10 @@ describe("splitLinks", () => {
     ]);
   });
 
+  it("アドレスと日本語の間に空白が無いとき、日本語はリンクに含まれないこと", () => {
+    expect(links("見てhttps://example.com/aを開いて")).toEqual(["https://example.com/a"]);
+  });
+
   it("アドレスの直後に句読点があるとき、句読点はリンクに含まれないこと", () => {
     expect(links("see https://example.com/a.")).toEqual(["https://example.com/a"]);
     expect(links("(https://example.com/a)")).toEqual(["https://example.com/a"]);

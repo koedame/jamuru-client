@@ -77,6 +77,16 @@ describe('the consent screen', () => {
     expect(screen.getByTestId('consent-japanese-only-notice')).toHaveTextContent('users in Japan');
   });
 
+  it('the screen is shown in English, the line about Japanese-only terms comes above the terms', () => {
+    render(<ConsentScreen text={TEXT} onAccept={() => {}} />);
+
+    const terms = screen.getByText('第 1 条（本サービスでできること）');
+
+    expect(screen.getByTestId('consent-japanese-only-notice').compareDocumentPosition(terms)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+  });
+
   it('the screen is shown in Japanese, the line about Japanese-only terms is not shown', async () => {
     await i18n.changeLanguage('ja');
     render(<ConsentScreen text={TEXT} onAccept={() => {}} />);

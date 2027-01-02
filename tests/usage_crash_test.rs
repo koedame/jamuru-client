@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use jamjam::audio::CaptureResampler;
 use jamjam::telemetry::{EventBody, NoTransport, UsageReporter};
 
 #[test]
@@ -33,7 +34,11 @@ fn when_the_app_panics_only_the_place_is_kept_and_the_next_launch_sends_it() {
     }));
     let crashed_launch: serde_json::Value =
         serde_json::from_str(first.preview_ndjson().lines().next().unwrap()).unwrap();
-    let _ = std::thread::spawn(|| panic!("room ZZTOP99 refused 10.0.0.5")).join();
+    let _ = std::thread::spawn(|| {
+        let mut resampler = CaptureResampler::new(44_100, 48_000, 1).unwrap();
+        resampler.process(&[0.0; 4_410], |_| panic!("room ZZTOP99 refused 10.0.0.5"));
+    })
+    .join();
 
     let kept = std::fs::read_to_string(&crash_file).expect("no crash record was kept");
     assert!(kept.contains("usage_crash_test.rs"), "{kept}");
@@ -61,6 +66,10 @@ fn when_the_app_panics_only_the_place_is_kept_and_the_next_launch_sends_it() {
         .unwrap()
         .ends_with("usage_crash_test.rs"));
     assert!(sent["line"].as_u64().unwrap() > 0);
+    assert_eq!(
+        sent["function"],
+        "jamjam::audio::resampler::CaptureResampler::process"
+    );
     assert!(!next.preview_ndjson().contains("ZZTOP99"));
     assert!(!crash_file.exists());
 }

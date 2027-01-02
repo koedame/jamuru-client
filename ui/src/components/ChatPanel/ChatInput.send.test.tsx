@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
+import i18n from "../../i18n";
 import { ChatInput } from "./ChatInput";
 
 function typeAndSend(text: string) {
@@ -21,7 +22,7 @@ describe("ChatInput send result", () => {
 
     const input = typeAndSend("こんにちは");
 
-    expect(await screen.findByTestId("chat-send-error")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("chat.sendFailed"));
     expect(input.value).toBe("こんにちは");
   });
 
@@ -53,6 +54,7 @@ describe("ChatInput send result", () => {
     render(<ChatInput onSend={onSend} />);
 
     typeAndSend("x");
+    expect(screen.getByTestId("chat-send")).toBeDisabled();
     fireEvent.click(screen.getByTestId("chat-send"));
     expect(onSend).toHaveBeenCalledTimes(1);
 

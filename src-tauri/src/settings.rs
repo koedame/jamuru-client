@@ -1578,6 +1578,31 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn an_applied_change_is_announced_to_every_window() {
+            let dir = tempfile::tempdir().unwrap();
+            let app = app(&dir, AppConfig::default());
+            let heard = Arc::new(StdMutex::new(Vec::<&str>::new()));
+            let windows = ["main", "settings"].map(|label| {
+                let window =
+                    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
+                        .build()
+                        .unwrap();
+                let heard = heard.clone();
+                window.listen(CHANGED_EVENT, move |_| heard.lock().unwrap().push(label));
+                window
+            });
+
+            apply(app.handle(), &SettingChange::TransmitChannels { count: 1 })
+                .await
+                .unwrap();
+
+            let mut heard = heard.lock().unwrap().clone();
+            heard.sort_unstable();
+            assert_eq!(heard, ["main", "settings"]);
+            drop(windows);
+        }
+
+        #[tokio::test]
         async fn a_limiter_switched_during_a_session_is_saved_and_reaches_the_session() {
             let dir = tempfile::tempdir().unwrap();
             let app = app(&dir, AppConfig::default());

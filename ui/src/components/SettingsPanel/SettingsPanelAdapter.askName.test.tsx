@@ -58,6 +58,19 @@ describe('the name check switch in the settings panel', () => {
     await waitFor(() => expect(toggle).not.toBeChecked());
   });
 
+  it('the audio devices are still being listed, the saved name and switch are already shown', async () => {
+    fakeBackend({ ask_name_on_entry: false });
+    const backend = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command: string, args?: unknown) =>
+      command === 'settings_get' ? new Promise(() => {}) : backend(command, args)
+    );
+    render(<SettingsPanelAdapter />);
+
+    expect(screen.queryByDisplayValue('User')).not.toBeInTheDocument();
+    expect(await screen.findByDisplayValue('Taro')).toBeInTheDocument();
+    expect(await screen.findByTestId('general-ask-name-toggle')).not.toBeChecked();
+  });
+
   it('the switch is turned back on, the setting is saved as on', async () => {
     const saved = { ask_name_on_entry: false };
     fakeBackend(saved);
@@ -81,5 +94,24 @@ describe('the name check switch in the settings panel', () => {
     fireEvent.click(toggle);
 
     await waitFor(() => expect(toggle).toBeChecked());
+  });
+});
+
+describe('the display name in the settings panel', () => {
+  beforeEach(async () => {
+    invoke.mockReset();
+    await i18n.changeLanguage('en');
+  });
+
+  it('the name is cleared, an error says one is needed and nothing is saved', async () => {
+    fakeBackend({ ask_name_on_entry: true });
+    render(<SettingsPanelAdapter />);
+    const field = await screen.findByLabelText('Display Name');
+    await waitFor(() => expect(field).toHaveValue('Taro'));
+
+    fireEvent.change(field, { target: { value: '   ' } });
+
+    expect(await screen.findByText(i18n.t('settings.profile.nameRequired'))).toBeTruthy();
+    expect(invoke.mock.calls.map(([command]) => command)).not.toContain('config_set_peer_name');
   });
 });

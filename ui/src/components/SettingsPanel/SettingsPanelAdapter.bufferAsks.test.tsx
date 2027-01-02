@@ -48,6 +48,26 @@ describe('the buffer asks setting in the settings panel', () => {
     await waitFor(() => expect(select).toHaveValue('ask'));
   });
 
+  it('nothing is saved about asks, Ask me each time is the choice', async () => {
+    invoke.mockImplementation(async (command: string) => {
+      switch (command) {
+        case 'config_load':
+          return { ask_name_on_entry: true, buffer_size: 64 };
+        case 'settings_get':
+          return audioSettings();
+        case 'config_get_peer_name':
+          return 'Taro';
+        default:
+          return undefined;
+      }
+    });
+    render(<SettingsPanelAdapter />);
+
+    await waitFor(() => expect(screen.getByTestId('general-ask-name-toggle')).toBeChecked());
+
+    expect(screen.getByLabelText(/When someone asks me to buffer/)).toHaveValue('ask');
+  });
+
   it('the saved setting takes no asks, Do not take asks is the choice', async () => {
     fakeBackend({ buffer_asks: 'never' });
     render(<SettingsPanelAdapter />);

@@ -591,4 +591,31 @@ mod tests {
         set_on_audio(&handle, BEN);
         assert_eq!(heard_at(&app, BEN), Some((0, -30)));
     }
+
+    #[tokio::test]
+    async fn the_app_is_started_again_has_the_faders_at_their_defaults_wherever_they_were_moved() {
+        let before = app();
+        let handle = before.handle().clone();
+        before
+            .state::<MixerState>()
+            .keep_only(&handle, &ids(&["a"]));
+        set_local(&handle, |strip| {
+            strip.volume = 40;
+            strip.pan = 25;
+        })
+        .await;
+        set_peer(&handle, "a", |strip| strip.volume = 30)
+            .await
+            .unwrap();
+
+        let again = app();
+        again
+            .state::<MixerState>()
+            .keep_only(again.handle(), &ids(&["a"]));
+        let start = again.state::<MixerState>().snapshot();
+
+        assert_eq!((start.local.volume, start.local.pan), (80, 0));
+        let peer = start.peers["a"];
+        assert_eq!((peer.volume, peer.pan, peer.muted), (80, 0, false));
+    }
 }

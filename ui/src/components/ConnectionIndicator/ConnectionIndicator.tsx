@@ -137,10 +137,12 @@ export function ConnectionIndicator({
   if (deviceLatencyText) {
     ariaLabelParts.push(deviceLatencyText);
   }
-  const ariaLabel =
-    ariaLabelParts.length > 1
-      ? `${ariaLabelParts[0]} (${ariaLabelParts.slice(1).join(', ')})`
-      : statusText;
+  const ariaLabel = t('status.readout', {
+    status:
+      ariaLabelParts.length > 1
+        ? `${ariaLabelParts[0]} (${ariaLabelParts.slice(1).join(', ')})`
+        : statusText,
+  });
 
   const classNames = [
     'connection-indicator',

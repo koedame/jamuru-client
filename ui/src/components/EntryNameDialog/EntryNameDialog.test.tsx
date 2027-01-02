@@ -39,6 +39,32 @@ describe('the entry name dialog', () => {
     expect(screen.getByLabelText('Display name')).toHaveAttribute('maxlength', '32');
   });
 
+  it('it is open, it is a modal dialog', () => {
+    open();
+
+    expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true');
+  });
+
+  it('Tab is pressed on the last control, focus goes to the first', () => {
+    open();
+    const last = screen.getByRole('button', { name: 'Cancel' });
+    last.focus();
+
+    fireEvent.keyDown(last, { key: 'Tab' });
+
+    expect(screen.getByLabelText('Display name')).toHaveFocus();
+  });
+
+  it('Shift+Tab is pressed on the first control, focus goes to the last', () => {
+    open();
+    const first = screen.getByLabelText('Display name');
+    first.focus();
+
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
   it('it is closed, it shows nothing', () => {
     open({ open: false });
 
@@ -75,7 +101,11 @@ describe('the entry name dialog', () => {
   it('Enter is pressed in the field, the name is confirmed', () => {
     const { onConfirm } = open();
 
-    fireEvent.submit(screen.getByLabelText('Display name'));
+    const field = screen.getByLabelText<HTMLInputElement>('Display name');
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true);
+    const defaultButton = field.form!.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(defaultButton).toBe(screen.getByRole('button', { name: 'Join' }));
+    fireEvent.click(defaultButton!);
 
     expect(onConfirm).toHaveBeenCalledWith('Aki', false);
   });
@@ -95,6 +125,8 @@ describe('the entry name dialog', () => {
 
     expect(screen.getByRole('button', { name: 'Join' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByLabelText('Display name')).toBeDisabled();
+    expect(screen.getByLabelText('Use this name from now on')).toBeDisabled();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(onCancel).not.toHaveBeenCalled();
   });

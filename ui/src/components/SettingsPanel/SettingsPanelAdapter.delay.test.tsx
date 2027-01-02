@@ -60,6 +60,17 @@ describe('the device delay measurement in the settings panel', () => {
     expect(await screen.findByTestId('device-delay')).toBeInTheDocument();
   });
 
+  it('the user opens the Devices tab, the measurement section comes before the limiter switches', async () => {
+    fakeBackend();
+    render(<SettingsPanelAdapter initialTab="devices" />);
+
+    const limiter = await screen.findByTestId('devices-input-limiter-toggle');
+
+    expect(screen.getByTestId('device-delay').compareDocumentPosition(limiter)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+  });
+
   it('the user is in a room and presses the button, the app is asked to measure', async () => {
     const commands = fakeBackend();
     render(<SettingsPanelAdapter initialTab="devices" />);

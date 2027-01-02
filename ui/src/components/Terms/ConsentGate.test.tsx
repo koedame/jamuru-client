@@ -1,15 +1,16 @@
 import { Component, type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 import i18n from '../../i18n';
 import { ConsentGate } from './ConsentGate';
 
 const termsGet = vi.fn();
+const termsAccept = vi.fn();
 vi.mock('../../lib/tauri', () => ({
   termsGet: (...args: unknown[]) => termsGet(...args),
-  termsAccept: vi.fn(),
+  termsAccept: (...args: unknown[]) => termsAccept(...args),
 }));
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -41,6 +42,20 @@ describe('the consent gate', () => {
     rerender(<ConsentGate onShown={onShown}>main again</ConsentGate>);
 
     await waitFor(() => expect(onShown).toHaveBeenCalledTimes(1));
+  });
+
+  it('the boxes are ticked and the screen is closed without agreeing, nothing is saved', async () => {
+    termsGet.mockResolvedValue({ version: 2, accepted: false, text: '# 利用規約' });
+    const stored = vi.spyOn(Storage.prototype, 'setItem');
+    const { unmount } = render(<ConsentGate>main</ConsentGate>);
+
+    fireEvent.click(await screen.findByTestId('consent-agree'));
+    fireEvent.click(screen.getByTestId('consent-adult'));
+    unmount();
+
+    expect(termsAccept).not.toHaveBeenCalled();
+    expect(stored).not.toHaveBeenCalled();
+    stored.mockRestore();
   });
 
   // A version whose screen fails to draw has not started.

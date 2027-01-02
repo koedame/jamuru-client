@@ -585,4 +585,50 @@ mod tests {
 
         assert!(wav(&recording).is_none());
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_recording_of_the_input_of_what_is_sent_or_of_what_is_played_holds_what_passed_there()
+    {
+        use jamjam::audio::Taps;
+        let _armed = ARMED.lock().await;
+        set_sample_rate(48_000);
+
+        for (point, level) in [
+            (Point::Input, 0.25),
+            (Point::Sent, 0.5),
+            (Point::Output, 0.75),
+        ] {
+            let recording = tokio::spawn(record(point, 0.1, false));
+            tokio::task::yield_now().await;
+            CoreTaps.input(&[0.25; 64], 2);
+            CoreTaps.sent(&mut [0.5; 64]);
+            CoreTaps.output(&mut [0.75; 64]);
+
+            let recorded = recording.await.unwrap().unwrap();
+
+            assert_eq!(recorded["per_channel"][0]["peak"], level, "{point:?}");
+            assert_eq!(recorded["frames"], 32, "{point:?}");
+        }
+    }
+
+    #[test]
+    fn a_tone_armed_for_what_is_sent_or_played_takes_the_place_of_what_passes_there() {
+        use jamjam::audio::Taps;
+        let _armed = ARMED.blocking_lock();
+        set_sample_rate(48_000);
+
+        for point in [Point::Sent, Point::Output] {
+            arm_tone(point, 1000.0, 0.5, None, 1.0);
+            let mut frames = [0.0f32; 64];
+            match point {
+                Point::Sent => CoreTaps.sent(&mut frames),
+                _ => CoreTaps.output(&mut frames),
+            }
+            arm_tone(point, 1000.0, 0.5, None, 0.0);
+            CoreTaps.sent(&mut [0.0; 2]);
+            CoreTaps.output(&mut [0.0; 2]);
+
+            assert!(frames.iter().any(|s| *s != 0.0), "{point:?}");
+        }
+    }
 }
