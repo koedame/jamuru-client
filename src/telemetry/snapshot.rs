@@ -35,7 +35,7 @@ pub fn app_start(config: &AppConfig) -> AppStart {
 /// `output_id` name, or the OS default for a side with no id. A side whose
 /// device cannot be found is `None`.
 pub fn audio_env(input_id: Option<&str>, output_id: Option<&str>) -> AudioEnv {
-    let host = cpal::default_host();
+    let host = crate::audio::host();
     let default_input = host.default_input_device();
     let default_output = host.default_output_device();
     AudioEnv {

@@ -28,7 +28,7 @@ pub fn ram_gb() -> Option<u32> {
 /// Name of the audio host jamuru opens devices through: `coreaudio`, `wasapi`,
 /// `asio`, `alsa`, `jack`, ...
 pub fn audio_host() -> String {
-    cpal::default_host().id().to_string()
+    crate::audio::host().id().to_string()
 }
 
 /// Smallest buffer, in frames, the device accepts for capture. `None` when the
@@ -228,7 +228,7 @@ mod tests {
     /// asking for them must just come back empty, not fail.
     #[test]
     fn min_buffer_frames_of_the_default_devices_never_fails_and_is_never_zero() {
-        let host = cpal::default_host();
+        let host = crate::audio::host();
         let inputs = host
             .default_input_device()
             .and_then(|d| min_input_buffer_frames(&d));

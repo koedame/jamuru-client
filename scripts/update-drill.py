@@ -83,8 +83,8 @@ DEFAULT_PORT = 18765
 # that cannot (a release made before) is.
 SCENARIOS = ("good", "crash", "hang", "never-runs", "crash-on-screen", "unwatched")
 SCENARIOS_WITHOUT_KEEPING = ("plain",)
-# The scenarios do not depend on each other, so CI runs them as two jobs
-# (--part 1 and --part 2) side by side. The two parts take about as long as
+# The scenarios do not depend on each other, so a release runs them as two
+# jobs (--part 1 and --part 2) side by side. The two parts take about as long as
 # each other, and together they are every scenario (checked below); the
 # release made before has only "plain", which part 1 takes.
 PARTS = {

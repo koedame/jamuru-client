@@ -16,6 +16,11 @@ pub enum AudioError {
     #[error("Device is not responding: {0}")]
     DeviceUnresponsive(String),
 
+    /// Another app or another stream is using the device, so it cannot be
+    /// opened now. It may be free a moment later.
+    #[error("Device is busy: {0}")]
+    DeviceBusy(String),
+
     #[error("Unsupported configuration: {0}")]
     UnsupportedConfig(String),
 

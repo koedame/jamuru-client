@@ -1,0 +1,35 @@
+name: Cargo cache
+description: >-
+  Share what Cargo downloaded or built between runs. Only a run on develop
+  saves: GitHub lets other pull requests read nothing a pull request saved, and
+  the full set of entries one of them wrote pushed develop's out of the
+  repository's 10 GiB, so every pull request built from scratch. Every other
+  run starts from develop's entry for the same lock files, or its latest one
+  when the lock files differ. develop itself never adds to an older entry,
+  which would keep every crate version the lock files have ever had.
+
+inputs:
+  path:
+    description: Directories to share
+    required: true
+  name:
+    description: What the entry holds, without the lock file hash that completes its key
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Restore, and save at the end of the job
+      if: github.ref == 'refs/heads/develop'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.name }}-${{ hashFiles('**/Cargo.lock') }}
+
+    - name: Restore only
+      if: github.ref != 'refs/heads/develop'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.name }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: ${{ inputs.name }}-

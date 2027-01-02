@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use uuid::Uuid;
 
@@ -28,9 +28,8 @@ pub const MAX_LINKS: usize = MAX_PEERS_PER_ROOM - 1;
 /// order the links were opened
 pub type LinkReports = RwLock<Vec<(Uuid, Arc<LinkReport>)>>;
 
-/// What went wrong with the audio received on each link and when, by the participant the link
-/// is to
-pub type Flights = RwLock<Vec<(Uuid, Arc<FlightRecorder>)>>;
+/// How many ended links a running session keeps, the latest ones
+const KEPT_ENDED_LINKS: usize = 32;
 
 /// Connection state and, when it failed, why
 type ConnectionStateSnapshot = Option<(String, Option<String>)>;
@@ -67,6 +66,8 @@ pub struct LinkReport {
     pub jitter_buffer_delay_us: AtomicU32,
     /// What their app told about its audio (`LatencyInfoMessage`)
     pub latency_info: RwLock<Option<PeerLatencyInfo>>,
+    /// What went wrong with the audio received on the link, and when
+    pub flight: OnceLock<Arc<FlightRecorder>>,
     /// What the mix measured of them
     pub meter: Arc<PeerMeter>,
     /// The address the link runs on, once it is up
@@ -165,9 +166,6 @@ pub struct Shared {
     pub link_failures: Arc<AtomicU64>,
     /// How the session's first link came up, once the audio thread has one
     pub link_facts: Arc<RwLock<Option<Arc<LinkFacts>>>>,
-    /// What went wrong with the audio received on each link and when. The last session's stay
-    /// until the next one starts, so a debug call can still read them.
-    pub flights: Arc<Flights>,
     /// How many frames the limiter on what is sent brought down this session
     pub input_limited_frames: Arc<AtomicU64>,
     /// How many frames the limiter on what is played brought down this session
@@ -222,7 +220,6 @@ impl Shared {
             silence_giveups: Arc::new(AtomicU64::new(0)),
             link_failures: Arc::new(AtomicU64::new(0)),
             link_facts: Arc::new(RwLock::new(None)),
-            flights: Arc::new(RwLock::new(Vec::new())),
             input_limited_frames: Arc::new(AtomicU64::new(0)),
             output_limited_frames: Arc::new(AtomicU64::new(0)),
             master_volume: Arc::new(AtomicU32::new(100)), // 100 = unity gain
@@ -257,9 +254,6 @@ impl Shared {
         self.link_failures.store(0, Ordering::SeqCst);
         if let Ok(mut facts) = self.link_facts.write() {
             *facts = None;
-        }
-        if let Ok(mut flights) = self.flights.write() {
-            flights.clear();
         }
         if let Ok(mut links) = self.links.write() {
             links.clear();
@@ -345,16 +339,11 @@ impl Shared {
     }
 
     /// The participant `from` is now known as `to`: what is kept under their id (the link's
-    /// report, the record of what went wrong with their audio, the fader) is kept under the
+    /// report and the fader) is kept under the
     /// new one, `gain` being the fader the link plays them through.
     pub fn rename_peer(&self, from: Uuid, to: Uuid, gain: Arc<PeerGain>) {
         if let Ok(mut links) = self.links.write() {
             for (peer, _) in links.iter_mut().filter(|(peer, _)| *peer == from) {
-                *peer = to;
-            }
-        }
-        if let Ok(mut flights) = self.flights.write() {
-            for (peer, _) in flights.iter_mut().filter(|(peer, _)| *peer == from) {
                 *peer = to;
             }
         }
@@ -385,6 +374,28 @@ impl Shared {
             .read()
             .map(|links| links.clone())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn link_ended(&self, peer: Uuid, report: Arc<LinkReport>) {
+        if let Ok(mut ended) = self.ended.write() {
+            ended.push((peer, report));
+            let excess = ended.len().saturating_sub(KEPT_ENDED_LINKS);
+            ended.drain(..excess);
+        }
+    }
+
+    /// What went wrong with the audio of the links that ended, then of the running ones
+    pub fn flight_records(&self) -> Vec<(Uuid, Arc<FlightRecorder>)> {
+        let mut reports = self.ended_reports();
+        for (peer, report) in self.link_reports() {
+            if !reports.iter().any(|(_, seen)| Arc::ptr_eq(seen, &report)) {
+                reports.push((peer, report));
+            }
+        }
+        reports
+            .into_iter()
+            .filter_map(|(peer, report)| Some((peer, report.flight.get()?.clone())))
+            .collect()
     }
 
     /// The room knows this app by `id`, under the key `identity` (it entered, or entered again
@@ -452,11 +463,8 @@ mod tests {
             .write()
             .unwrap()
             .extend([(from, report.clone()), (other, other_report.clone())]);
-        shared
-            .flights
-            .write()
-            .unwrap()
-            .push((from, FlightRecorder::new()));
+        let flight = FlightRecorder::new();
+        report.flight.set(flight.clone()).ok().unwrap();
         let fader = shared.gain_of(from);
         fader.set_volume(150);
         fader.set_pan(-30);
@@ -471,7 +479,9 @@ mod tests {
         assert_eq!(links[0].0, to, "the link keeps its place in the order");
         assert!(Arc::ptr_eq(&links[0].1, &report), "and its report");
         assert_eq!(links[1].0, other, "another link is left as it was");
-        assert_eq!(shared.flights.read().unwrap()[0].0, to);
+        let records = shared.flight_records();
+        assert_eq!(records[0].0, to);
+        assert!(Arc::ptr_eq(&records[0].1, &flight));
         let gains = shared.peer_gains.read().unwrap();
         assert!(!gains.contains_key(&from), "the old id has no fader left");
         let moved = &gains[&to];
@@ -486,6 +496,48 @@ mod tests {
             Arc::ptr_eq(&buffers[&to], &buffer),
             "the buffer is the one they had"
         );
+    }
+
+    fn report_with_a_flight() -> Arc<LinkReport> {
+        let report = Arc::new(LinkReport::default());
+        report.flight.set(FlightRecorder::new()).ok().unwrap();
+        report
+    }
+
+    fn ids_of<T>(records: &[(Uuid, T)]) -> Vec<Uuid> {
+        records.iter().map(|(peer, _)| *peer).collect()
+    }
+
+    #[test]
+    fn many_participants_come_and_go_only_the_latest_ended_links_and_their_flights_are_kept() {
+        let shared = Shared::new();
+        let left: Vec<Uuid> = (0..KEPT_ENDED_LINKS * 3).map(|_| Uuid::new_v4()).collect();
+        let stayed = Uuid::new_v4();
+        shared
+            .links
+            .write()
+            .unwrap()
+            .push((stayed, report_with_a_flight()));
+        for peer in &left {
+            shared.link_ended(*peer, report_with_a_flight());
+        }
+
+        let latest = &left[left.len() - KEPT_ENDED_LINKS..];
+        assert_eq!(ids_of(&shared.ended_reports()), latest);
+        let mut with_flights = latest.to_vec();
+        with_flights.push(stayed);
+        assert_eq!(ids_of(&shared.flight_records()), with_flights);
+    }
+
+    #[test]
+    fn a_link_that_is_both_ended_and_still_listed_has_its_flight_told_once() {
+        let shared = Shared::new();
+        let peer = Uuid::new_v4();
+        let report = report_with_a_flight();
+        shared.links.write().unwrap().push((peer, report.clone()));
+        shared.link_ended(peer, report);
+
+        assert_eq!(ids_of(&shared.flight_records()), [peer]);
     }
 
     #[test]

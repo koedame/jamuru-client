@@ -14,10 +14,11 @@ use super::{send, Command, Params, SessionError};
 use crate::audio::mic_access::SystemMic;
 use crate::audio::{
     capture_or_silence, clear_device_problem, device_name, microphone_allows_input,
-    note_device_problem, note_trouble, opened_ways, playout_source, start_capture_ring,
-    start_playout, AudioConfig, AudioDeviceId, AudioEngine, CaptureRing, DeviceSide, DeviceSlot,
-    DeviceTrouble, FlightKind, LocalMonitor, PeerMix, RecordingFeed, SwitchedLimiter, Verdict,
-    ADAPT_INTERVAL, MIC_ANSWER_WAIT, WIRE_CHANNELS,
+    note_device_problem, note_trouble, open_when_free, opened_ways, playout_source,
+    start_capture_ring, start_playout, AudioConfig, AudioDeviceId, AudioEngine, AudioError,
+    CaptureRing, DeviceSide, DeviceSlot, DeviceTrouble, FlightKind, LocalMonitor, PeerMix,
+    RecordingFeed, SwitchedLimiter, Verdict, ADAPT_INTERVAL, MIC_ANSWER_WAIT, OUTPUT_OPEN_GAP,
+    OUTPUT_OPEN_TRIES, WIRE_CHANNELS,
 };
 #[cfg(target_os = "windows")]
 use crate::audio::{open_asio, shared_asio_driver, AsioDuplex, AsioSwitch};
@@ -204,9 +205,10 @@ pub(super) async fn run(
 
     let mut stand_ins = StandIns::new(sample_rate, buffer_size);
 
-    // The ring, and whether the input opened: one that did not has no stream
-    // to watch
-    let (capture_ring, capture_opened) = match &asio_driver {
+    // The ring, whether the input opened (one that did not has no stream to
+    // watch), and whether it stayed closed because its device was busy (that
+    // one is opened again once the session is running)
+    let (capture_ring, capture_opened, capture_busy) = match &asio_driver {
         #[cfg(target_os = "windows")]
         Some(driver_name) => match stop_or(stop, || {
             open_asio(
@@ -234,7 +236,7 @@ pub(super) async fn run(
                 clear_device_problem(device_problems, DeviceSide::Input);
                 clear_device_problem(device_problems, DeviceSide::Output);
                 asio_session = Some(session);
-                (ring, true)
+                (ring, true, false)
             }
             Some(Err(e)) => {
                 note_device_problem(
@@ -257,9 +259,10 @@ pub(super) async fn run(
         #[cfg(not(target_os = "windows"))]
         Some(_) => unreachable!("asio_driver is always None off Windows"),
         None => {
-            let (ring, opened_ok) = match &input_signal {
+            let (ring, opened_ok, opened_busy) = match &input_signal {
                 Some(signal) => (
                     stand_ins.input(signal, &monitor, &input_level_for_capture),
+                    false,
                     false,
                 ),
                 None if !microphone_allows_input(
@@ -270,7 +273,7 @@ pub(super) async fn run(
                     stop,
                 ) =>
                 {
-                    (CaptureRing::silent(wanted_channels as usize), false)
+                    (CaptureRing::silent(wanted_channels as usize), false, false)
                 }
                 None => {
                     if stop.load(Ordering::SeqCst) {
@@ -289,6 +292,9 @@ pub(super) async fn run(
                     if stop.load(Ordering::SeqCst) {
                         return Ok(());
                     }
+                    // A device that is busy now may be free in a moment: it is
+                    // opened again once the session is running
+                    let opened_busy = matches!(opened, Err(AudioError::DeviceBusy(_)));
                     let opened_ok = opened.is_ok();
                     let ring = capture_or_silence(
                         opened,
@@ -297,7 +303,7 @@ pub(super) async fn run(
                         input_id.as_ref(),
                         sample_rate,
                     );
-                    (ring, opened_ok)
+                    (ring, opened_ok, opened_busy)
                 }
             };
 
@@ -327,25 +333,31 @@ pub(super) async fn run(
                         .map_err(SessionError::OutputFile)?;
                 }
                 None => {
-                    if let Err(e) = start_playout(
-                        &mut playback_engine,
-                        output_id.as_ref(),
-                        output_channels,
-                        stereo_frame_size,
-                        || {
-                            playout_source(
-                                mix.clone(),
-                                master_volume.clone(),
-                                output_level.clone(),
-                                monitor.clone(),
-                                output_limiter.fresh(),
-                                recording_feed
-                                    .as_deref()
-                                    .map(|feed| (feed.tap_b(), feed.tap_c())),
-                                probe.clone(),
-                            )
-                        },
-                    ) {
+                    let make_source = || {
+                        playout_source(
+                            mix.clone(),
+                            master_volume.clone(),
+                            output_level.clone(),
+                            monitor.clone(),
+                            output_limiter.fresh(),
+                            recording_feed
+                                .as_deref()
+                                .map(|feed| (feed.tap_b(), feed.tap_c())),
+                            probe.clone(),
+                        )
+                    };
+                    // Another app or stream may have the device a moment
+                    // longer, so a busy one is tried a few times
+                    let opened = open_when_free(stop, OUTPUT_OPEN_GAP, OUTPUT_OPEN_TRIES, || {
+                        start_playout(
+                            &mut playback_engine,
+                            output_id.as_ref(),
+                            output_channels,
+                            stereo_frame_size,
+                            make_source,
+                        )
+                    });
+                    if let Err(e) = opened {
                         if stop.load(Ordering::SeqCst) {
                             return Ok(());
                         }
@@ -361,7 +373,7 @@ pub(super) async fn run(
                     tracing::info!("Playback started on {:?}", output_id);
                 }
             }
-            (ring, opened_ok)
+            (ring, opened_ok, opened_busy)
         }
     };
     let capture_channels = capture_ring.channels;
@@ -369,7 +381,13 @@ pub(super) async fn run(
 
     let mut capture = DeviceSlot::new("input", capture_config, capture_engine, input_id.clone());
     if !capture_opened {
-        capture = capture.without_stream();
+        // An input whose device was busy is opened again from the first turn
+        // on; one that did not open for any other reason is not
+        capture = if capture_busy {
+            capture.opened_busy()
+        } else {
+            capture.without_stream()
+        };
     }
     let mut playback: DeviceSlot<()> = DeviceSlot::new(
         "output",
@@ -655,9 +673,7 @@ pub(super) async fn run(
                         *senders = senders_of(&links);
                     }
                     let report = link.close().await;
-                    if let Ok(mut ended) = ended.write() {
-                        ended.push((peer, report));
-                    }
+                    shared.link_ended(peer, report);
                     tracing::info!("Audio link to {} closed", peer);
                 }
             }
